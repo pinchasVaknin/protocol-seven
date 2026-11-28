@@ -9,7 +9,7 @@ import type { Bot } from './Bot';
 import type { BotBlackboard } from './BotBlackboard';
 import { isFiringState, isLegalBotTransition, isTravellingState } from './BotStates';
 import type { TierConfig } from './DifficultyTiers';
-import type { CoverIndex } from './Cover';
+import type { CoverIndex, FiringQuery } from './Cover';
 import {
   OBJECTIVE_IGNORE_BELOW,
   type ObjectiveProvider,
@@ -19,6 +19,7 @@ import type { Perception } from './Perception';
 import type { Pathfinder } from './Pathing';
 import type { TacticalTally } from './TacticalTally';
 import {
+  ACTION_COVER,
   ACTION_FALL_BACK,
   ACTION_FLANK,
   ACTION_HOLD,
@@ -155,6 +156,21 @@ const HOLD_MAX = 28;
 /** Decisions after a timed-out hold before a new one may start: 10 s at 4 Hz. */
 const HOLD_COOLDOWN = 40;
 
+/** How far a bot will walk for a slot it can fight from, metres (S5). */
+const FIRING_COVER_RANGE = 10;
+/**
+ * Decisions before a bot looks for firing cover again (S5).
+ *
+ * `selectFiring` is the most expensive call in a decision — a raycast per candidate and up to
+ * three more for the lean-out — so a bot that took a slot does not shop for another for seven
+ * seconds, and one that found nothing waits a second and a half rather than asking at 4 Hz.
+ */
+const COVER_COOLDOWN = 28;
+const COVER_RETRY = 6;
+/** Seconds a bot keeps a firing slot: while it is still walking to it, and once it is there. */
+const FIRING_COMMIT_WALK = 4;
+const FIRING_COMMIT_HELD = 8;
+
 /**
  * How far above itself a bot looks for a flank route, metres (M4).
  *
@@ -250,6 +266,10 @@ export class BotBrain {
   holdCount = 0;
   /** Decisions left before a new hold may start, after one timed out (S3b). */
   holdCooldown = 0;
+  /** True while the bot is working a slot it chose because it can shoot from it (S5). */
+  firingCover = false;
+  /** Decisions left before the bot may look for firing cover again (S5). */
+  coverCooldown = 0;
   goalX = 0;
   goalY = 0;
   goalZ = 0;
@@ -313,6 +333,18 @@ export class BotBrain {
     current: 'HOLD',
     noise: new Float64Array(TACTICAL_ACTIONS.length),
   };
+  /** What `selectFiring` is asked, refilled per call so asking allocates nothing (S5). */
+  private readonly firingQuery: FiringQuery = {
+    botId: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    tx: 0,
+    ty: 0,
+    tz: 0,
+    maxRange: 0,
+    preferredRange: 0,
+  };
   private readonly scores = new Float64Array(TACTICAL_ACTIONS.length);
   private readonly tried = new Uint8Array(TACTICAL_ACTIONS.length);
   /** Decisions since the noise was last drawn, 0..3; it is redrawn when this is 0 (S4). */
@@ -351,6 +383,8 @@ export class BotBrain {
     this.holdCooldown = 0;
     this.action = 'HOLD';
     this.noiseAge = 0;
+    this.firingCover = false;
+    this.coverCooldown = 0;
     this.goalCell = -1;
     this.coverSlot = -1;
     this.strafing = false;
@@ -387,6 +421,7 @@ export class BotBrain {
     this.stepDecisionCounters();
 
     if (this.tryReload(bot, seeing)) return;
+    if (this.holdsFiringCover(bot)) return;
 
     const hasTarget = bb.hasKnownTarget;
 
@@ -593,6 +628,69 @@ export class BotBrain {
   /** Counters that tick once per decision, stepped before any early return can freeze them. */
   private stepDecisionCounters(): void {
     if (this.holdCooldown > 0) this.holdCooldown--;
+    if (this.coverCooldown > 0) this.coverCooldown--;
+  }
+
+  /**
+   * A bot working a slot it can shoot from stays in it (S5).
+   *
+   * Without this the scores are re-rolled four times a second and a bot that has just reached
+   * cover walks straight back out of it. Four seconds while it is still on its way, eight once
+   * it is there, and it leaves early for the three things that make the slot worthless: no
+   * target left, nothing to shoot, and a threat that has come round the side of the cover.
+   *
+   * A job at `SURVIVAL_YIELDS_AT` or above outranks the commitment — a bomb does not wait eight
+   * seconds. The priority is the previous decision's, as everywhere else.
+   */
+  private holdsFiringCover(bot: Bot): boolean {
+    if (this.state !== 'SEEK_COVER' || !this.firingCover) return false;
+    if (this.objectivePriority >= SURVIVAL_YIELDS_AT) return false;
+    const bb = bot.blackboard;
+    if (!bb.hasKnownTarget || bot.magazine <= 0) return false;
+    if (this.stateTime >= (bot.path.active ? FIRING_COMMIT_WALK : FIRING_COMMIT_HELD)) return false;
+    return this.deps.cover.protects(
+      this.coverSlot,
+      bb.lastKnownX,
+      bb.lastKnownY,
+      bb.lastKnownZ,
+      this.deps.perception,
+    );
+  }
+
+  /**
+   * Take a slot that can be fought from, as the COVER action (S5).
+   *
+   * The difference from `trySeekCover`, which hides, is `selectFiring`: a lean-out that can see
+   * the threat, six metres of distance, and a slot near where the weapon wants to fight. Found
+   * or not, a wait follows, because the search is the costly part of the decision.
+   */
+  private tryFiringCover(bot: Bot): boolean {
+    if (!isLegalBotTransition(this.state, 'SEEK_COVER')) return false;
+    const bb = bot.blackboard;
+    if (!bb.hasKnownTarget) return false;
+    const query = this.firingQuery;
+    query.botId = bot.entityId;
+    query.x = bot.px;
+    query.y = bot.py;
+    query.z = bot.pz;
+    query.tx = bb.lastKnownX;
+    query.ty = bb.lastKnownY;
+    query.tz = bb.lastKnownZ;
+    query.maxRange = FIRING_COVER_RANGE;
+    query.preferredRange = bot.weaponProfile.preferredRange;
+    const slot = this.deps.cover.selectFiring(query, this.deps.perception);
+    const point = slot < 0 ? undefined : this.deps.cover.slots[slot];
+    if (point === undefined) {
+      this.coverCooldown = COVER_RETRY;
+      return false;
+    }
+    this.deps.cover.claim(slot, bot.entityId);
+    this.coverSlot = slot;
+    this.setGoal('COVER', point.x, point.y, point.z);
+    this.transition(bot, 'SEEK_COVER');
+    this.firingCover = true;
+    this.coverCooldown = COVER_COOLDOWN;
+    return true;
   }
 
   /**
@@ -785,7 +883,7 @@ export class BotBrain {
     input.wound = 1 - bot.healthFraction;
     input.outnumbered = bb.visibleEnemies >= 2;
     input.underFire = bb.sinceDamage < UNDER_FIRE_SECONDS;
-    input.coverReady = false;
+    input.coverReady = this.coverCooldown === 0;
     input.holdsBase = false;
     input.current = this.action;
   }
@@ -799,6 +897,8 @@ export class BotBrain {
         return this.tryFallBack(bot, bot.weaponProfile.preferredRange);
       case ACTION_FLANK:
         return this.tryFlank(bot);
+      case ACTION_COVER:
+        return this.tryFiringCover(bot);
       default:
         return false;
     }
@@ -1039,6 +1139,7 @@ export class BotBrain {
       this.deps.cover.release(bot.entityId);
       this.coverSlot = -1;
       this.peeking = false;
+      this.firingCover = false;
     }
     bot.noteStateChange(this.state, next);
     this.state = next;

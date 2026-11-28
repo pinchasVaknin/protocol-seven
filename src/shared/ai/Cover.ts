@@ -38,6 +38,29 @@ export interface CoverSlot {
   /** Entity id of the bot that has claimed this slot, or -1. */
   occupantId: number;
 }
+
+/**
+ * One `selectFiring` question, as a record the caller owns and refills (S5).
+ *
+ * Eleven arguments is not a signature. The brain holds one of these and writes into it every
+ * time it asks, so asking costs no allocation on a tick path (R5).
+ */
+export interface FiringQuery {
+  /** The bot asking, so its own claim does not count against it. */
+  botId: number;
+  /** Where the bot is standing. */
+  x: number;
+  y: number;
+  z: number;
+  /** Where the bot believes the threat is. */
+  tx: number;
+  ty: number;
+  tz: number;
+  /** How far the bot will walk for a slot, metres. */
+  maxRange: number;
+  /** Where the bot's weapon wants to fight from, metres. */
+  preferredRange: number;
+}
 //#endregion
 
 // ========================================= CONSTANTS ========================================== \\
@@ -48,6 +71,26 @@ const STAND_TORSO = 1.26;
 
 /** Candidates scored per evaluation. Bounds the raycast spike on one tick. */
 const MAX_SCORED = 16;
+
+/** Eye height a bot shoots from while leaning out of cover, metres (S5). */
+const PEEK_EYE = 1.55;
+
+/**
+ * How far along the cover's face the peek line is tested, metres (S5).
+ *
+ * Short of a full step on purpose. `addCoverWish` leans the bot out as a wish, not to a mark, so
+ * where it ends up is the movement's answer and not a number this file knows; a line taken at
+ * the very edge of the cover would accept slots the bot shoots the crate from while it is still
+ * on its way out.
+ */
+const PEEK_REACH = 0.9;
+
+/** A firing slot nearer the threat than this is a place to hide, not one to fight from (S5). */
+const MIN_FIRING_THREAT_DIST = 6;
+
+/** Range preference for a firing slot: where it saturates, and what a metre off it costs (S5). */
+const FIRING_RANGE_CAP = 18;
+const FIRING_RANGE_WEIGHT = 0.4;
 
 /**
  * Vertical reach, metres. A cover point further above or below the bot than this is on
@@ -195,6 +238,60 @@ export class CoverIndex {
   }
 
   /**
+   * Best slot a bot can **fight** from, or -1 (S5).
+   *
+   * Cover you cannot shoot from is a corner to hide in, and `select` will happily hand one
+   * over: it asks whether the threat is hidden and nothing else. This asks for three things
+   * more — that the slot is far enough from the threat to be worth holding, that leaning out
+   * of it can see the threat, and that it sits near where this weapon wants to fight.
+   *
+   * The cheap refusals run first. A candidate costs one raycast to reject as not-cover and up
+   * to three more to reject as not-shootable-from, so the order of these lines is the budget.
+   */
+  selectFiring(query: FiringQuery, perception: Perception): number {
+    const nearest = this.gatherNearest(query.botId, query.x, query.y, query.z, query.maxRange);
+    if (nearest === 0) return -1;
+
+    this.threatX = query.tx;
+    this.threatY = query.ty;
+    this.threatZ = query.tz;
+    const want = Math.min(query.preferredRange, FIRING_RANGE_CAP);
+
+    let best = -1;
+    let bestScore = -Infinity;
+
+    for (let k = 0; k < nearest; k++) {
+      const index = this.candidateIndex[k] ?? -1;
+      const slot = this.slots[index];
+      if (slot === undefined) continue;
+      const threatDist = Math.hypot(this.threatX - slot.x, this.threatZ - slot.z);
+      if (threatDist < MIN_FIRING_THREAT_DIST) continue;
+      const cover = this.scoreAgainstThreat(slot, this.candidateDist[k] ?? 0, perception);
+      if (cover === -Infinity) continue;
+      if (!this.canPeekFrom(index, slot, perception)) continue;
+      const score = cover - FIRING_RANGE_WEIGHT * Math.abs(threatDist - want);
+      if (score <= bestScore) continue;
+      bestScore = score;
+      best = index;
+    }
+
+    return best;
+  }
+
+  /**
+   * Would this slot hide the bot from a threat over there? (S5)
+   *
+   * The same question `scoreAgainstThreat` asks of a candidate, asked of a slot a bot is
+   * already in: cover is only cover against the threat it was chosen against, so a bot whose
+   * target has walked around the crate is not in cover any more and should not sit there.
+   */
+  protects(slotIndex: number, tx: number, ty: number, tz: number, perception: Perception): boolean {
+    const slot = this.slots[slotIndex];
+    if (slot === undefined) return false;
+    return this.protectsSlot(slot, tx, ty, tz, perception);
+  }
+
+  /**
    * A position beside `slot` from which the threat *can* be seen — the peek.
    *
    * Cover you cannot shoot from is a corner to hide in, and a bot that only hides is not
@@ -264,14 +361,41 @@ export class CoverIndex {
     if (facing < 0.15) return -Infinity;
 
     // The test that matters: standing here, can the threat see me?
-    const torso = slot.height === 'low' ? CROUCH_TORSO : STAND_TORSO;
-    if (perception.clearLine(this.threatX, this.threatY, this.threatZ, slot.x, slot.y + torso, slot.z)) {
-      return -Infinity;
-    }
+    if (!this.protectsSlot(slot, this.threatX, this.threatY, this.threatZ, perception)) return -Infinity;
 
     return (
       30 - myDist * 1.6 + facing * 8 - Math.abs(threatDist - 12) * 0.35 + (slot.height === 'high' ? 2 : 0)
     );
+  }
+
+  /** The one raycast that decides whether a slot is cover: threat eye to the pose held there. */
+  private protectsSlot(
+    slot: CoverSlot,
+    tx: number,
+    ty: number,
+    tz: number,
+    perception: Perception,
+  ): boolean {
+    const torso = slot.height === 'low' ? CROUCH_TORSO : STAND_TORSO;
+    return !perception.clearLine(tx, ty, tz, slot.x, slot.y + torso, slot.z);
+  }
+
+  /**
+   * Can a bot in this slot lean out and see the threat? (S5)
+   *
+   * Both sides of the cover's own face, because which side is free is the map's business, and
+   * for low cover standing up over it as well — that is what makes a waist-high crate a firing
+   * position rather than somewhere to wait out the fight.
+   */
+  private canPeekFrom(slotIndex: number, slot: CoverSlot, perception: Perception): boolean {
+    const eyeY = slot.y + PEEK_EYE;
+    for (let s = 0; s < 2; s++) {
+      const side = s === 0 ? 1 : -1;
+      const px = slot.x + this.peekOffsetX(slotIndex, side) * PEEK_REACH;
+      const pz = slot.z + this.peekOffsetZ(slotIndex, side) * PEEK_REACH;
+      if (perception.clearLine(this.threatX, this.threatY, this.threatZ, px, eyeY, pz)) return true;
+    }
+    return slot.height === 'low' && perception.clearLine(this.threatX, this.threatY, this.threatZ, slot.x, eyeY, slot.z);
   }
 
   /**

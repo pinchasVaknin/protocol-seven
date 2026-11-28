@@ -3,7 +3,7 @@ import { ColliderSet } from '../world/ColliderSet';
 import { CollisionWorld } from '../world/CollisionWorld';
 import { NavGrid } from '../world/Navmesh';
 import type { CoverPoint } from '../world/maps/types';
-import { CoverIndex } from './Cover';
+import { CoverIndex, type FiringQuery } from './Cover';
 import { Perception } from './Perception';
 
 /**
@@ -261,5 +261,94 @@ describe('the peek beside a slot', () => {
     expect(index.peekOffsetX(0, -1)).toBeCloseTo(-1, 9);
     expect(index.peekOffsetX(5, 1)).toBe(0);
     expect(index.peekOffsetZ(5, 1)).toBe(0);
+  });
+});
+describe('cover a bot can shoot from (bot AI plan, S5)', () => {
+  /** The query record the brain owns, filled for one `selectFiring` call. */
+  function query(over: Partial<FiringQuery> = {}): FiringQuery {
+    return {
+      botId: 1,
+      x: 16,
+      y: 0,
+      z: 18,
+      tx: 16,
+      ty: 1.6,
+      tz: 4,
+      maxRange: 20,
+      preferredRange: 12,
+      ...over,
+    };
+  }
+
+  /**
+   * One candidate at `(16.5, 16.5)` and a threat twelve metres down -Z of it.
+   *
+   * `wallWidth` is the whole point: a wall as wide as the arena hides the bot and its peek
+   * alike, while a narrow one hides the torso at the slot and lets the lean-out see past it.
+   */
+  function arena(wallWidth: number, height: CoverPoint['height'] = 'high') {
+    return {
+      index: new CoverIndex([point(16, 16, 0, height)], navGrid()),
+      perception: new Perception(world([16, 1.5, 12, wallWidth, 3, 0.6])),
+    };
+  }
+
+  it('refuses a slot with no line to lean out of, which `select` would have taken', () => {
+    const { index, perception } = arena(8);
+    expect(index.select(1, 16, 0, 18, 16, 1.6, 4, 20, perception)).toBe(0);
+    expect(index.selectFiring(query(), perception)).toBe(-1);
+  });
+
+  it('takes the same slot once the lean-out can see past the cover', () => {
+    const { index, perception } = arena(0.8);
+    expect(index.selectFiring(query(), perception)).toBe(0);
+  });
+
+  it('lets a low slot stand up and shoot over its own cover', () => {
+    // A low wall on the slot's own line, with a pillar either side of the lean-out: the only
+    // way to see the threat from here is to stand up, which `low` cover allows.
+    const perception = new Perception(
+      world([16, 0.55, 12, 1.2, 1.1, 0.6], [17, 1.5, 12, 1.2, 3, 0.6], [15, 1.5, 12, 1.6, 3, 0.6]),
+    );
+    const low = new CoverIndex([point(16, 16, 0, 'low')], navGrid());
+    const high = new CoverIndex([point(16, 16, 0, 'high')], navGrid());
+    expect(low.selectFiring(query(), perception)).toBe(0);
+    // The same place as high cover is not cover at all: a standing torso is over the wall.
+    expect(high.selectFiring(query(), perception)).toBe(-1);
+  });
+
+  it('refuses a slot that is too close to the threat to fight from', () => {
+    // The wall is right beside the slot, so the lean-out sees past it at any range: the only
+    // thing left to refuse the near case with is the six-metre floor.
+    const index = new CoverIndex([point(16, 16, 0)], navGrid());
+    const perception = new Perception(world([16, 1.5, 15.9, 1.2, 3, 0.6]));
+    expect(index.selectFiring(query({ tz: 11, z: 18 }), perception)).toBe(-1);
+    expect(index.selectFiring(query({ tz: 9, z: 18 }), perception)).toBe(0);
+  });
+
+  it('prefers the slot at the range the weapon wants to fight from', () => {
+    // Two slots the same distance from the bot, 12.5 m and 17.5 m from the threat.
+    const index = new CoverIndex([point(16, 16, 0), point(16, 21, 0)], navGrid());
+    const perception = new Perception(world([16, 1.5, 12, 0.8, 3, 0.6]));
+    const at = { x: 16, y: 0, z: 19, maxRange: 10 };
+    expect(index.selectFiring(query({ ...at, preferredRange: 8 }), perception)).toBe(0);
+    expect(index.selectFiring(query({ ...at, preferredRange: 18 }), perception)).toBe(1);
+  });
+
+  it('answers -1 when nothing is in range at all', () => {
+    const { index, perception } = arena(0.8);
+    expect(index.selectFiring(query({ x: 0, z: 0, maxRange: 2 }), perception)).toBe(-1);
+  });
+
+  it('says whether the threat can see the torso a slot would present', () => {
+    // The 1.1 m wall again: it hides a crouched torso at 0.77 and not a standing one at 1.26.
+    const perception = new Perception(world([16, 0.55, 12, 8, 1.1, 0.6]));
+    const low = new CoverIndex([point(16, 16, 0, 'low')], navGrid());
+    const high = new CoverIndex([point(16, 16, 0, 'high')], navGrid());
+    expect(low.protects(0, 16, 1.6, 4, perception)).toBe(true);
+    expect(high.protects(0, 16, 1.6, 4, perception)).toBe(false);
+    // And a threat that has walked around the wall is not protected against either.
+    expect(low.protects(0, 16, 1.6, 20, perception)).toBe(false);
+    expect(low.protects(99, 16, 1.6, 4, perception)).toBe(false);
   });
 });

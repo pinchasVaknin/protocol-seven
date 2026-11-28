@@ -1454,3 +1454,186 @@ describe('a bot that is not making progress', () => {
     expect(bot.brain.stuckEvents).toBe(0);
   });
 });
+
+describe('fighting from cover (bot AI plan, S5)', () => {
+  /**
+   * Hand the brain a firing slot without pinning the greybox's geometry.
+   *
+   * Which authored slot has a clear lean-out against which threat is `Cover.test.ts`'s
+   * business, and the note at the top of this file keeps cover selection out of here on
+   * purpose. What the brain does once it holds one is this file's business.
+   */
+  function offerFiringSlot(r: Rig, slot: number): { calls: number } {
+    const record = { calls: 0 };
+    Object.assign(r.brain.cover, {
+      selectFiring: () => {
+        record.calls++;
+        return slot;
+      },
+    });
+    return record;
+  }
+
+  /** Whether the slot the bot is holding still hides it. */
+  function setProtects(r: Rig, protects: boolean): void {
+    Object.assign(r.brain.cover, { protects: () => protects });
+  }
+
+  /** Shot at a moment ago with a fifth of its health gone: COVER scores 0.68 against HOLD's 0.62. */
+  function underFire(r: Rig): void {
+    engaged(r, 15);
+    r.bot.health.applyDamage(r.bot.health.max * 0.2);
+    r.bot.blackboard.sinceDamage = 0.5;
+    sees(r.bot, 15);
+  }
+
+  /** A bot that has taken firing cover and is still hidden in it. */
+  function inFiringCover(r: Rig): void {
+    underFire(r);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.firingCover).toBe(true);
+    setProtects(r, true);
+    sees(r.bot, 15);
+  }
+
+  it('takes a slot it can shoot from when the scores pick COVER', () => {
+    const r = rig();
+    const offered = offerFiringSlot(r, 0);
+    underFire(r);
+    r.bot.brain.decide(r.bot);
+    expect(offered.calls).toBe(1);
+    expect(r.bot.brain.action).toBe('COVER');
+    expect(r.bot.brain.state).toBe('SEEK_COVER');
+    expect(r.bot.brain.goal).toBe('COVER');
+    expect([r.bot.brain.firingCover, r.bot.brain.coverSlot, r.bot.brain.coverCooldown]).toEqual([true, 0, 28]);
+    expect(r.brain.cover.slots[0]?.occupantId).toBe(r.bot.entityId);
+  });
+
+  it('falls through to the next action when there is nothing to fight from, and waits to ask again', () => {
+    const r = rig();
+    const offered = offerFiringSlot(r, -1);
+    underFire(r);
+    r.bot.brain.decide(r.bot);
+    expect(offered.calls).toBe(1);
+    expect(r.bot.brain.action).toBe('HOLD');
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(r.bot.brain.coverCooldown).toBe(6);
+    for (let i = 0; i < 5; i++) {
+      sees(r.bot, 15);
+      r.bot.brain.decide(r.bot);
+    }
+    expect(offered.calls, 'still inside the retry wait').toBe(1);
+    sees(r.bot, 15);
+    r.bot.brain.decide(r.bot);
+    expect(offered.calls).toBe(2);
+  });
+
+  it('works the slot it has instead of choosing all over again', () => {
+    const r = rig();
+    const offered = offerFiringSlot(r, 0);
+    inFiringCover(r);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('SEEK_COVER');
+    expect(r.bot.brain.firingCover).toBe(true);
+    expect(offered.calls, 'the commitment decided, so nothing was scored').toBe(1);
+  });
+
+  it('gives the slot up after eight seconds of holding it', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    inFiringCover(r);
+    r.bot.brain.stateTime = 8;
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(r.bot.brain.firingCover).toBe(false);
+    expect(r.brain.cover.occupiedCount, 'the claim goes with the state').toBe(0);
+  });
+
+  it('gives up a slot it is still walking to twice as fast as one it is holding', () => {
+    const walking = rig();
+    offerFiringSlot(walking, 0);
+    inFiringCover(walking);
+    layPath(walking.bot, [
+      [AT.x, AT.y, AT.z],
+      [AT.x + 2, AT.y, AT.z],
+    ]);
+    expect(walking.bot.path.active, 'the rig has it on its way').toBe(true);
+    walking.bot.brain.stateTime = 4;
+    walking.bot.brain.decide(walking.bot);
+    expect(walking.bot.brain.state).toBe('ENGAGE');
+
+    const held = rig();
+    offerFiringSlot(held, 0);
+    inFiringCover(held);
+    held.bot.brain.stateTime = 4;
+    held.bot.brain.decide(held.bot);
+    expect(held.bot.brain.state, 'four seconds is the walking limit, not the holding one').toBe('SEEK_COVER');
+  });
+
+  it('gives it up with nothing left to shoot', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    inFiringCover(r);
+    // Dry with no reserve, so the reload above has nothing to do and the commitment decides.
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.weapons.weapon.reserve = 0;
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(r.bot.brain.firingCover).toBe(false);
+  });
+
+  it('gives it up once the threat has come round the side of it', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    inFiringCover(r);
+    setProtects(r, false);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(r.bot.brain.firingCover).toBe(false);
+  });
+
+  it('gives it up when the round is on the line', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    inFiringCover(r);
+    // Set by hand: the job runs at place 8 and the commitment at place 3, so a bot in cover
+    // never refreshes this by itself. The override is the rule; its reachability is not.
+    r.bot.brain.objectivePriority = 0.95;
+    // `target` belongs to the M7 block, so the bomb is built here.
+    const bomb = Object.assign(makeObjectiveTarget(), {
+      id: 'bomb',
+      label: 'A',
+      action: 'plant',
+      x: AT.x + 12,
+      y: AT.y,
+      z: AT.z,
+      radius: 2,
+      priority: 0.95,
+    });
+    r.setObjective(provider(bomb).provider);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('OBJECTIVE');
+    expect(r.bot.brain.firingCover).toBe(false);
+  });
+
+  it('forgets the slot and the wait on reset', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    inFiringCover(r);
+    r.bot.brain.reset();
+    expect([r.bot.brain.firingCover, r.bot.brain.coverCooldown]).toEqual([false, 0]);
+  });
+
+  it('offers COVER to the scores only while the wait is over', () => {
+    const r = rig();
+    offerFiringSlot(r, 0);
+    underFire(r);
+    r.bot.brain.decide(r.bot);
+    const input = (r.bot.brain as unknown as { tacticalInput: { coverReady: boolean } }).tacticalInput;
+    expect(input.coverReady, 'ready on the decision that took cover').toBe(true);
+    r.bot.brain.stateTime = 8;
+    sees(r.bot, 15);
+    r.bot.brain.decide(r.bot);
+    expect(input.coverReady, 'and not while the wait runs').toBe(false);
+  });
+});

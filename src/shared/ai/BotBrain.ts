@@ -634,6 +634,12 @@ export class BotBrain {
     const bb = bot.blackboard;
     if (!bb.hasKnownTarget || bb.sinceLos >= HOLD_MEMORY) return false;
     if (this.objectiveAct !== 'capture' || this.objectiveInside || this.holdCooldown !== 0) return false;
+    // A capture at `SURVIVAL_YIELDS_AT` and above is a flag being flipped right now: Domination
+    // contests a zone at 0.95, which means both teams are standing in it, so a team-mate is
+    // already fighting there and holding back would leave him outnumbered rather than keep the
+    // bot out of a losing fight. One threshold with S3: below it a bot may look after itself,
+    // at it and above it the job decides the round and the bot goes.
+    if (this.objectivePriority >= SURVIVAL_YIELDS_AT) return false;
     const foes = Math.max(1, bb.visibleEnemies);
     const friends = 1 + this.deps.alliesNear(bot, HOLD_RADIUS);
     return foes > friends;

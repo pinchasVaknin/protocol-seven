@@ -929,6 +929,14 @@ describe('the job the mode offers (M7)', () => {
       expect(r.bot.brain.objectiveInside).toBe(false);
     });
 
+    it('comes to a contested flag anyway, where a team-mate is already standing (S3b)', () => {
+      // Domination contests a zone at 0.95, the same band S3 never leaves a job in.
+      expect(outnumbered({ priority: 0.95 }).bot.brain.state).toBe('OBJECTIVE');
+      expect(outnumbered({ priority: 0.9 }).bot.brain.state).toBe('OBJECTIVE');
+      // A quiet flag at 0.8 is still held back.
+      expect(outnumbered({ priority: 0.8 }).bot.brain.state).not.toBe('OBJECTIVE');
+    });
+
     it('never holds back a plant or a defuse', () => {
       expect(outnumbered({ action: 'plant' }).bot.brain.state).toBe('OBJECTIVE');
       expect(outnumbered({ action: 'defuse' }).bot.brain.state).toBe('OBJECTIVE');

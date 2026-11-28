@@ -113,16 +113,16 @@ describe('the choice', () => {
   });
 
   it('keeps the current action against a rival 0.10 better and loses it to one 0.15 better', () => {
-    // FLANK as current at 0.28 + 0.6*0.5 = 0.58, + 0.12 = 0.70. HOLD at 0.50 is not current.
-    // PUSH at 0.35 + 0.5*push*0.5 (excess 0): push 1.32 gives 0.68 (0.10 better than FLANK's
-    // formula) and push 1.52 gives 0.73 (0.15 better).
-    const keep = scored({ current: 'FLANK', flankChance: 0.5, range: 21.0001, push: 1.32 });
-    expect(bestAction(keep, new Uint8Array(5))).toBe(ACTION_FLANK);
-    const lose = scored({ current: 'FLANK', flankChance: 0.5, range: 21.0001, push: 1.52 });
-    expect(bestAction(lose, new Uint8Array(5))).toBe(ACTION_PUSH);
-    // The edge is 0.12: a rival 0.13 better already wins (push 1.44 gives 0.71).
-    const edge = scored({ current: 'FLANK', flankChance: 0.5, range: 21.0001, push: 1.44 });
-    expect(bestAction(edge, new Uint8Array(5))).toBe(ACTION_PUSH);
+    // Every input a bot can really hold: `push` is `clamp01`-ed before it gets here, so the gap
+    // is made with the range instead. FLANK as current, `flankChance` 0.3: 0.28 + 0.18 = 0.46,
+    // and 0.58 with the hysteresis. PUSH ten metres past the preferred range (excess 1) is
+    // 0.35 + 0.5*push, so push 0.42, 0.48 and 0.52 score 0.56, 0.59 and 0.61 — 0.10, 0.13 and
+    // 0.15 above FLANK's own formula. HOLD sits at 0.50 throughout and never wins.
+    const rival = (push: number): Float64Array => scored({ current: 'FLANK', flankChance: 0.3, range: 31, push });
+    expect(bestAction(rival(0.42), new Uint8Array(5))).toBe(ACTION_FLANK);
+    expect(bestAction(rival(0.52), new Uint8Array(5))).toBe(ACTION_PUSH);
+    // The edge is 0.12: a rival 0.13 better already wins.
+    expect(bestAction(rival(0.48), new Uint8Array(5))).toBe(ACTION_PUSH);
   });
 
   it('adds the noise, scaled, to every available action and to no unavailable one', () => {

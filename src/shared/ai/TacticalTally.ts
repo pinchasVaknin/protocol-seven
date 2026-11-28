@@ -65,6 +65,8 @@ export interface TacticalSummary {
   deathsEmpty: number;
   deathsRunToCover: number;
   deathsInCover: number;
+  holds: number;
+  holdTimeouts: number;
 }
 //#endregion
 
@@ -142,6 +144,10 @@ export class TacticalTally {
   deathsEmpty = 0;
   deathsRunToCover = 0;
   deathsInCover = 0;
+  /** Holds that started: a bot outnumbered on the way to a capture stopped walking (S3b). */
+  holds = 0;
+  /** Holds that ran out after `HOLD_MAX` decisions and sent the bot in anyway (S3b). */
+  holdTimeouts = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -163,6 +169,16 @@ export class TacticalTally {
       this.hurtDecisions++;
       if (state === 'SEEK_COVER') this.hurtInCover++;
     }
+  }
+
+  /** A bot began holding back from a capture (S3b). */
+  noteHold(): void {
+    this.holds++;
+  }
+
+  /** A hold ran out and the bot went in anyway (S3b). */
+  noteHoldTimeout(): void {
+    this.holdTimeouts++;
   }
 
   /** One `transition` the legal table refused. */
@@ -251,6 +267,8 @@ export class TacticalTally {
     this.deathsEmpty = 0;
     this.deathsRunToCover = 0;
     this.deathsInCover = 0;
+    this.holds = 0;
+    this.holdTimeouts = 0;
     this.stateTicks.fill(0);
   }
 
@@ -288,6 +306,8 @@ export class TacticalTally {
       deathsEmpty: this.deathsEmpty,
       deathsRunToCover: this.deathsRunToCover,
       deathsInCover: this.deathsInCover,
+      holds: this.holds,
+      holdTimeouts: this.holdTimeouts,
     };
   }
   //#endregion

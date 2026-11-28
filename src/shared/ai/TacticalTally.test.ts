@@ -273,6 +273,8 @@ describe('TacticalTally', () => {
   it('reset puts everything back to zero', () => {
     const t = new TacticalTally();
     t.noteRejected();
+    t.noteHold();
+    t.noteHoldTimeout();
     t.noteTick('FLANK', true);
     t.noteDeath(victim({ id: 1 }, 'ENGAGE'), []);
     t.sampleTeams([bot({ id: 1 }), bot({ id: 2, x: 1 })], []);

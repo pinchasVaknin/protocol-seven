@@ -13,6 +13,7 @@ import { loadMapCollision } from '../world/MapLoader';
 import { GREYBOX_MAP } from '../world/maps/greybox';
 import { MAPS } from '../modes/ModeRegistry';
 import { DEFAULT_SCHEDULER } from './AiScheduler';
+import { Bot } from './Bot';
 import { BOT_ID_BASE, BotDirector, type BotDirectorDeps } from './BotDirector';
 import type { Combatant } from './Combatant';
 import { DEFAULT_PERCEPTION, DEFAULT_TIERS } from './DifficultyTiers';
@@ -728,6 +729,54 @@ describe('forgetting the dead (bot AI plan, S1)', () => {
     const { bus, bots } = hunters([true, true]);
     kill(bus, 98, bots[0]?.entityId ?? 0);
     for (const bot of bots) expect(bot.blackboard.targetId).toBe(99);
+  });
+});
+
+describe('counting team-mates near a bot (bot AI plan, S3b)', () => {
+  /** The `alliesNear` the director hands every brain. */
+  function alliesNear(director: BotDirector, bot: BotDirector['bots'][number], radius: number): number {
+    const deps = (director as unknown as { brainDeps: { alliesNear(b: unknown, r: number): number } }).brainDeps;
+    return deps.alliesNear(bot, radius);
+  }
+
+  /** A bot is moved by spawning it there; the player seat is a plain record. */
+  function place(c: Combatant, x: number, z: number): void {
+    if (c instanceof Bot) c.spawn(x, 0.05, z, 0);
+    else Object.assign(c, { px: x, pz: z });
+  }
+
+  it('counts living, participating team-mates in plan, humans included, and never the bot itself', () => {
+    const { director, me } = populated(2, 2);
+    const [self, mate] = director.bots.filter((b) => b.team === 'A');
+    if (self === undefined || mate === undefined) throw new Error('team A too small');
+    for (const b of director.bots) place(b, 500, 500);
+    place(self, 0, 0);
+    place(me, 500, 500);
+    place(mate, 10, 0);
+    expect(alliesNear(director, self, 15)).toBe(1);
+    place(mate, 16, 0);
+    expect(alliesNear(director, self, 15)).toBe(0);
+    place(me, 0, 10);
+    expect(alliesNear(director, self, 15)).toBe(1);
+    Object.assign(me, { participating: false });
+    expect(alliesNear(director, self, 15)).toBe(0);
+    Object.assign(me, { participating: true });
+    me.health.applyDamage(1000);
+    expect(alliesNear(director, self, 15)).toBe(0);
+  });
+
+  it('never counts an enemy, however close, and counts nobody in Free-for-All', () => {
+    const { director, me } = populated(2, 2);
+    const self = director.bots.find((b) => b.team === 'A');
+    if (self === undefined) throw new Error('no bot on A');
+    place(self, 0, 0);
+    place(me, 500, 500);
+    for (const b of director.bots) if (b !== self) place(b, b.team === 'B' ? 2 : 500, 0);
+    expect(alliesNear(director, self, 15)).toBe(0);
+    for (const b of director.bots) if (b.team === 'A' && b !== self) place(b, 3, 0);
+    expect(alliesNear(director, self, 15)).toBe(1);
+    director.freeForAll = true;
+    expect(alliesNear(director, self, 15)).toBe(0);
   });
 });
 

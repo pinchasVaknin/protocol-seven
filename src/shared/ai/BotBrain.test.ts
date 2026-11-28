@@ -97,12 +97,15 @@ interface Rig {
   /** What the mode is offering this bot, or null. Read through the `objectives` closure. */
   setObjective(provider: ObjectiveProvider | null): void;
   setStreakObjective(provider: ObjectiveProvider | null): void;
+  /** How many team-mates `alliesNear` reports, for the radius it is asked about (S3b). */
+  setAllies(count: (radius: number) => number): void;
 }
 
 function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
   const bus = createGameBus();
   let objectives: ObjectiveProvider | null = null;
   let streakObjectives: ObjectiveProvider | null = null;
+  let allies: (radius: number) => number = () => 0;
   const brain: BrainDeps = {
     nav: NAV,
     pathfinder: new Pathfinder(NAV, DEFAULT_MOVEMENT_CONFIG.stepHeight, DEFAULT_MOVEMENT_CONFIG.groundSnapDist),
@@ -114,6 +117,7 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
     pushScale: () => 1,
     tally: new TacticalTally(),
     frozen: () => false,
+    alliesNear: (_bot, radius) => allies(radius),
   };
   const deps: BotDeps = {
     world: COLLISION.collision,
@@ -137,6 +141,9 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
     },
     setStreakObjective: (p) => {
       streakObjectives = p;
+    },
+    setAllies: (count) => {
+      allies = count;
     },
   };
 }
@@ -730,6 +737,101 @@ describe('the job the mode offers (M7)', () => {
       const r = underFire(0.8, { noCover: true });
       expect(r.bot.brain.state).toBe('OBJECTIVE');
       expect(r.bot.brain.coverSlot).toBe(-1);
+    });
+  });
+
+  describe('weighing the odds before walking to a flag (S3b)', () => {
+    /** A team-mate `metres` away, as `alliesNear` would count one inside its radius. */
+    const mateAt = (metres: number) => (radius: number) => (metres <= radius ? 1 : 0);
+
+    /** On its way to a job 20 m off, then two enemies in view; `decide` runs once more. */
+    function outnumbered(over: Partial<ObjectiveTarget> = {}, setup: (r: Rig) => void = () => undefined): Rig {
+      const r = rig();
+      r.setObjective(provider(target({ priority: 0.8, action: 'capture', x: AT.x + 20, ...over })).provider);
+      r.bot.brain.decide(r.bot);
+      sees(r.bot, 10);
+      r.bot.blackboard.visibleEnemies = 2;
+      setup(r);
+      r.bot.brain.decide(r.bot);
+      return r;
+    }
+
+    it('does not walk on alone against two it can see', () => {
+      const r = outnumbered();
+      expect(r.bot.brain.state).not.toBe('OBJECTIVE');
+      expect(r.brain.tally.summary().holds).toBe(1);
+    });
+
+    it('goes when a team-mate is within 15 m, and holds when the nearest is at 16 m', () => {
+      expect(outnumbered({}, (r) => r.setAllies(mateAt(10))).bot.brain.state).toBe('OBJECTIVE');
+      expect(outnumbered({}, (r) => r.setAllies(mateAt(16))).bot.brain.state).not.toBe('OBJECTIVE');
+    });
+
+    it('goes when it is already inside the ring', () => {
+      expect(outnumbered({ x: AT.x + 2, radius: 2 }).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('counts the ring a metre wider than the radius', () => {
+      // 2.5 m from a flag of radius 2 is inside radius + 1, so not held.
+      expect(outnumbered({ x: AT.x + 2.5, radius: 2 }).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('forgets the action when the mode stops offering a job', () => {
+      const r = outnumbered();
+      expect(r.bot.brain.objectiveAct).toBe('capture');
+      // Even odds, so the hold does not pre-empt the objective check that refreshes the job.
+      r.bot.blackboard.visibleEnemies = 1;
+      r.setObjective(null);
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.objectiveAct).toBe('');
+      expect(r.bot.brain.objectiveInside).toBe(false);
+    });
+
+    it('never holds back a plant or a defuse', () => {
+      expect(outnumbered({ action: 'plant' }).bot.brain.state).toBe('OBJECTIVE');
+      expect(outnumbered({ action: 'defuse' }).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('goes once the enemy has been out of sight for 3.1 s', () => {
+      const r = outnumbered({}, (rr) => {
+        rr.bot.blackboard.hasLos = false;
+        rr.bot.blackboard.sinceLos = 3.1;
+      });
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('gives up holding after 28 decisions, and starts no new hold for the next 40', () => {
+      const r = outnumbered();
+      // The first held decision was in `outnumbered`; 27 more make 28.
+      for (let i = 0; i < 27; i++) {
+        r.bot.brain.decide(r.bot);
+        expect(r.bot.brain.state, `held decision ${i + 2}`).not.toBe('OBJECTIVE');
+      }
+      for (let i = 0; i < 40; i++) {
+        r.bot.brain.decide(r.bot);
+        expect(r.bot.brain.state, `cooldown decision ${i + 1}`).toBe('OBJECTIVE');
+      }
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state).not.toBe('OBJECTIVE');
+      const s = r.brain.tally.summary();
+      expect(s.holdTimeouts).toBe(1);
+      expect(s.holds).toBe(2);
+    });
+
+    it('resets the hold count when the odds even out', () => {
+      const r = outnumbered();
+      for (let i = 0; i < 20; i++) r.bot.brain.decide(r.bot);
+      r.bot.blackboard.visibleEnemies = 1;
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.holdCount).toBe(0);
+    });
+
+    it('clears all four fields on reset', () => {
+      const r = outnumbered();
+      r.bot.brain.holdCooldown = 5;
+      r.bot.brain.reset();
+      const b = r.bot.brain;
+      expect([b.objectiveAct, b.objectiveInside, b.holdCount, b.holdCooldown]).toEqual(['', false, 0, 0]);
     });
   });
 

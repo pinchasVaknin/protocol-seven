@@ -45,6 +45,11 @@ export interface BrainDeps {
   readonly tally: TacticalTally;
   /** True while nobody may move: the countdown and the hold between rounds. Read by the tally. */
   readonly frozen: () => boolean;
+  /**
+   * Living, participating team-mates of `bot` within `radius` in plan, humans included and the
+   * bot itself not; 0 in Free-for-All (S3b). Reads team-mates only, never an enemy.
+   */
+  readonly alliesNear: (bot: Bot, radius: number) => number;
 }
 
 type GoalKind = 'NONE' | 'PATROL' | 'INVESTIGATE' | 'COVER' | 'FLANK' | 'PUSH' | 'OBJECTIVE';
@@ -122,6 +127,15 @@ const FLANK_COMMIT_SECONDS = 5.0;
  * a bomb that is not planted or defused right now decides the round.
  */
 const SURVIVAL_YIELDS_AT = 0.9;
+
+/** Team-mates this near count as backing for a capture, metres (S3b). */
+const HOLD_RADIUS = 15;
+/** An enemy last seen longer ago than this no longer holds a bot back, seconds. */
+const HOLD_MEMORY = 3;
+/** Decisions a bot may hold back from one capture before it goes anyway: 7 s at 4 Hz. */
+const HOLD_MAX = 28;
+/** Decisions after a timed-out hold before a new one may start: 10 s at 4 Hz. */
+const HOLD_COOLDOWN = 40;
 
 /**
  * How far above itself a bot looks for a flank route, metres (M4).
@@ -210,6 +224,14 @@ export class BotBrain {
   objectiveAction = '';
   /** Priority of the job the mode offered at the last decision, 0 when none (S3; S6 reads it). */
   objectivePriority = 0;
+  /** Action of the job offered at the last decision, or '' (S3b). Only 'capture' is held back. */
+  objectiveAct = '';
+  /** Whether the bot stood within the job's radius plus a metre at the last decision (S3b). */
+  objectiveInside = false;
+  /** Decisions in a row this bot has held back from a capture (S3b). */
+  holdCount = 0;
+  /** Decisions left before a new hold may start, after one timed out (S3b). */
+  holdCooldown = 0;
   goalX = 0;
   goalY = 0;
   goalZ = 0;
@@ -281,6 +303,10 @@ export class BotBrain {
     this.stateTime = 0;
     this.goal = 'NONE';
     this.objectivePriority = 0;
+    this.objectiveAct = '';
+    this.objectiveInside = false;
+    this.holdCount = 0;
+    this.holdCooldown = 0;
     this.goalCell = -1;
     this.coverSlot = -1;
     this.strafing = false;
@@ -314,6 +340,7 @@ export class BotBrain {
     const seeing = bb.hasLos;
     const hurt = bot.healthFraction < tier.coverHealthFraction;
     this.deps.tally.noteDecision(this.state, seeing, hurt);
+    this.stepDecisionCounters();
 
     if (this.tryReload(bot, seeing)) return;
 
@@ -324,6 +351,7 @@ export class BotBrain {
     if (this.isFlankCommitted(bot, hurt)) return;
 
     if (this.tryYieldObjective(bot, hurt, seeing, hasTarget)) return;
+    if (this.tryHoldBack(bot, tier, seeing, hurt)) return;
 
     /**
      * The mode's job (M7), asked **before** the target block rather than after it.
@@ -518,6 +546,49 @@ export class BotBrain {
     return this.trySeekCover(bot);
   }
 
+  /** Counters that tick once per decision, stepped before any early return can freeze them. */
+  private stepDecisionCounters(): void {
+    if (this.holdCooldown > 0) this.holdCooldown--;
+  }
+
+  /**
+   * Outnumbered on the way to a capture: fight from where it is instead of walking on (S3b).
+   *
+   * Uses the previous decision's job, as `tryYieldObjective` does. When the target block decides
+   * nothing, the objective runs as before.
+   */
+  private tryHoldBack(bot: Bot, tier: TierConfig, seeing: boolean, hurt: boolean): boolean {
+    return this.shouldHoldBack(bot) && this.decideAgainstTarget(bot, tier, seeing, hurt);
+  }
+
+  /**
+   * More enemies in view than the bot plus its team-mates within `HOLD_RADIUS`, on the way to a
+   * capture it is not yet standing on (S3b). Plant, defuse, the bomb and dog tags never hold.
+   *
+   * A hold lasts at most `HOLD_MAX` decisions; then the bot goes anyway, and `HOLD_COOLDOWN`
+   * decisions pass before it may hold again.
+   */
+  private shouldHoldBack(bot: Bot): boolean {
+    const bb = bot.blackboard;
+    if (!bb.hasKnownTarget || bb.sinceLos >= HOLD_MEMORY) return false;
+    if (this.objectiveAct !== 'capture' || this.objectiveInside || this.holdCooldown !== 0) return false;
+    const foes = Math.max(1, bb.visibleEnemies);
+    const friends = 1 + this.deps.alliesNear(bot, HOLD_RADIUS);
+    if (foes <= friends) {
+      this.holdCount = 0;
+      return false;
+    }
+    this.holdCount++;
+    if (this.holdCount > HOLD_MAX) {
+      this.holdCount = 0;
+      this.holdCooldown = HOLD_COOLDOWN;
+      this.deps.tally.noteHoldTimeout();
+      return false;
+    }
+    if (this.holdCount === 1) this.deps.tally.noteHold();
+    return true;
+  }
+
   /** A flank under way for less than `FLANK_COMMIT_SECONDS`, by a bot that is not badly hurt. */
   private isFlankCommitted(bot: Bot, hurt: boolean): boolean {
     return (
@@ -554,6 +625,8 @@ export class BotBrain {
     }
     if (provider === null || target === null) {
       this.objectivePriority = 0;
+      this.objectiveAct = '';
+      this.objectiveInside = false;
       this.objectiveId = '';
       this.objectiveLabel = '';
       this.objectiveAction = '';
@@ -561,6 +634,9 @@ export class BotBrain {
     }
 
     this.objectivePriority = target.priority;
+    this.objectiveAct = target.action;
+    const reach = target.radius + 1;
+    this.objectiveInside = Math.hypot(target.x - bot.px, target.z - bot.pz) <= reach;
     this.objectiveId = target.id;
     this.objectiveLabel = target.label;
     this.objectiveAction = target.action;

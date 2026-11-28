@@ -874,6 +874,28 @@ export class BotDirector extends Disposable {
   }
 
   /**
+   * Living, participating team-mates of `bot` within `radius` in plan (bot AI plan, S3b).
+   *
+   * The roster, so a human counts as a friend standing nearby (D5). Team-mates only: an enemy's
+   * position is never read. Nobody is a team-mate in Free-for-All.
+   */
+  private alliesNear(bot: Bot, radius: number): number {
+    if (this.ffa) return 0;
+    const roster = this.roster;
+    const r2 = radius * radius;
+    let count = 0;
+    for (let i = 0; i < roster.length; i++) {
+      const c = roster[i];
+      if (c === undefined || c === bot || c.team !== bot.team) continue;
+      if (!c.participating || !c.health.alive) continue;
+      const dx = c.px - bot.px;
+      const dz = c.pz - bot.pz;
+      if (dx * dx + dz * dz <= r2) count++;
+    }
+    return count;
+  }
+
+  /**
    * A kill ends the belief in it for whoever saw it happen (S1): the killer, and any bot with the
    * body in sight. A bot that only remembered the target keeps remembering until its memory runs out.
    */
@@ -971,6 +993,7 @@ export class BotDirector extends Disposable {
       pushScale: () => this.pushAggressionScale,
       tally: this.tally,
       frozen: () => this.inputFrozen,
+      alliesNear: (bot, radius) => this.alliesNear(bot, radius),
     };
   }
 

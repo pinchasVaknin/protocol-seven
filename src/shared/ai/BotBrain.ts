@@ -598,19 +598,37 @@ export class BotBrain {
   /**
    * Outnumbered on the way to a capture: fight from where it is instead of walking on (S3b).
    *
-   * Uses the previous decision's job, as `tryYieldObjective` does. When the target block decides
-   * nothing, the objective runs as before.
+   * Uses the previous decision's job, as `tryYieldObjective` does. A hold is a decision the bot
+   * really spent somewhere else, so the count, the tally and the budget move only after
+   * `decideAgainstTarget` has decided something: when it decides nothing there is no hold, the
+   * objective runs as before, and nothing is counted or spent.
+   *
+   * A hold lasts at most `HOLD_MAX` decisions; then the bot goes anyway, and `HOLD_COOLDOWN`
+   * decisions pass before it may hold again. A situation that stops asking for a hold takes the
+   * count with it, so one episode never spends the next one's budget.
    */
   private tryHoldBack(bot: Bot, tier: TierConfig, seeing: boolean, hurt: boolean): boolean {
-    return this.shouldHoldBack(bot) && this.decideAgainstTarget(bot, tier, seeing, hurt);
+    if (!this.shouldHoldBack(bot)) {
+      this.holdCount = 0;
+      return false;
+    }
+    if (this.holdCount >= HOLD_MAX) {
+      this.holdCount = 0;
+      this.holdCooldown = HOLD_COOLDOWN;
+      this.deps.tally.noteHoldTimeout();
+      return false;
+    }
+    if (!this.decideAgainstTarget(bot, tier, seeing, hurt)) return false;
+    this.holdCount++;
+    if (this.holdCount === 1) this.deps.tally.noteHold();
+    return true;
   }
 
   /**
    * More enemies in view than the bot plus its team-mates within `HOLD_RADIUS`, on the way to a
    * capture it is not yet standing on (S3b). Plant, defuse, the bomb and dog tags never hold.
    *
-   * A hold lasts at most `HOLD_MAX` decisions; then the bot goes anyway, and `HOLD_COOLDOWN`
-   * decisions pass before it may hold again.
+   * The situation and nothing else: whether a hold happened, and what it costs, is `tryHoldBack`'s.
    */
   private shouldHoldBack(bot: Bot): boolean {
     const bb = bot.blackboard;
@@ -618,19 +636,7 @@ export class BotBrain {
     if (this.objectiveAct !== 'capture' || this.objectiveInside || this.holdCooldown !== 0) return false;
     const foes = Math.max(1, bb.visibleEnemies);
     const friends = 1 + this.deps.alliesNear(bot, HOLD_RADIUS);
-    if (foes <= friends) {
-      this.holdCount = 0;
-      return false;
-    }
-    this.holdCount++;
-    if (this.holdCount > HOLD_MAX) {
-      this.holdCount = 0;
-      this.holdCooldown = HOLD_COOLDOWN;
-      this.deps.tally.noteHoldTimeout();
-      return false;
-    }
-    if (this.holdCount === 1) this.deps.tally.noteHold();
-    return true;
+    return foes > friends;
   }
 
   /** A flank under way for less than `FLANK_COMMIT_SECONDS`, by a bot that is not badly hurt. */

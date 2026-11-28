@@ -968,6 +968,41 @@ describe('the job the mode offers (M7)', () => {
       expect(r.bot.brain.holdCount).toBe(0);
     });
 
+    it('neither counts nor spends a hold when the target block decides nothing (S3b)', () => {
+      const r = rig();
+      r.setObjective(provider(target({ priority: 0.8, action: 'capture', x: AT.x + 20 })).provider);
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+      // Believed, past the SUPPRESS window, and off the navmesh: CALM rolls no flank and the
+      // push finds no cell, so the target block decides nothing and there is no hold to count.
+      r.bot.blackboard.noteSighting(2, 400, 1.6, 400, 0, 560, 0);
+      r.bot.blackboard.hasLos = false;
+      r.bot.blackboard.sinceLos = 2;
+      r.bot.blackboard.confidence = 0.9;
+      r.bot.blackboard.visibleEnemies = 2;
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+      expect(r.bot.brain.holdCount).toBe(0);
+      expect(r.brain.tally.summary().holds).toBe(0);
+    });
+
+    it('starts the budget of 28 afresh once the situation has lapsed (S3b)', () => {
+      const r = outnumbered();
+      for (let i = 0; i < 3; i++) r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.holdCount).toBe(4);
+      // The enemy goes stale: no hold this decision, and the count goes with it.
+      r.bot.blackboard.sinceLos = 3.1;
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+      expect(r.bot.brain.holdCount).toBe(0);
+      // Seen again: a hold of its own, the first of a fresh 28.
+      sees(r.bot, 10);
+      r.bot.blackboard.visibleEnemies = 2;
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.holdCount).toBe(1);
+      expect(r.brain.tally.summary().holds).toBe(2);
+    });
+
     it('clears all four fields on reset', () => {
       const r = outnumbered();
       r.bot.brain.holdCooldown = 5;

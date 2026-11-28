@@ -3,7 +3,7 @@
 import type { BotState } from '../core/Vocabulary';
 import { Btn, type MutableInputCommand } from '../core/InputCommand';
 import { DT } from '../core/Loop';
-import { clamp, DEG2RAD } from '../core/MathUtil';
+import { clamp, clamp01, DEG2RAD } from '../core/MathUtil';
 import type { NavGrid } from '../world/Navmesh';
 import type { Bot } from './Bot';
 import type { BotBlackboard } from './BotBlackboard';
@@ -18,6 +18,17 @@ import {
 import type { Perception } from './Perception';
 import type { Pathfinder } from './Pathing';
 import type { TacticalTally } from './TacticalTally';
+import {
+  ACTION_FALL_BACK,
+  ACTION_FLANK,
+  ACTION_HOLD,
+  ACTION_PUSH,
+  bestAction,
+  scoreActions,
+  TACTICAL_ACTIONS,
+  type TacticalAction,
+  type TacticalInput,
+} from './Tactics';
 import { simCos, simSin } from '../core/SimMath';
 //#endregion
 
@@ -127,6 +138,13 @@ const FLANK_COMMIT_SECONDS = 5.0;
  * a bomb that is not planted or defused right now decides the round.
  */
 const SURVIVAL_YIELDS_AT = 0.9;
+
+/** Largest per-action noise on the tactical scores (S4), before `decisionNoise`. */
+const DECISION_NOISE = 0.35;
+/** Decisions with a target in sight between two noise draws (S4). */
+const NOISE_PERIOD = 4;
+/** Damage this recent counts as being under fire, seconds (S4). */
+const UNDER_FIRE_SECONDS = 1.5;
 
 /** Team-mates this near count as backing for a capture, metres (S3b). */
 const HOLD_RADIUS = 15;
@@ -238,6 +256,11 @@ export class BotBrain {
   goalCell = -1;
   coverSlot = -1;
 
+  /** The tactical action the bot last carried out against a target in sight (S4). */
+  action: TacticalAction = 'HOLD';
+  /** Scale on the decision noise (S4). 1 in play; only tests change it. */
+  decisionNoise = 1;
+
   /** Diagnostics (S7). */
   stuckEvents = 0;
   pathFailures = 0;
@@ -275,6 +298,25 @@ export class BotBrain {
   private stuckMarkX = 0;
   private stuckMarkZ = 0;
   private patrolCursor = 0;
+  /** What the tactical scores are computed from, refilled every decision with a target in sight (S4). */
+  private readonly tacticalInput: TacticalInput = {
+    range: 0,
+    preferredRange: 0,
+    minComfortRange: 0,
+    push: 0,
+    flankChance: 0,
+    wound: 0,
+    outnumbered: false,
+    underFire: false,
+    coverReady: false,
+    holdsBase: false,
+    current: 'HOLD',
+    noise: new Float64Array(TACTICAL_ACTIONS.length),
+  };
+  private readonly scores = new Float64Array(TACTICAL_ACTIONS.length);
+  private readonly tried = new Uint8Array(TACTICAL_ACTIONS.length);
+  /** Decisions since the noise was last drawn, 0..3; it is redrawn when this is 0 (S4). */
+  private noiseAge = 0;
   private wantsReloadPress = false;
   private pressedReload = false;
   /**
@@ -307,6 +349,8 @@ export class BotBrain {
     this.objectiveInside = false;
     this.holdCount = 0;
     this.holdCooldown = 0;
+    this.action = 'HOLD';
+    this.noiseAge = 0;
     this.goalCell = -1;
     this.coverSlot = -1;
     this.strafing = false;
@@ -678,22 +722,74 @@ export class BotBrain {
   /**
    * A target in sight: close, give ground, go around, or stand and shoot.
    *
-   * Always decides something, which is why it returns nothing: ENGAGE is the floor.
+   * Scored, not rolled (S4): every option is scored from the situation and tried best first; one
+   * that cannot be carried out (no cell, no legal edge) is marked and the next is tried. HOLD ends
+   * the search, which is why this always decides something and returns nothing: ENGAGE is the floor.
    */
   private decideVisibleTarget(bot: Bot, tier: TierConfig): void {
-    const range = bot.blackboard.lastKnownRange;
+    this.stepDecisionNoise(bot);
+    this.fillTacticalInput(bot, tier);
+    scoreActions(this.tacticalInput, this.scores, this.decisionNoise);
+    this.tried.fill(0);
+    for (let attempt = 0; attempt < TACTICAL_ACTIONS.length; attempt++) {
+      const pick = bestAction(this.scores, this.tried);
+      if (pick < 0 || pick === ACTION_HOLD) break;
+      if (this.tryTacticalAction(bot, pick)) {
+        this.action = TACTICAL_ACTIONS[pick] ?? 'HOLD';
+        return;
+      }
+      this.tried[pick] = 1;
+    }
+    this.action = 'HOLD';
+    this.setGoalNone();
+    this.transition(bot, 'ENGAGE');
+  }
+
+  /**
+   * The per-bot noise on the scores (S4): five fresh values every fourth decision with a target in
+   * sight, always all five and in action order, so the draw count never depends on the situation.
+   */
+  private stepDecisionNoise(bot: Bot): void {
+    if (this.noiseAge === 0) {
+      const noise = this.tacticalInput.noise;
+      for (let i = 0; i < noise.length; i++) noise[i] = bot.rng.float() * DECISION_NOISE;
+    }
+    this.noiseAge = (this.noiseAge + 1) % NOISE_PERIOD;
+  }
+
+  /** The situation, as the scores read it (S4). */
+  private fillTacticalInput(bot: Bot, tier: TierConfig): void {
+    const bb = bot.blackboard;
     const profile = bot.weaponProfile;
+    const input = this.tacticalInput;
+    input.range = bb.lastKnownRange;
     // Where the bot wants to be standing is a property of the weapon, not of the tier
     // (M7). A shotgun or an SMG closes hard; a sniper or an LMG holds the distance it
     // already has and gives ground when a target gets inside its comfortable range.
-    const push = tier.pushAggression * profile.pushScale * this.deps.pushScale();
-    if (range > profile.preferredRange && bot.rng.chance(push)) {
-      if (this.tryPush(bot)) return;
+    input.preferredRange = profile.preferredRange;
+    input.minComfortRange = profile.minComfortRange;
+    input.push = clamp01(tier.pushAggression * profile.pushScale * this.deps.pushScale());
+    input.flankChance = tier.flankChance;
+    input.wound = 1 - bot.healthFraction;
+    input.outnumbered = bb.visibleEnemies >= 2;
+    input.underFire = bb.sinceDamage < UNDER_FIRE_SECONDS;
+    input.coverReady = false;
+    input.holdsBase = false;
+    input.current = this.action;
+  }
+
+  /** Carry out one scored action; false when it could not be (S4). COVER arrives with S5. */
+  private tryTacticalAction(bot: Bot, pick: number): boolean {
+    switch (pick) {
+      case ACTION_PUSH:
+        return this.tryPush(bot);
+      case ACTION_FALL_BACK:
+        return this.tryFallBack(bot, bot.weaponProfile.preferredRange);
+      case ACTION_FLANK:
+        return this.tryFlank(bot);
+      default:
+        return false;
     }
-    if (range < profile.minComfortRange && this.tryFallBack(bot, profile.preferredRange)) return;
-    if (bot.rng.chance(tier.flankChance) && this.tryFlank(bot)) return;
-    this.setGoalNone();
-    this.transition(bot, 'ENGAGE');
   }
 
   /**

@@ -16,6 +16,7 @@ import { Bot, type BotDeps } from './Bot';
 import { navBakeOptionsFor } from './BotDirector';
 import type { BrainDeps } from './BotBrain';
 import { TacticalTally } from './TacticalTally';
+import type { TacticalInput } from './Tactics';
 import { CoverIndex } from './Cover';
 import { cloneTierTable, DEFAULT_PERCEPTION, DEFAULT_TIERS, type TierTable } from './DifficultyTiers';
 import { makeObjectiveTarget, type ObjectiveProvider, type ObjectiveTarget } from './ObjectiveIntent';
@@ -30,15 +31,18 @@ import { Perception } from './Perception';
  * writes is the command the player's sampler writes, so a test against a stub controller
  * would pin the stub and nothing else.
  *
- * ## The dice
+ * ## The scores and the dice
  *
- * Four decisions in `decide` are gated on `bot.rng`: the push, the flank (twice) and the
- * strafe. A test that let them run would pin the seed rather than the logic, so most of the
- * cases below use `CALM`, a tier table with `pushAggression` and `flankChance` at zero —
- * which is how the *order* of the remaining branches becomes observable at all. The dice
- * themselves are pinned separately, by counting what a fixed seed actually does over 120
- * ticks: that count moves if the number or the order of `Rng` calls moves, which is the one
- * failure a refactor of `steer` is most likely to cause and the hardest to see by eye.
+ * With a target in sight the brain no longer rolls dice: it scores HOLD, PUSH, FALL_BACK and
+ * FLANK (`Tactics.ts`, S4 of the bot AI plan) and tries them best first. The rig sets
+ * `decisionNoise` to 0, so a score here is the formula and nothing else, and most cases use
+ * `CALM`, a tier table with `pushAggression` and `flankChance` at zero: there PUSH and FLANK are
+ * unavailable and HOLD wins, which is how the *order* of the remaining branches becomes
+ * observable at all. The noise is pinned by its own tests. Dice remain where the plan keeps them —
+ * the lost-target flank and push, the flank's side, the strafe — and are pinned by counting what a
+ * fixed seed actually does over 120 ticks: that count moves if the number or the order of `Rng`
+ * calls moves, which is the one failure a refactor of `steer` is most likely to cause and the
+ * hardest to see by eye.
  *
  * ## What is deliberately not pinned
  *
@@ -133,6 +137,8 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
   };
   const bot = new Bot({ entityId: 101, displayName: 'BOT ONE', team: 'A', tier: 'REGULAR', seed }, deps);
   bot.spawn(at.x, at.y, at.z, 0);
+  // The scores alone (S4): a test about the noise turns it back on.
+  bot.brain.decisionNoise = 0;
   return {
     bot,
     brain,
@@ -574,6 +580,142 @@ describe('the three manoeuvres a visible target can earn', () => {
     expect(Math.abs(toGoal - toTarget)).toBeGreaterThan(0.4);
     // On the flat: the greybox has no deck, so the high route finds nothing to take.
     expect(r.bot.brain.goalY).toBeLessThan(OPEN.y + 1.5);
+  });
+
+  it('draws exactly five numbers per four decisions while it holds, whatever the noise scale (S4)', () => {
+    for (const scale of [0, 1]) {
+      const held = rig();
+      const ref = rig();
+      held.bot.brain.decisionNoise = scale;
+      engaged(held, 15);
+      engaged(ref, 15);
+      for (let i = 0; i < 4; i++) {
+        held.bot.brain.decide(held.bot);
+        expect(held.bot.brain.state).toBe('ENGAGE');
+        expect(held.bot.brain.action).toBe('HOLD');
+      }
+      for (let i = 0; i < 5; i++) ref.bot.rng.float();
+      expect(held.bot.rng.float(), `scale ${scale}`).toBe(ref.bot.rng.float());
+    }
+  });
+
+  /** The brain's private scratch, read by the wiring tests below. */
+  function scratch(bot: Bot): { tacticalInput: TacticalInput } {
+    return bot.brain as unknown as { tacticalInput: TacticalInput };
+  }
+
+  /** Push and flank both certain. */
+  function eager(): TierTable {
+    const table = committedTo('push');
+    for (const tier of ['RECRUIT', 'REGULAR', 'HARDENED', 'VETERAN'] as const) table[tier].flankChance = 1;
+    return table;
+  }
+
+  it('fills the situation the scores read from what the bot believes (S4)', () => {
+    const r = rig(committedTo('push'));
+    Object.assign(r.brain, { pushScale: () => 3 });
+    engaged(r, 12);
+    r.bot.health.applyDamage(r.bot.health.max * 0.3);
+    r.bot.blackboard.sinceDamage = 1.4;
+    sees(r.bot, 12);
+    r.bot.blackboard.visibleEnemies = 2;
+    r.bot.brain.decide(r.bot);
+    const input = scratch(r.bot).tacticalInput;
+    expect(input.range).toBe(12);
+    expect(input.push).toBe(1);
+    expect(input.wound).toBeCloseTo(0.3, 9);
+    expect(input.outnumbered).toBe(true);
+    expect(input.underFire).toBe(true);
+    expect(input.current).toBe('HOLD');
+
+    r.bot.blackboard.sinceDamage = 1.6;
+    sees(r.bot, 12);
+    r.bot.blackboard.visibleEnemies = 1;
+    r.bot.brain.decide(r.bot);
+    expect(input.underFire).toBe(false);
+    expect(input.outnumbered).toBe(false);
+  });
+
+  it('draws the noise as five floats scaled to 0.35 (S4)', () => {
+    const r = rig();
+    const ref = rig();
+    engaged(r, 15);
+    engaged(ref, 15);
+    r.bot.brain.decide(r.bot);
+    const noise = scratch(r.bot).tacticalInput.noise;
+    for (let i = 0; i < 5; i++) expect(noise[i]).toBe(ref.bot.rng.float() * 0.35);
+  });
+
+  it('draws the noise again on the first decision after a reset (S4)', () => {
+    const r = rig();
+    const ref = rig();
+    engaged(r, 15);
+    engaged(ref, 15);
+    r.bot.brain.decide(r.bot);
+    for (let i = 0; i < 5; i++) ref.bot.rng.float();
+    r.bot.brain.reset();
+    engaged(r, 15);
+    r.bot.brain.decide(r.bot);
+    for (let i = 0; i < 5; i++) ref.bot.rng.float();
+    expect(r.bot.rng.float()).toBe(ref.bot.rng.float());
+  });
+
+  it('remembers what it did, HOLD included, and forgets it on reset (S4)', () => {
+    const r = rig(committedTo('flank'), 1234, OPEN);
+    engaged(r, 12);
+    sees(r.bot, 12);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.action).toBe('FLANK');
+    expect(scratch(r.bot).tacticalInput.current).toBe('HOLD');
+    // Every flank bearing off the navmesh: the flank fails and the bot holds.
+    r.bot.blackboard.noteSighting(2, 400, 1.6, 400, 0, 560, 0);
+    r.bot.brain.decide(r.bot);
+    expect(scratch(r.bot).tacticalInput.current).toBe('FLANK');
+    expect(r.bot.brain.action).toBe('HOLD');
+    r.bot.brain.action = 'PUSH';
+    r.bot.brain.reset();
+    expect(r.bot.brain.action).toBe('HOLD');
+  });
+
+  it('tries the next best when the best cannot be carried out, and starts each decision afresh (S4)', () => {
+    const r = rig(eager(), 1234, OPEN);
+    engaged(r, 12);
+    // At 30 m FLANK scores 0.88 and PUSH 0.825. The flank is made to fail, once, by hand.
+    const brain = r.bot.brain as unknown as { tryFlank(bot: Bot): boolean };
+    let flanks = 0;
+    brain.tryFlank = () => {
+      flanks++;
+      return false;
+    };
+    sees(r.bot, 30);
+    r.bot.brain.decide(r.bot);
+    expect(flanks).toBe(1);
+    expect(r.bot.brain.action).toBe('PUSH');
+    // Next decision, with the real flank back: it is tried again rather than remembered as failed.
+    delete (brain as { tryFlank?: unknown }).tryFlank;
+    r.bot.brain.action = 'HOLD';
+    sees(r.bot, 30);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.action).toBe('FLANK');
+  });
+
+  it('decides the same way twice from the same seed, noise and all (S4)', () => {
+    const run = (): string[] => {
+      const r = rig(committedTo('flank'), 99, OPEN);
+      r.bot.brain.decisionNoise = 1;
+      const seen: string[] = [];
+      for (let i = 0; i < 120; i++) {
+        sees(r.bot, 8 + (i % 7) * 3, i % 2 === 0 ? 1 : -1);
+        r.bot.blackboard.visibleEnemies = 1 + (i % 3);
+        r.bot.brain.decide(r.bot);
+        seen.push(`${r.bot.brain.state}/${r.bot.brain.action}/${r.bot.brain.goalX.toFixed(3)}`);
+      }
+      return seen;
+    };
+    const first = run();
+    expect(run()).toEqual(first);
+    // And the noise does something: not every decision of a flank-happy bot is the same one.
+    expect(new Set(first.map((s) => s.split('/')[1])).size).toBeGreaterThan(1);
   });
 
   it('fights where it stands when no bearing the sweep tries is walkable', () => {

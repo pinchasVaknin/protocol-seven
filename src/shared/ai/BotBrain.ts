@@ -116,6 +116,14 @@ const STRAFE_PROBE = 0.8;
 const FLANK_COMMIT_SECONDS = 5.0;
 
 /**
+ * The objective priority from which a badly hurt bot no longer breaks for cover (S3).
+ *
+ * A flag capture is 0.8 and gives way; a plant or a defuse is 0.9 and above and never does, because
+ * a bomb that is not planted or defused right now decides the round.
+ */
+const SURVIVAL_YIELDS_AT = 0.9;
+
+/**
  * How far above itself a bot looks for a flank route, metres (M4).
  *
  * On a map with a catwalk, "get around the side of them" and "get above them" are the same
@@ -200,6 +208,8 @@ export class BotBrain {
   objectiveId = '';
   objectiveLabel = '';
   objectiveAction = '';
+  /** Priority of the job the mode offered at the last decision, 0 when none (S3; S6 reads it). */
+  objectivePriority = 0;
   goalX = 0;
   goalY = 0;
   goalZ = 0;
@@ -270,6 +280,7 @@ export class BotBrain {
     this.state = 'IDLE';
     this.stateTime = 0;
     this.goal = 'NONE';
+    this.objectivePriority = 0;
     this.goalCell = -1;
     this.coverSlot = -1;
     this.strafing = false;
@@ -311,6 +322,8 @@ export class BotBrain {
     // A flank already under way is a commitment, not a suggestion. Ammo and a bad wound above
     // still take priority; the tactical picture merely changing no longer does.
     if (this.isFlankCommitted(bot, hurt)) return;
+
+    if (this.tryYieldObjective(bot, hurt, seeing, hasTarget)) return;
 
     /**
      * The mode's job (M7), asked **before** the target block rather than after it.
@@ -493,6 +506,18 @@ export class BotBrain {
     return true;
   }
 
+  /**
+   * A badly hurt bot that can see who hurt it leaves a job worth less than a bomb for cover (S3).
+   *
+   * The priority is the previous decision's, a quarter of a second old, on purpose: asking the mode
+   * again would call `assign` twice in one decision. No cover in range and the bot carries on.
+   */
+  private tryYieldObjective(bot: Bot, hurt: boolean, seeing: boolean, hasTarget: boolean): boolean {
+    const priority = this.objectivePriority;
+    if (!hurt || !seeing || !hasTarget || priority <= 0 || priority >= SURVIVAL_YIELDS_AT) return false;
+    return this.trySeekCover(bot);
+  }
+
   /** A flank under way for less than `FLANK_COMMIT_SECONDS`, by a bot that is not badly hurt. */
   private isFlankCommitted(bot: Bot, hurt: boolean): boolean {
     return (
@@ -528,12 +553,14 @@ export class BotBrain {
       target = fromStreak;
     }
     if (provider === null || target === null) {
+      this.objectivePriority = 0;
       this.objectiveId = '';
       this.objectiveLabel = '';
       this.objectiveAction = '';
       return false;
     }
 
+    this.objectivePriority = target.priority;
     this.objectiveId = target.id;
     this.objectiveLabel = target.label;
     this.objectiveAction = target.action;

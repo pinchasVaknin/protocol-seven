@@ -675,6 +675,64 @@ describe('the job the mode offers (M7)', () => {
     expect(r.bot.brain.objectiveId).toBe('package');
   });
 
+  it('remembers the priority it was offered, and forgets it on reset (S3)', () => {
+    const r = rig();
+    r.setObjective(provider(target({ priority: 0.8 })).provider);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.objectivePriority).toBe(0.8);
+    r.setObjective(null);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.objectivePriority).toBe(0);
+    r.setObjective(provider(target({ priority: 0.8 })).provider);
+    r.bot.brain.decide(r.bot);
+    r.bot.brain.reset();
+    expect(r.bot.brain.objectivePriority).toBe(0);
+  });
+
+  describe('a badly hurt bot under fire on its way to the job (S3)', () => {
+    /** On its way to a job of `priority`, then shot at: hurt (or not) and seeing (or not). */
+    function underFire(priority: number, opts: { hurt?: boolean; seeing?: boolean; noCover?: boolean } = {}): Rig {
+      const r = rig();
+      r.setObjective(provider(target({ priority, x: AT.x + 30 })).provider);
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+      if (opts.noCover) {
+        // One occupant per slot: `claim` releases whatever the same occupant held before.
+        for (let slot = 0; slot < r.brain.cover.count; slot++) r.brain.cover.claim(slot, 1000 + slot);
+      }
+      if (opts.seeing ?? true) sees(r.bot, 10);
+      else remembers(r.bot, 10, 1.0, 0.9);
+      if (opts.hurt ?? true) r.bot.health.applyDamage(100);
+      r.bot.brain.decide(r.bot);
+      return r;
+    }
+
+    it('breaks for cover from a flag capture at priority 0.8', () => {
+      const r = underFire(0.8);
+      expect(r.bot.brain.state).toBe('SEEK_COVER');
+      expect(r.bot.brain.goal).toBe('COVER');
+    });
+
+    it('never leaves a plant or a defuse, at 0.9 or at 0.95', () => {
+      expect(underFire(0.9).bot.brain.state).toBe('OBJECTIVE');
+      expect(underFire(0.95).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('keeps going when it is not hurt', () => {
+      expect(underFire(0.8, { hurt: false }).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('keeps going when it is hurt but cannot see who did it', () => {
+      expect(underFire(0.8, { seeing: false }).bot.brain.state).toBe('OBJECTIVE');
+    });
+
+    it('keeps going when there is no cover in range', () => {
+      const r = underFire(0.8, { noCover: true });
+      expect(r.bot.brain.state).toBe('OBJECTIVE');
+      expect(r.bot.brain.coverSlot).toBe(-1);
+    });
+  });
+
   it('keeps the job the mode offered when the streak offers less', () => {
     const r = rig();
     r.setObjective(provider(target({ id: 'flag', priority: 0.8 })).provider);

@@ -899,3 +899,27 @@ describe('disposal', () => {
     expect(() => bus.emit(EV.WeaponFired, fired(100))).not.toThrow();
   });
 });
+
+describe('working the map out while the match runs (bot AI plan, S5c-A)', () => {
+  it('analyses a tick at a time and finishes inside the first twelve seconds', () => {
+    const { director } = populated(2, 2);
+    const analysis = director.analysis;
+    if (analysis === null) throw new Error('the analysis is on by default');
+    expect(analysis.ready).toBe(false);
+    for (let tick = 1; tick <= 700 && !analysis.ready; tick++) director.simulate(tick, tick * 16);
+    expect(analysis.ready, 'ready inside 700 ticks on the greybox').toBe(true);
+    const report = analysis.report();
+    expect(report.searches).toBe(300);
+    expect(report.rays).toBeGreaterThan(1000);
+    expect(report.medianExposure).toBeGreaterThan(0);
+    expect(report.topTraffic).toBeGreaterThan(0);
+  });
+
+  it('pays nothing where nobody reads it', () => {
+    const { director } = rig({ analyse: false });
+    director.populate(2, 2, MIX);
+    expect(director.analysis).toBeNull();
+    for (let tick = 1; tick <= 10; tick++) director.simulate(tick, tick * 16);
+    expect(director.bots.length).toBe(4);
+  });
+});

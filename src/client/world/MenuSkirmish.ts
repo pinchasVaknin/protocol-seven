@@ -260,6 +260,8 @@ export class MenuSkirmish extends Disposable {
       player: new EmptySeat(),
       seed: deps.seed,
       nav: deps.nav,
+      // The backdrop does not pay for map analysis: nothing behind the menu reads it (S5c-A).
+      analyse: false,
     });
   }
 

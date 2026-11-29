@@ -45,6 +45,7 @@ import { CoverIndex } from './Cover';
 import type { ObjectiveProvider } from './ObjectiveIntent';
 import { BOT_TIERS, type PerceptionConfig, type TierTable } from './DifficultyTiers';
 import { NoiseKind, Perception } from './Perception';
+import { MapAnalysis } from './MapAnalysis';
 import { Pathfinder } from './Pathing';
 import { dealTiers, seatToVacate } from './RosterDeal';
 import { hitsFrom, shotsFrom } from '../combat/ShotAccounting';
@@ -99,6 +100,12 @@ export interface BotDirectorDeps {
    * path still want: one match, one bake, nothing to cache it in.
    */
   readonly nav?: NavGrid;
+  /**
+   * Work the map out while the match runs (bot AI plan, S5c). Default true.
+   *
+   * The menu fight passes false: a backdrop must not pay for analysis nothing looks at.
+   */
+  readonly analyse?: boolean;
   /**
    * Issue every bot this weapon instead of drawing from its tier's pool. Harness only.
    *
@@ -226,6 +233,23 @@ export const RESPAWN_SECONDS = 4.5;
 const NAV_CELL = 0.5;
 
 /** Spacing of sampled patrol destinations, metres. */
+/**
+ * Rays of map analysis per tick (S5c-A), and so one route search per tick.
+ *
+ * Counts, never milliseconds: the same work on a fast machine and a slow one.
+ */
+const ANALYSIS_BUDGET = 600;
+
+/**
+ * Ticks before the analysis starts (S5c-A).
+ *
+ * Not politeness: the first call into the collision world's segment test is the one that pays
+ * for compiling it, and 600 of them on tick 1 measured 6 ms on Foundry — against 0.9 ms for the
+ * same tick with the analysis off, and 0.8 ms for the same 600 rays once the path is warm.
+ * Perception warms it within half a second by itself.
+ */
+const ANALYSIS_WARMUP_TICKS = 30;
+
 const PATROL_SPACING = 7;
 
 /**
@@ -366,6 +390,8 @@ export class BotDirector extends Disposable {
   readonly bots: Bot[] = [];
   readonly roster: Combatant[] = [];
   readonly navStats: NavStats;
+  /** What the bots have worked out about this map (S5c-A), or null when `analyse` is false. */
+  readonly analysis: MapAnalysis | null;
 
   private readonly deps: BotDirectorDeps;
   private readonly brainDeps: BrainDeps;
@@ -410,6 +436,16 @@ export class BotDirector extends Disposable {
     );
     this.scheduler = new AiScheduler(deps.scheduler);
 
+    this.analysis =
+      deps.analyse === false
+        ? null
+        : new MapAnalysis(
+            this.nav,
+            this.perception,
+            patrolCells,
+            (nav) => new Pathfinder(nav, deps.movement.stepHeight, deps.movement.groundSnapDist),
+            deps.seed,
+          );
     this.brainDeps = this.makeBrainDeps(patrolCells);
 
     this.roster.push(deps.player);
@@ -597,6 +633,7 @@ export class BotDirector extends Disposable {
 
     this.tallyTick(tick);
     scheduler.runPathBudget(this.pathfinder);
+    this.stepAnalysis();
     scheduler.endTick();
   }
 
@@ -893,6 +930,19 @@ export class BotDirector extends Disposable {
       if (dx * dx + dz * dz <= r2) count++;
     }
     return count;
+  }
+
+  /**
+   * One tick's worth of map analysis, inside the block the scheduler times (S5c-A).
+   *
+   * Budgeted in ray counts rather than milliseconds, so the work is the same on every machine
+   * and a seeded match stays reproducible. It ends about twelve seconds in and costs nothing
+   * after that.
+   */
+  private stepAnalysis(): void {
+    const analysis = this.analysis;
+    if (analysis === null || analysis.ready || this.tick < ANALYSIS_WARMUP_TICKS) return;
+    analysis.step(ANALYSIS_BUDGET);
   }
 
   /**

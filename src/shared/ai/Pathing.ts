@@ -154,6 +154,8 @@ export class Pathfinder {
   private readonly nodeState: Uint8Array;
   private readonly heap: Int32Array;
   private readonly rawPath: Int32Array;
+  /** Cells the last finished search traced, for `visitRawPath` (S5c-A). */
+  private rawCount = 0;
   private stampCounter = 0;
   private heapCount = 0;
 
@@ -223,6 +225,20 @@ export class Pathfinder {
     slot.start = startIndex;
     slot.goal = goalIndex;
     this.queueCount++;
+  }
+
+  /**
+   * Walk the raw cells of the search that just finished, start to goal (S5c-A).
+   *
+   * The smoothed waypoints a client gets are a route to walk; the raw cells are the route the
+   * graph actually took, which is what map analysis counts traffic over. Valid from inside
+   * `onPathReady` until the next search is served, and read-only: the callback gets cell
+   * indices and the array stays the pathfinder's.
+   */
+  visitRawPath(visit: (cell: number) => void): void {
+    for (let i = 0; i < this.rawCount; i++) {
+      visit(this.rawPath[i] ?? 0);
+    }
   }
 
   /** Drop a client's queued request and abandon its search if it is the active one. */
@@ -418,6 +434,7 @@ export class Pathfinder {
       node = prev;
     }
     if (n < cap) this.rawPath[n++] = this.activeStart;
+    this.rawCount = n;
     // Reverse in place: the chain was built goal-first.
     for (let i = 0, j = n - 1; i < j; i++, j--) {
       const tmp = this.rawPath[i] ?? 0;

@@ -74,6 +74,8 @@ export class AiDebug {
 
   private readonly disposables: Array<{ dispose(): void }> = [];
   private enabled = false;
+  /** The exposure colours go on once, on the first frame after the analysis finishes (S5c-A). */
+  private exposurePainted = false;
   private spawnVizEnabled = false;
   private spawnVizTimer = 0;
 
@@ -190,6 +192,7 @@ export class AiDebug {
   /** Rebuild the dynamic buffers. Called once per rendered frame, skipped while off. */
   update(dt = 0): void {
     if (!this.enabled) return;
+    this.paintExposure();
     this.updatePaths();
     this.updateLos();
     this.updateCover();
@@ -285,6 +288,29 @@ export class AiDebug {
     const points = new THREE.Points(geo, mat);
     points.frustumCulled = false;
     return points;
+  }
+
+  /**
+   * Recolour the navmesh points by exposure, once, when the analysis finishes (S5c-A).
+   *
+   * Height is what the points carry until then, which is the only thing there is to say about a
+   * map nobody has looked at yet. Exposure is the more useful picture and it replaces it: dark
+   * where a bot is unseen from the places bots watch from, bright where it is in the open.
+   */
+  private paintExposure(): void {
+    const analysis = this.director.analysis;
+    if (this.exposurePainted || analysis === null || !analysis.ready) return;
+    this.exposurePainted = true;
+    const nav = this.director.nav;
+    const colours = this.navPoints.geometry.getAttribute('color');
+    let w = 0;
+    for (let i = 0; i < nav.cellCount; i++) {
+      if (!nav.isWalkable(i)) continue;
+      const e = analysis.exposure[i] ?? 0;
+      colours.setXYZ(w, 0.15 + e * 0.85, 0.65 - e * 0.5, 0.35 - e * 0.3);
+      w++;
+    }
+    colours.needsUpdate = true;
   }
 
   private updatePaths(): void {

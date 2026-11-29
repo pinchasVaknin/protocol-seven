@@ -180,6 +180,23 @@ const FIRING_COMMIT_WALK = 4;
 const FIRING_COMMIT_HELD = 8;
 
 /**
+ * Keeping the cover slot a bot is already walking to (S5c-B repair).
+ *
+ * `trySeekCover` runs on every decision a hurt bot with a target makes, and it chose from
+ * scratch each time: two metres on and a different slot was nearest, so the bot dropped its
+ * claim, took another and asked for a new route, four times a second the whole way there. The
+ * cover S5c-B derives from the walls turned that from rare into normal.
+ *
+ * Keeping it outright is worse, and measured so: the re-choice was also how a bot got out of a
+ * slot it could not reach, and holding on until the stuck timer fires makes a wedge out of a
+ * detour. So the slot is kept only while the bot is **closing on it** — a few centimetres per
+ * decision is enough — and dropped the moment it stops, which is sooner than the old churn
+ * would have moved it anyway. Arrival ends the question: a bot at its slot is working it.
+ */
+const COVER_KEEP_SECONDS = 8;
+const COVER_CLOSING_STEP = 0.05;
+
+/**
  * How close a target has to be for a dry rifle to become a drawn pistol, metres (S5b).
  *
  * Further out than this and reloading is the better answer: the walk to cover and the reload
@@ -351,6 +368,13 @@ export class BotBrain {
   private stuckMarkX = 0;
   private stuckMarkZ = 0;
   private patrolCursor = 0;
+  /**
+   * Nearest the bot has been to the cover slot it holds, so a stall is visible (S5c-B).
+   *
+   * Infinity until the first decision that keeps the slot, which is the first one that can
+   * compare: the decision that took the slot has nothing to compare against.
+   */
+  private coverApproach = Infinity;
   /** What the tactical scores are computed from, refilled every decision with a target in sight (S4). */
   private readonly tacticalInput: TacticalInput = {
     range: 0,
@@ -430,6 +454,7 @@ export class BotBrain {
     this.slideWasActive = false;
     this.goalCell = -1;
     this.coverSlot = -1;
+    this.coverApproach = Infinity;
     this.strafing = false;
     this.strafeTimer = 0;
     this.peeking = false;
@@ -1069,6 +1094,7 @@ export class BotBrain {
     if (!isLegalBotTransition(this.state, 'SEEK_COVER')) return false;
     const bb = bot.blackboard;
     if (!bb.hasKnownTarget) return false;
+    if (this.keepsCover(bot)) return true;
     const slot = this.deps.cover.select(
       bot.entityId,
       bot.px,
@@ -1087,6 +1113,29 @@ export class BotBrain {
     this.coverSlot = slot;
     this.setGoal('COVER', point.x, point.y, point.z);
     this.transition(bot, 'SEEK_COVER');
+    return true;
+  }
+
+  /**
+   * The cover a bot already holds, kept while it is still getting there (S5c-B repair).
+   *
+   * Four ways to lose it: the state left SEEK_COVER, the threat came round to where the slot no
+   * longer hides the bot, eight seconds went by, or the bot stopped closing on it. The last one
+   * is the important one — it is what keeps a bot that cannot reach its slot from standing there
+   * insisting, and it answers a decision sooner than the stuck detector would.
+   */
+  private keepsCover(bot: Bot): boolean {
+    if (this.state !== 'SEEK_COVER' || this.goal !== 'COVER' || this.coverSlot < 0) return false;
+    if (this.stateTime >= COVER_KEEP_SECONDS) return false;
+    const gap = Math.hypot(this.goalX - bot.px, this.goalZ - bot.pz);
+    if (gap > GOAL_RADIUS && gap > this.coverApproach - COVER_CLOSING_STEP) return false;
+    const bb = bot.blackboard;
+    if (
+      !this.deps.cover.protects(this.coverSlot, bb.lastKnownX, bb.lastKnownY, bb.lastKnownZ, this.deps.perception)
+    ) {
+      return false;
+    }
+    this.coverApproach = Math.min(this.coverApproach, gap);
     return true;
   }
 

@@ -1848,3 +1848,120 @@ describe('the slide into cover (bot AI plan, S5b)', () => {
     expect(r.brain.tally.summary().slides, 'once per slide, not per tick').toBe(1);
   });
 });
+
+describe('the cover a bot is already walking to (bot AI plan, S5c-B repair)', () => {
+  /** Count what `select` is asked, so churn is visible. */
+  function countSelects(r: Rig): { calls: number } {
+    const record = { calls: 0 };
+    const index = r.brain.cover;
+    const real = index.select.bind(index);
+    Object.assign(index, {
+      select: (...args: Parameters<typeof index.select>) => {
+        record.calls++;
+        return real(...args);
+      },
+    });
+    return record;
+  }
+
+  /** Whether the slot the bot holds still hides it from the threat. */
+  function setFacing(r: Rig, faces: boolean): void {
+    Object.assign(r.brain.cover, { protects: () => faces });
+  }
+
+  /** A hurt bot with a target in sight, which is what sends it looking for cover. */
+  function seeking(r: Rig): void {
+    engaged(r, 10);
+    r.bot.health.applyDamage(r.bot.health.max * 0.6);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('SEEK_COVER');
+    expect(r.bot.brain.coverSlot).toBeGreaterThanOrEqual(0);
+    setFacing(r, true);
+  }
+
+  /** Put the bot `metres` from the cover goal it is walking to. */
+  function standOff(r: Rig, metres: number): void {
+    const brain = r.bot.brain;
+    const dx = brain.goalX - r.bot.px;
+    const dz = brain.goalZ - r.bot.pz;
+    const len = Math.max(1e-6, Math.hypot(dx, dz));
+    // Moved, not respawned: `spawn` would heal the bot and reset the brain under the test.
+    r.bot.controller.sim.x = brain.goalX - (dx / len) * metres;
+    r.bot.controller.sim.z = brain.goalZ - (dz / len) * metres;
+  }
+
+  it('keeps the slot while it is still closing on it', () => {
+    const r = rig();
+    seeking(r);
+    const held = r.bot.brain.coverSlot;
+    const selects = countSelects(r);
+    for (let step = 4; step >= 2; step--) {
+      standOff(r, step);
+      sees(r.bot, 10);
+      r.bot.brain.decide(r.bot);
+    }
+    expect(selects.calls, 'nothing was chosen again').toBe(0);
+    expect(r.bot.brain.coverSlot).toBe(held);
+  });
+
+  it('chooses again the moment it stops closing', () => {
+    const r = rig();
+    seeking(r);
+    const selects = countSelects(r);
+    standOff(r, 4);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls, 'the first step closed on it').toBe(0);
+    // Standing still: no progress, so the slot is not worth insisting on.
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls).toBe(1);
+  });
+
+  it('stops asking once it has arrived', () => {
+    const r = rig();
+    seeking(r);
+    const selects = countSelects(r);
+    standOff(r, 0.4);
+    for (let i = 0; i < 3; i++) {
+      sees(r.bot, 10);
+      r.bot.brain.decide(r.bot);
+    }
+    expect(selects.calls, 'a bot at its slot is working it, not choosing').toBe(0);
+  });
+
+  it('gives the slot up when the threat comes round it', () => {
+    const r = rig();
+    seeking(r);
+    const selects = countSelects(r);
+    standOff(r, 4);
+    setFacing(r, false);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls).toBe(1);
+  });
+
+  it('gives it up when the stuck detector drops the goal', () => {
+    const r = rig();
+    seeking(r);
+    const selects = countSelects(r);
+    standOff(r, 4);
+    // What `updateStuck` does when a bot makes no headway: the path goes and the goal with it.
+    r.bot.brain.goal = 'NONE';
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls, 'a dropped goal is not a slot worth keeping').toBe(1);
+  });
+
+  it('gives it up after eight seconds of trying', () => {
+    const r = rig();
+    seeking(r);
+    const selects = countSelects(r);
+    standOff(r, 4);
+    r.bot.brain.stateTime = 8;
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls).toBe(1);
+  });
+});

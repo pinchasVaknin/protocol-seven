@@ -41,6 +41,8 @@ export interface TacticalInput {
   coverReady: boolean;
   /** The bot is told to hold a position. Always false until S7. */
   holdsBase: boolean;
+  /** The pistol is in the bot's hands (S5b): no charging, and cover is worth more. */
+  onSidearm: boolean;
   /** The action the bot is already carrying out; it earns `HYSTERESIS`. */
   current: TacticalAction;
   /** Per-bot noise, one value per action in `TACTICAL_ACTIONS` order. */
@@ -69,6 +71,14 @@ const HYSTERESIS = 0.12;
 const EXCESS_SPAN = 10;
 /** Cover this close to the target is worth less: the bot is already in the fight. */
 const COVER_TOO_CLOSE = 7;
+
+/**
+ * What cover is worth extra with the pistol out (S5b).
+ *
+ * The sidearm's own profile would read as a weapon that wants to be close, so a bot down to its
+ * pistol would charge. It stops closing and stops flanking, and would rather be behind something.
+ */
+const SIDEARM_COVER = 0.2;
 //#endregion
 
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
@@ -100,12 +110,12 @@ export function scoreActions(input: TacticalInput, out: Float64Array, noiseScale
 
   out[ACTION_HOLD] = 0.5;
   out[ACTION_PUSH] =
-    input.push > 0 && input.range > input.preferredRange && !input.holdsBase
+    input.push > 0 && input.range > input.preferredRange && !input.holdsBase && !input.onSidearm
       ? 0.35 + 0.5 * input.push * (0.5 + 0.5 * excess) - 0.25 * outnumbered - 0.3 * wound
       : UNAVAILABLE;
   out[ACTION_FALL_BACK] = input.range < input.minComfortRange ? 0.9 : UNAVAILABLE;
   out[ACTION_FLANK] =
-    input.flankChance > 0 && !input.holdsBase
+    input.flankChance > 0 && !input.holdsBase && !input.onSidearm
       ? 0.28 + 0.6 * input.flankChance - 0.2 * outnumbered - 0.2 * wound
       : UNAVAILABLE;
   out[ACTION_COVER] = input.coverReady ? coverScore(input, outnumbered) : UNAVAILABLE;
@@ -142,7 +152,7 @@ export function bestAction(scores: Float64Array, tried: Uint8Array): number {
 //#region Internal Helpers
 function coverScore(input: TacticalInput, outnumbered: number): number {
   const closePenalty = input.range < COVER_TOO_CLOSE ? 0.3 : 0;
-  const base = input.holdsBase ? 0.1 : 0;
+  const base = (input.holdsBase ? 0.1 : 0) + (input.onSidearm ? SIDEARM_COVER : 0);
   return (
     0.28 + 0.35 * (input.underFire ? 1 : 0) + 0.25 * input.wound + 0.15 * outnumbered - closePenalty + base
   );

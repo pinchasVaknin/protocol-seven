@@ -44,7 +44,7 @@ const SUMMED = [
   'deathsReloadSeeing', 'deathsEmpty', 'deathsRunToCover', 'deathsInCover', 'freshContacts',
   'firstBursts', 'ticks',
   // Counters later stages add; absent in S0 and then simply zero.
-  'holds', 'holdTimeouts',
+  'holds', 'holdTimeouts', 'slides', 'deathsSidearm',
 ];
 
 const pct = (n, d) => (d > 0 ? (100 * n) / d : 0);
@@ -111,10 +111,16 @@ function runCell(cell, seed, matches) {
 }
 
 function summarise(cell, tactics, ends) {
-  const s = { matches: tactics.length, stateTicks: {}, wins: { A: 0, B: 0, DRAW: 0, other: 0 } };
+  const s = {
+    matches: tactics.length,
+    stateTicks: {},
+    stuckByState: {},
+    wins: { A: 0, B: 0, DRAW: 0, other: 0 },
+  };
   for (const key of SUMMED) s[key] = tactics.reduce((n, t) => n + (t[key] ?? 0), 0);
   for (const state of STATES) {
     s.stateTicks[state] = tactics.reduce((n, t) => n + (t.stateTicks?.[state] ?? 0), 0);
+    s.stuckByState[state] = tactics.reduce((n, t) => n + (t.stuckByState?.[state] ?? 0), 0);
   }
   for (const t of tactics) {
     const w = t.winner === 'A' || t.winner === 'B' ? t.winner : t.winner === 'DRAW' ? 'DRAW' : 'other';
@@ -136,10 +142,13 @@ function summarise(cell, tactics, ends) {
   row.stuckFrozen = s.stuckFrozen;
   row.holds = s.holds;
   row.holdTimeouts = s.holdTimeouts;
+  row.slides = s.slides;
+  row.deathsSidearm = s.deathsSidearm;
   row.aiP99 = Math.round(s.aiP99 * 1000) / 1000;
   row.wins = s.wins;
   row.scores = s.scoresSummed;
   row.states = Object.fromEntries(STATES.map((st) => [st, round1(pct(s.stateTicks[st], s.steerTicks))]));
+  row.stuckByState = Object.fromEntries(STATES.filter((st) => s.stuckByState[st] > 0).map((st) => [st, s.stuckByState[st]]));
   row.hitRate = Object.fromEntries(
     Object.entries(s.hitRateByTier).map(([t, r]) => [t, round1(pct(r.hits, r.shots))]),
   );
@@ -201,7 +210,7 @@ function compare(aPath, bPath) {
   const a = JSON.parse(fs.readFileSync(aPath, 'utf8'));
   const b = JSON.parse(fs.readFileSync(bPath, 'utf8'));
   console.log(`A: ${aPath} (seed ${a.seed})\nB: ${bPath} (seed ${b.seed})`);
-  const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'scores']);
+  const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'slides', 'deathsSidearm', 'scores']);
   for (const cb of b.cells) {
     const ca = a.cells.find((c) => c.row.id === cb.row.id);
     if (ca === undefined) continue;

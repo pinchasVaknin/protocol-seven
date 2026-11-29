@@ -32,6 +32,7 @@ function input(over: Partial<TacticalInput> = {}): TacticalInput {
     underFire: false,
     coverReady: false,
     holdsBase: false,
+    onSidearm: false,
     current: 'HOLD',
     noise: new Float64Array(5),
     ...over,
@@ -133,6 +134,19 @@ describe('the choice', () => {
     expect(out[ACTION_PUSH]).toBe(UNAVAILABLE);
     expect(out[ACTION_FALL_BACK]).toBe(UNAVAILABLE);
     expect(out[ACTION_COVER]).toBe(UNAVAILABLE);
+  });
+
+  it('keeps a pistol out of a charge, and makes cover worth more (S5b)', () => {
+    const pistol = { onSidearm: true, range: 26, push: 1, flankChance: 1, coverReady: true };
+    const out = scored(pistol);
+    expect(out[ACTION_PUSH]).toBe(UNAVAILABLE);
+    expect(out[ACTION_FLANK]).toBe(UNAVAILABLE);
+    expect(out[ACTION_COVER]).toBeCloseTo(0.48, 12);
+    // The same situation with the rifle in hand leaves all three where they were.
+    const rifle = scored({ ...pistol, onSidearm: false });
+    expect(rifle[ACTION_PUSH]).toBeGreaterThan(0);
+    expect(rifle[ACTION_FLANK]).toBeGreaterThan(0);
+    expect(rifle[ACTION_COVER]).toBeCloseTo(0.28, 12);
   });
 
   it('lists the actions in the order every array is indexed by', () => {

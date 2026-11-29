@@ -27,6 +27,8 @@ export interface TallyVictim extends TallyBot {
   readonly path: { readonly active: boolean };
   readonly reloading: boolean;
   readonly magazine: number;
+  /** The pistol was in its hands when it died (S5b). */
+  readonly onSidearm: boolean;
 }
 
 /** Anyone a bot can target: a bot, or a human on the roster. */
@@ -47,6 +49,8 @@ export interface TacticalSummary {
   steerTicks: number;
   coverNoPathTicks: number;
   stateTicks: Record<string, number>;
+  /** Live stuck events by the state the bot was in when it wedged (S5b). */
+  stuckByState: Record<string, number>;
   stuckLive: number;
   stuckFrozen: number;
   knownTargetTicks: number;
@@ -67,6 +71,8 @@ export interface TacticalSummary {
   deathsInCover: number;
   holds: number;
   holdTimeouts: number;
+  slides: number;
+  deathsSidearm: number;
 }
 //#endregion
 
@@ -148,9 +154,20 @@ export class TacticalTally {
   holds = 0;
   /** Holds that ran out after `HOLD_MAX` decisions and sent the bot in anyway (S3b). */
   holdTimeouts = 0;
+  /** Slides the bodies actually started, counted on the tick they begin (S5b). */
+  slides = 0;
+  /** Deaths with the pistol in hand, the price of the sidearm rule (S5b). */
+  deathsSidearm = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
+  /**
+   * Live stuck events per state, indexed like `TALLY_STATES` (S5b).
+   *
+   * `stuckLive` says how often bots wedge; this says where, which is the difference between
+   * tuning a threshold and finding out that one state is walking bots into corners.
+   */
+  readonly stuckByState = new Float64Array(TALLY_STATES.length);
 
   private readonly done = new Uint8Array(MAX_BOTS);
   private readonly bearing = new Float64Array(MAX_ATTACKERS);
@@ -181,6 +198,11 @@ export class TacticalTally {
     this.holdTimeouts++;
   }
 
+  /** A body began a slide (S5b). Counted once per slide, not per tick of one. */
+  noteSlide(): void {
+    this.slides++;
+  }
+
   /** One `transition` the legal table refused. */
   noteRejected(): void {
     this.rejected++;
@@ -195,9 +217,14 @@ export class TacticalTally {
   }
 
   /** A stuck event, split by whether the bot was allowed to move at all. */
-  noteStuck(frozen: boolean): void {
-    if (frozen) this.stuckFrozen++;
-    else this.stuckLive++;
+  noteStuck(frozen: boolean, state: BotState): void {
+    if (frozen) {
+      this.stuckFrozen++;
+      return;
+    }
+    this.stuckLive++;
+    const at = TALLY_STATES.indexOf(state);
+    if (at >= 0) this.stuckByState[at] = (this.stuckByState[at] ?? 0) + 1;
   }
 
   /** One living bot that believes in a target; `dead` when that target is a dead bot. */
@@ -221,6 +248,7 @@ export class TacticalTally {
     }
     if (victim.reloading && victim.blackboard.hasLos) this.deathsReloadSeeing++;
     if (victim.magazine <= 0) this.deathsEmpty++;
+    if (victim.onSidearm) this.deathsSidearm++;
     if (state === 'SEEK_COVER') {
       if (victim.path.active) this.deathsRunToCover++;
       else this.deathsInCover++;
@@ -269,14 +297,19 @@ export class TacticalTally {
     this.deathsInCover = 0;
     this.holds = 0;
     this.holdTimeouts = 0;
+    this.slides = 0;
+    this.deathsSidearm = 0;
     this.stateTicks.fill(0);
+    this.stuckByState.fill(0);
   }
 
   /** Plain numbers. Allocates; it is for the end-of-match report, never for a tick. */
   summary(): TacticalSummary {
+    const stuckByState: Record<string, number> = {};
     const stateTicks: Record<string, number> = {};
     for (let i = 0; i < TALLY_STATES.length; i++) {
       stateTicks[TALLY_STATES[i] as string] = this.stateTicks[i] ?? 0;
+      stuckByState[TALLY_STATES[i] as string] = this.stuckByState[i] ?? 0;
     }
     return {
       decisions: this.decisions,
@@ -288,6 +321,7 @@ export class TacticalTally {
       steerTicks: this.steerTicks,
       coverNoPathTicks: this.coverNoPathTicks,
       stateTicks,
+      stuckByState,
       stuckLive: this.stuckLive,
       stuckFrozen: this.stuckFrozen,
       knownTargetTicks: this.knownTargetTicks,
@@ -308,6 +342,8 @@ export class TacticalTally {
       deathsInCover: this.deathsInCover,
       holds: this.holds,
       holdTimeouts: this.holdTimeouts,
+      slides: this.slides,
+      deathsSidearm: this.deathsSidearm,
     };
   }
   //#endregion

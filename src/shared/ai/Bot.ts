@@ -13,9 +13,10 @@ import type { ThrowPhase } from '../equipment/ThrowController';
 import { Health, type HealthConfig } from '../player/Health';
 import type { MovementConfig } from '../player/MovementConfig';
 import { PlayerController } from '../player/PlayerController';
+import { canStartSlide } from '../player/Slide';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import type { ViewmodelConfig } from '../weapons/ViewmodelConfig';
-import { heldMoveScale, type WeaponDef } from '../weapons/WeaponDefs';
+import { cloneWeaponDef, heldMoveScale, PISTOL_DEFAULT, type WeaponDef } from '../weapons/WeaponDefs';
 import { WeaponSystem } from '../weapons/WeaponSystem';
 import { BotBlackboard, FORGET_BELOW } from './BotBlackboard';
 import { BotBrain, type BrainDeps } from './BotBrain';
@@ -59,6 +60,10 @@ export interface BotDeps {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/** Inventory slots a bot carries (S5b): the loadout weapon, then the pistol. */
+const PRIMARY_SLOT = 0;
+const SIDEARM_SLOT = 1;
+
 const evBotState = { entityId: 0, from: 'IDLE' as BotState, to: 'IDLE' as BotState, tier: 'REGULAR' as BotTier };
 //#endregion
 
@@ -198,9 +203,9 @@ export class Bot implements Combatant, PathClient {
     this.controller = new PlayerController(deps.movement, deps.world, deps.bus, spec.entityId);
     this.weapons = new WeaponSystem(
       deps.weaponDef,
-      // No secondary: nothing in `ai/` swaps weapons, and a holstered pistol a bot will
-      // never draw is a second magazine to keep in sync for nothing.
-      null,
+      // A pistol in the second slot (S5b). A bot whose rifle runs dry in front of somebody
+      // draws it instead of reloading in the open, which is where most of them died.
+      cloneWeaponDef(PISTOL_DEFAULT),
       deps.world,
       deps.damage,
       deps.bus,
@@ -340,6 +345,54 @@ export class Bot implements Combatant, PathClient {
 
   get grounded(): boolean {
     return this.controller.sim.grounded;
+  }
+
+  /**
+   * Whether the body would accept a slide right now (S5b).
+   *
+   * The controller's own gate — speed, the sprint hold, the ground, the 1.2 s cool-down — asked
+   * before the brain presses rather than after. Pressing crouch on a tick the slide is refused
+   * is not free: the bot crouches instead, and a bot that does that every other tick for the
+   * last few metres crawls into cover rather than sliding into it.
+   */
+  get slideReady(): boolean {
+    return canStartSlide(this.controller.sim, this.deps.movement);
+  }
+
+  /** True while the controller is running a slide (S5b). The tally counts the starts. */
+  get sliding(): boolean {
+    return this.controller.sim.slideActive;
+  }
+
+  /** Seconds the sprint button has been held on the ground. The slide window reads it (S5b). */
+  get sprintHeldTime(): number {
+    return this.controller.sim.sprintHeldTime;
+  }
+
+  /** The pistol is in the bot's hands rather than holstered (S5b). */
+  get onSidearm(): boolean {
+    return this.weapons.inventory.activeSlotIndex === SIDEARM_SLOT;
+  }
+
+  /** A swap is under way, so neither weapon is really in hand yet (S5b). */
+  get swapping(): boolean {
+    return this.weapons.inventory.swapping;
+  }
+
+  get primaryMag(): number {
+    return this.weapons.inventory.at(PRIMARY_SLOT)?.mag ?? 0;
+  }
+
+  get primaryReserve(): number {
+    return this.weapons.inventory.at(PRIMARY_SLOT)?.reserve ?? 0;
+  }
+
+  get sidearmMag(): number {
+    return this.weapons.inventory.at(SIDEARM_SLOT)?.mag ?? 0;
+  }
+
+  get sidearmReserve(): number {
+    return this.weapons.inventory.at(SIDEARM_SLOT)?.reserve ?? 0;
   }
 
   get magazine(): number {

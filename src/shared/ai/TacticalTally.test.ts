@@ -41,7 +41,7 @@ function bot(s: Spec): TallyBot {
 function victim(
   s: Spec,
   state: BotState,
-  extra: { pathActive?: boolean; reloading?: boolean; magazine?: number } = {},
+  extra: { pathActive?: boolean; reloading?: boolean; magazine?: number; onSidearm?: boolean } = {},
 ): TallyVictim {
   return {
     ...bot(s),
@@ -49,6 +49,7 @@ function victim(
     path: { active: extra.pathActive ?? false },
     reloading: extra.reloading ?? false,
     magazine: extra.magazine ?? 30,
+    onSidearm: extra.onSidearm ?? false,
   };
 }
 
@@ -59,10 +60,13 @@ describe('TacticalTally', () => {
     const t = new TacticalTally();
     const s = t.summary();
     for (const [key, value] of Object.entries(s)) {
-      if (key === 'stateTicks') continue;
+      if (key === 'stateTicks' || key === 'stuckByState') continue;
       expect(value, key).toBe(0);
     }
-    for (const state of TALLY_STATES) expect(s.stateTicks[state], state).toBe(0);
+    for (const state of TALLY_STATES) {
+      expect(s.stateTicks[state], state).toBe(0);
+      expect(s.stuckByState[state], state).toBe(0);
+    }
   });
 
   it('counts a refused transition when told', () => {
@@ -97,13 +101,21 @@ describe('TacticalTally', () => {
     expect(s.coverNoPathTicks).toBe(1);
   });
 
-  it('splits stuck events into frozen and live', () => {
+  it('splits stuck events into frozen and live, and the live ones by state (S5b)', () => {
     const t = new TacticalTally();
-    t.noteStuck(true);
-    t.noteStuck(true);
-    t.noteStuck(false);
-    expect(t.summary().stuckFrozen).toBe(2);
-    expect(t.summary().stuckLive).toBe(1);
+    t.noteStuck(true, 'PATROL');
+    t.noteStuck(true, 'PATROL');
+    t.noteStuck(false, 'SEEK_COVER');
+    t.noteStuck(false, 'SEEK_COVER');
+    t.noteStuck(false, 'OBJECTIVE');
+    const s = t.summary();
+    expect(s.stuckFrozen).toBe(2);
+    expect(s.stuckLive).toBe(3);
+    // Where a bot wedges is the question a count alone cannot answer. A frozen bot's wedge is
+    // nobody's behaviour, so it is left out of the split.
+    expect(s.stuckByState.SEEK_COVER).toBe(2);
+    expect(s.stuckByState.OBJECTIVE).toBe(1);
+    expect(s.stuckByState.PATROL).toBe(0);
   });
 
   it('counts the ticks a bot believes in a dead target', () => {
@@ -270,11 +282,25 @@ describe('TacticalTally', () => {
     });
   });
 
+  it('counts the slides and the deaths with a pistol in hand (S5b)', () => {
+    const t = new TacticalTally();
+    t.noteSlide();
+    t.noteSlide();
+    t.noteDeath(victim({ id: 1 }, 'SEEK_COVER', { onSidearm: true }), []);
+    t.noteDeath(victim({ id: 2 }, 'ENGAGE'), []);
+    const s = t.summary();
+    expect(s.slides).toBe(2);
+    expect(s.deathsSidearm).toBe(1);
+    expect(s.deaths).toBe(2);
+  });
+
   it('reset puts everything back to zero', () => {
     const t = new TacticalTally();
     t.noteRejected();
     t.noteHold();
     t.noteHoldTimeout();
+    t.noteSlide();
+    t.noteStuck(false, 'FLANK');
     t.noteTick('FLANK', true);
     t.noteDeath(victim({ id: 1 }, 'ENGAGE'), []);
     t.sampleTeams([bot({ id: 1 }), bot({ id: 2, x: 1 })], []);

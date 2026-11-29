@@ -555,3 +555,70 @@ describe('a state change announced by the bot', () => {
     expect(seen).toEqual([{ entityId: 101, from: 'PATROL', to: 'ENGAGE', tier: 'HARDENED' }]);
   });
 });
+
+describe('the sidearm a bot carries (bot AI plan, S5b)', () => {
+  /** Tick the bot until the weapon system has settled, or 90 ticks. */
+  function settle(bot: Bot, from = 0): number {
+    let i = from;
+    for (; i < from + 90; i++) {
+      bot.beginTick();
+      bot.advance(i, i * 16, [bot]);
+      if (!bot.swapping) break;
+    }
+    return i + 1;
+  }
+
+  it('carries a pistol in the second slot with the rifle in its hands', () => {
+    const { bot } = spawned();
+    expect(bot.weapons.inventory.slotCount).toBe(2);
+    expect(bot.weapons.inventory.at(1)?.definition.id).toBe('pistol_talon');
+    expect(bot.onSidearm).toBe(false);
+    expect(bot.weaponId).toBe('ar_carbine');
+    expect(bot.sidearmMag).toBeGreaterThan(0);
+  });
+
+  it('reports each slot, and the active weapon as its own', () => {
+    const { bot } = spawned();
+    expect([bot.primaryMag, bot.primaryReserve]).toEqual([bot.magazine, bot.reserve]);
+    expect(bot.sidearmMag).toBe(bot.weapons.inventory.at(1)?.mag);
+    expect(bot.sidearmReserve).toBe(bot.weapons.inventory.at(1)?.reserve);
+    expect(bot.swapping).toBe(false);
+  });
+
+  it('follows the active weapon once the pistol is out', () => {
+    const { bot } = spawned();
+    bot.weapons.inventory.requestSwap(1);
+    expect(bot.swapping).toBe(true);
+    settle(bot);
+    expect(bot.onSidearm).toBe(true);
+    expect(bot.weaponId).toBe('pistol_talon');
+    expect(bot.magazine).toBe(bot.sidearmMag);
+  });
+
+  it('comes back from a respawn with both magazines full and the rifle in hand', () => {
+    const { bot } = spawned();
+    const fullPrimary = bot.primaryMag;
+    const fullSidearm = bot.sidearmMag;
+    bot.weapons.inventory.requestSwap(1);
+    const next = settle(bot);
+    bot.weapons.weapon.mag = 1;
+    bot.onKilled(0, 0, 5);
+    bot.spawn(SPAWN.x, SPAWN.y, SPAWN.z, 0);
+    settle(bot, next);
+    expect(bot.onSidearm).toBe(false);
+    expect([bot.primaryMag, bot.sidearmMag]).toEqual([fullPrimary, fullSidearm]);
+  });
+});
+
+describe('what the slide press needs from the body (bot AI plan, S5b)', () => {
+  it('reports the sprint hold and the slide the controller is running', () => {
+    const { bot } = spawned();
+    expect(bot.sprintHeldTime).toBe(0);
+    expect(bot.sliding).toBe(false);
+    // The controller owns both; the brain only reads them to decide whether to press.
+    bot.controller.sim.sprintHeldTime = 0.42;
+    bot.controller.sim.slideActive = true;
+    expect(bot.sprintHeldTime).toBe(0.42);
+    expect(bot.sliding).toBe(true);
+  });
+});

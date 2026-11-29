@@ -65,6 +65,14 @@ export interface BrainDeps {
 }
 
 type GoalKind = 'NONE' | 'PATROL' | 'INVESTIGATE' | 'COVER' | 'FLANK' | 'PUSH' | 'OBJECTIVE';
+
+/**
+ * What the weapon-swap check at place 1 of the decision order answers (S5b).
+ *
+ * `DONE` spent the decision, `FIGHT` means carry on but skip the reload — the bot is holding a
+ * pistol with rounds in it and a target in front of it — and `NONE` is "nothing to do here".
+ */
+type SwapChoice = 'DONE' | 'FIGHT' | 'NONE';
 //#endregion
 
 // ========================================= CONSTANTS ========================================== \\
@@ -170,6 +178,31 @@ const COVER_RETRY = 6;
 /** Seconds a bot keeps a firing slot: while it is still walking to it, and once it is there. */
 const FIRING_COMMIT_WALK = 4;
 const FIRING_COMMIT_HELD = 8;
+
+/**
+ * How close a target has to be for a dry rifle to become a drawn pistol, metres (S5b).
+ *
+ * Further out than this and reloading is the better answer: the walk to cover and the reload
+ * both finish before a target at 25 m has crossed the ground to punish either.
+ */
+const SIDEARM_DRAW_RANGE = 22;
+/** Seconds out of sight before a bot reloads the pistol rather than keep holding it. */
+const SIDEARM_RELOAD_AFTER = 1.5;
+/** Seconds out of sight before a bot puts the rifle back in its hands. */
+const SIDEARM_HOLSTER_AFTER = 0.8;
+
+/**
+ * The window a bot slides the last metres into cover in, metres from the final waypoint (S5b).
+ *
+ * The near edge is below where `updateSprint` gives sprinting up (3.5 m of path left), so in
+ * practice the press lands between 3.5 and 4.8; the plan's 3.4 is the floor, not the trigger.
+ */
+const SLIDE_NEAR = 3.4;
+const SLIDE_FAR = 4.8;
+/**
+ * The sprint hold, the speed floor and the cool-down are the controller's (`canStartSlide`),
+ * asked through `bot.slideReady` rather than copied here.
+ */
 
 /**
  * How far above itself a bot looks for a flank route, metres (M4).
@@ -330,6 +363,7 @@ export class BotBrain {
     underFire: false,
     coverReady: false,
     holdsBase: false,
+    onSidearm: false,
     current: 'HOLD',
     noise: new Float64Array(TACTICAL_ACTIONS.length),
   };
@@ -349,6 +383,12 @@ export class BotBrain {
   private readonly tried = new Uint8Array(TACTICAL_ACTIONS.length);
   /** Decisions since the noise was last drawn, 0..3; it is redrawn when this is 0 (S4). */
   private noiseAge = 0;
+  /** The slot the bot wants in its hands: 0 none, 1 the rifle, 2 the pistol (S5b). */
+  private slotPress = 0;
+  /** Whether crouch went out last tick, so the slide press is an edge and not a hold (S5b). */
+  private crouchHeld = false;
+  /** Whether the body was sliding last tick, so the tally counts starts and not ticks (S5b). */
+  private slideWasActive = false;
   private wantsReloadPress = false;
   private pressedReload = false;
   /**
@@ -385,6 +425,9 @@ export class BotBrain {
     this.noiseAge = 0;
     this.firingCover = false;
     this.coverCooldown = 0;
+    this.slotPress = 0;
+    this.crouchHeld = false;
+    this.slideWasActive = false;
     this.goalCell = -1;
     this.coverSlot = -1;
     this.strafing = false;
@@ -420,7 +463,9 @@ export class BotBrain {
     this.deps.tally.noteDecision(this.state, seeing, hurt);
     this.stepDecisionCounters();
 
-    if (this.tryReload(bot, seeing)) return;
+    const swap = this.tryWeaponSwap(bot, seeing);
+    if (swap === 'DONE') return;
+    if (swap !== 'FIGHT' && this.tryReload(bot, seeing)) return;
     if (this.holdsFiringCover(bot)) return;
 
     const hasTarget = bb.hasKnownTarget;
@@ -560,14 +605,20 @@ export class BotBrain {
 
     const sprinting = this.updateSprint(bot, cmd, climbing, crouch);
     if (sprinting) buttons |= Btn.Sprint;
+    buttons |= this.takeSlidePress(bot, crouch, climbing);
 
     this.updateTrigger(bot, tier);
     if (combat.wantsFire) buttons |= Btn.Fire;
     if (combat.wantsAds && !sprinting) buttons |= Btn.Ads;
 
-    if (this.takeReloadPress(bot)) buttons |= Btn.Reload;
+    // A slot press and a reload press never share a tick: the swap cancels a running reload by
+    // itself, and pressing both leaves the tie to the weapon system to break.
+    const slot = this.takeSlotPress();
+    if (slot !== 0) buttons |= slot;
+    else if (this.takeReloadPress(bot)) buttons |= Btn.Reload;
 
     cmd.buttons = buttons;
+    this.crouchHeld = (buttons & Btn.Crouch) !== 0;
   }
 
   onPathFailed(): void {
@@ -595,6 +646,53 @@ export class BotBrain {
    * seen tries to get behind something first and only reloads in the open if there is
    * nowhere to go.
    */
+  /**
+   * The weapon in the bot's hands, at place 1 of the decision order (S5b).
+   *
+   * A rifle that runs dry in front of somebody is the single most common way a bot died: it
+   * walked to cover or reloaded in the open while being shot at. Now it draws the pistol, fights
+   * with it, reloads it out of sight, and goes back to the rifle when the fight lets it.
+   *
+   * Nothing happens mid-swap, or while a killstreak weapon is in the hands — that one is the
+   * streak, not a loadout slot.
+   */
+  private tryWeaponSwap(bot: Bot, seeing: boolean): SwapChoice {
+    if (bot.swapping || bot.weapons.streakWeaponHeld) return 'NONE';
+    return bot.onSidearm ? this.swapFromSidearm(bot, seeing) : this.drawSidearm(bot, seeing);
+  }
+
+  /** Rifle in hand: dry, in a close fight, with a loaded pistol to draw. */
+  private drawSidearm(bot: Bot, seeing: boolean): SwapChoice {
+    const close = seeing && bot.blackboard.lastKnownRange <= SIDEARM_DRAW_RANGE;
+    if (bot.primaryMag > 0 || !close || bot.sidearmMag <= 0) return 'NONE';
+    this.slotPress = 2;
+    return 'DONE';
+  }
+
+  /**
+   * Pistol in hand: fight with it, reload it out of sight, or put the rifle back.
+   *
+   * The order is the point. Rounds and a target mean keep shooting, which is why this returns
+   * `FIGHT` rather than `NONE`: the reload check below would otherwise send a bot with a
+   * half-empty pistol to cover in the middle of a gunfight it is winning.
+   */
+  private swapFromSidearm(bot: Bot, seeing: boolean): SwapChoice {
+    const bb = bot.blackboard;
+    if (bot.sidearmMag > 0 && seeing) return 'FIGHT';
+    const unseen = !seeing ? bb.sinceLos : 0;
+    // The active definition is the pistol's here, so this is the pistol's own magazine size.
+    const half = bot.weapons.definition.magSize * 0.5;
+    if (!bot.reloading && unseen > SIDEARM_RELOAD_AFTER && bot.sidearmMag < half && bot.sidearmReserve > 0) {
+      this.wantsReloadPress = true;
+      this.transition(bot, 'RELOAD');
+      return 'DONE';
+    }
+    const done = bot.sidearmMag <= 0 || unseen > SIDEARM_HOLSTER_AFTER;
+    if (bot.reloading || !done || bot.primaryMag + bot.primaryReserve <= 0) return 'NONE';
+    this.slotPress = 1;
+    return 'DONE';
+  }
+
   private tryReload(bot: Bot, seeing: boolean): boolean {
     // A reload in progress owns the bot until it finishes.
     if (bot.reloading) {
@@ -884,6 +982,7 @@ export class BotBrain {
     input.outnumbered = bb.visibleEnemies >= 2;
     input.underFire = bb.sinceDamage < UNDER_FIRE_SECONDS;
     input.coverReady = this.coverCooldown === 0;
+    input.onSidearm = bot.onSidearm;
     input.holdsBase = false;
     input.current = this.action;
   }
@@ -1172,7 +1271,7 @@ export class BotBrain {
     if (moved >= STUCK_DISTANCE) return;
 
     this.stuckEvents++;
-    this.deps.tally.noteStuck(this.deps.frozen());
+    this.deps.tally.noteStuck(this.deps.frozen(), this.state);
     // Drop the path and rotate the goal: asking for the same route again would wedge
     // against the same corner. A patrol picks somewhere else; a tactical goal is retried
     // from scratch next evaluation.
@@ -1406,6 +1505,43 @@ export class BotBrain {
       distance,
       shooting && bb.hasKnownTarget && (bb.hasLos || this.state === 'SUPPRESS'),
     );
+  }
+
+  /**
+   * The slide into cover (S5b): crouch and sprint together, once, on the last few metres.
+   *
+   * `PlayerController` starts a slide on the crouch *press* while sprinting, so this is an edge
+   * and never a hold — the same reason the mantle is pressed on a cadence. Everything else about
+   * the slide is the controller's: `canStartSlide` has the speed floor and the 1.2 s cool-down,
+   * and a press it refuses costs the bot nothing.
+   *
+   * It also counts the slides the body actually starts, which is the only honest place to count
+   * them from: a press is a request, and the controller is what answers it.
+   */
+  private takeSlidePress(bot: Bot, crouch: boolean, climbing: boolean): number {
+    if (bot.sliding && !this.slideWasActive) this.deps.tally.noteSlide();
+    this.slideWasActive = bot.sliding;
+    return this.wantsSlide(bot, crouch, climbing) ? Btn.Crouch | Btn.Sprint : 0;
+  }
+
+  /** On the last leg of a run to cover, at a sprint, with a reason to hurry. */
+  private wantsSlide(bot: Bot, crouch: boolean, climbing: boolean): boolean {
+    if (this.state !== 'SEEK_COVER' || crouch || this.crouchHeld || climbing) return false;
+    if (!bot.slideReady) return false;
+    const path = bot.path;
+    if (!path.active || path.cursor !== path.count - 1) return false;
+    const bb = bot.blackboard;
+    if (bb.sinceDamage >= UNDER_FIRE_SECONDS && !bb.hasLos) return false;
+    const gap = Math.hypot((path.x[path.cursor] ?? 0) - bot.px, (path.z[path.cursor] ?? 0) - bot.pz);
+    return gap >= SLIDE_NEAR && gap <= SLIDE_FAR;
+  }
+
+  /** The swap press is an edge too: `Inventory.requestSwap` runs on the press, not the hold. */
+  private takeSlotPress(): number {
+    if (this.slotPress === 0) return 0;
+    const button = this.slotPress === 2 ? Btn.Slot2 : Btn.Slot1;
+    this.slotPress = 0;
+    return button;
   }
 
   /** The reload press is an edge, so it is held for exactly one tick. */

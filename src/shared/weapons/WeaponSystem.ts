@@ -228,8 +228,8 @@ export class WeaponSystem {
    * that fired by calling `Ballistics` directly would be a bot that ignores every balance
    * number in the def.
    *
-   * `secondary` is null for a bot. Nothing in `ai/` swaps weapons, and giving a bot a
-   * holstered pistol it will never draw is a second magazine to keep in sync for nothing.
+   * `secondary` is a pistol for a bot as well, since S5b of the bot AI plan: a bot whose rifle
+   * runs dry in front of somebody draws it instead of reloading in the open.
    */
   constructor(
     def: WeaponDef,

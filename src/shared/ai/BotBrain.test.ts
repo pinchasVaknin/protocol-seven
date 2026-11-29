@@ -302,10 +302,15 @@ describe('deciding, in order of urgency', () => {
     expect(bot.brain.state).toBe('ENGAGE');
   });
 
-  it('takes cover to reload a dry magazine under fire', () => {
+  it('takes cover to reload a dry magazine under fire, with no pistol to draw', () => {
     const r = rig();
     engaged(r);
     r.bot.weapons.weapon.mag = 0;
+    // The pistol would otherwise be the answer at this range (S5b); emptied, so this is still
+    // the reload's own case. Drawing it is tested in "the pistol a bot draws" below.
+    const pistol = r.bot.weapons.inventory.at(1);
+    if (pistol === undefined) throw new Error('no sidearm');
+    pistol.mag = 0;
     r.bot.brain.decide(r.bot);
     expect(r.bot.brain.state).toBe('SEEK_COVER');
     expect(r.bot.brain.goal).toBe('COVER');
@@ -370,7 +375,8 @@ describe('deciding, in order of urgency', () => {
     const { bot } = rig();
     bot.brain.state = 'PATROL';
     bot.weapons.weapon.mag = 0;
-    sees(bot, 10);
+    // Outside the pistol's draw range (S5b), so this is still the reload's case.
+    sees(bot, 30);
     bot.brain.decide(bot);
     expect(bot.brain.state).toBe('RELOAD');
   });
@@ -1574,9 +1580,12 @@ describe('fighting from cover (bot AI plan, S5)', () => {
     const r = rig();
     offerFiringSlot(r, 0);
     inFiringCover(r);
-    // Dry with no reserve, so the reload above has nothing to do and the commitment decides.
-    r.bot.weapons.weapon.mag = 0;
-    r.bot.weapons.weapon.reserve = 0;
+    // Dry with no reserve in either slot (S5b), so neither the reload nor the pistol above has
+    // anything to do and the commitment is what decides.
+    for (const weapon of r.bot.weapons.inventory.all) {
+      weapon.mag = 0;
+      weapon.reserve = 0;
+    }
     r.bot.brain.decide(r.bot);
     expect(r.bot.brain.state).toBe('ENGAGE');
     expect(r.bot.brain.firingCover).toBe(false);
@@ -1635,5 +1644,207 @@ describe('fighting from cover (bot AI plan, S5)', () => {
     sees(r.bot, 15);
     r.bot.brain.decide(r.bot);
     expect(input.coverReady, 'and not while the wait runs').toBe(false);
+  });
+});
+
+describe('the pistol a bot draws (bot AI plan, S5b)', () => {
+  /** Tick until the weapon system has settled, so `onSidearm` is the truth. */
+  function settle(bot: Bot, from = 0): number {
+    let i = from;
+    for (; i < from + 90; i++) {
+      tick(bot, i);
+      if (!bot.swapping) break;
+    }
+    return i + 1;
+  }
+
+  /** A bot with the pistol out, engaged and seeing. */
+  function onPistol(r: Rig): void {
+    r.bot.weapons.inventory.requestSwap(1);
+    settle(r.bot);
+    expect(r.bot.onSidearm).toBe(true);
+    engaged(r, 10);
+  }
+
+  /** The buttons the brain writes this tick. */
+  function buttons(r: Rig): number {
+    steerOnce(r.bot);
+    return r.bot.lastCommand.buttons;
+  }
+
+  it('draws the pistol instead of reloading a dry rifle in a close fight', () => {
+    const r = rig();
+    engaged(r, 10);
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.brain.decide(r.bot);
+    const pressed = buttons(r);
+    expect(isDown(pressed, Btn.Slot2)).toBe(true);
+    expect(isDown(pressed, Btn.Reload), 'not both on one tick').toBe(false);
+    expect(r.bot.brain.state, 'the swap spends the decision').toBe('ENGAGE');
+  });
+
+  it('still reloads a dry rifle when the target is far off', () => {
+    const r = rig();
+    engaged(r, 30);
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.brain.decide(r.bot);
+    expect(isDown(buttons(r), Btn.Slot2)).toBe(false);
+    expect(['SEEK_COVER', 'RELOAD']).toContain(r.bot.brain.state);
+  });
+
+  it('keeps shooting the pistol rather than reloading it in front of a target', () => {
+    const r = rig();
+    onPistol(r);
+    r.bot.weapons.weapon.mag = 1;
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(isDown(buttons(r), Btn.Reload)).toBe(false);
+  });
+
+  it('reloads the pistol once the target has been out of sight for a while', () => {
+    const r = rig();
+    onPistol(r);
+    const pistol = r.bot.weapons.inventory.at(1);
+    if (pistol === undefined) throw new Error('no sidearm');
+    pistol.mag = 1;
+    remembers(r.bot, 10, 2, 0.9);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('RELOAD');
+    expect(isDown(buttons(r), Btn.Reload)).toBe(true);
+  });
+
+  it('puts the rifle back when the pistol is empty', () => {
+    const r = rig();
+    onPistol(r);
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.brain.decide(r.bot);
+    expect(isDown(buttons(r), Btn.Slot1)).toBe(true);
+  });
+
+  it('stays on the pistol when the rifle has nothing left either', () => {
+    const r = rig();
+    const primary = r.bot.weapons.inventory.at(0);
+    if (primary === undefined) throw new Error('no primary');
+    primary.mag = 0;
+    primary.reserve = 0;
+    onPistol(r);
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.brain.decide(r.bot);
+    expect(isDown(buttons(r), Btn.Slot1)).toBe(false);
+    expect(r.bot.onSidearm).toBe(true);
+  });
+
+  it('will not charge with a pistol in its hands', () => {
+    // The same tier, the same range, the same target: with the rifle the bot closes, with the
+    // pistol the scores have no PUSH to pick and it holds where it is (S5b, step 6).
+    const rifle = rig(committedTo('push'), 1234, OPEN);
+    engaged(rifle, 30);
+    sees(rifle.bot, 30);
+    rifle.bot.brain.decide(rifle.bot);
+    expect(rifle.bot.brain.state).toBe('PUSH');
+
+    const pistol = rig(committedTo('push'), 1234, OPEN);
+    onPistol(pistol);
+    sees(pistol.bot, 30);
+    pistol.bot.brain.decide(pistol.bot);
+    expect(pistol.bot.brain.action).toBe('HOLD');
+    expect(pistol.bot.brain.state).toBe('ENGAGE');
+  });
+
+  it('presses a slot for exactly one tick', () => {
+    const r = rig();
+    engaged(r, 10);
+    r.bot.weapons.weapon.mag = 0;
+    r.bot.brain.decide(r.bot);
+    expect(isDown(buttons(r), Btn.Slot2)).toBe(true);
+    expect(isDown(buttons(r), Btn.Slot2), 'and not the tick after').toBe(false);
+  });
+});
+
+describe('the slide into cover (bot AI plan, S5b)', () => {
+  /** On the last leg of a run to cover, `metres` short of the point, sprinting for a while. */
+  function closingIn(r: Rig, metres: number, state: 'SEEK_COVER' | 'PUSH' | 'OBJECTIVE' | 'FLANK' = 'SEEK_COVER'): void {
+    // Real ticks first: the slide window asks whether the bot is on the ground, and only the
+    // controller can say so once the bot has settled onto it.
+    for (let i = 0; i < 10 && !r.bot.grounded; i++) tick(r.bot, i);
+    expect(r.bot.grounded).toBe(true);
+    sees(r.bot, 15);
+    r.bot.brain.state = state;
+    layPath(r.bot, [
+      [AT.x, AT.y, AT.z],
+      [AT.x + metres, AT.y, AT.z],
+    ]);
+    r.bot.path.cursor = r.bot.path.count - 1;
+    r.bot.controller.sim.sprintHeldTime = 0.5;
+    // At a sprint, which is what `canStartSlide` wants before it accepts a press. `speed` is
+    // read off the velocity, so the velocity is what a test can set.
+    r.bot.controller.sim.vx = DEFAULT_MOVEMENT_CONFIG.sprintSpeed;
+    r.bot.controller.sim.vz = 0;
+    r.bot.blackboard.sinceDamage = 0.5;
+  }
+
+  it('presses crouch and sprint once on the last few metres', () => {
+    const r = rig();
+    closingIn(r, 4);
+    steerOnce(r.bot);
+    const pressed = r.bot.lastCommand.buttons;
+    expect(isDown(pressed, Btn.Crouch)).toBe(true);
+    expect(isDown(pressed, Btn.Sprint)).toBe(true);
+    // Held crouch cannot start a slide, so the press is not repeated the tick after.
+    steerOnce(r.bot);
+    expect(isDown(r.bot.lastCommand.buttons, Btn.Crouch), 'not two ticks running').toBe(false);
+  });
+
+  it('does not press outside the window, or from a standing start', () => {
+    const near = rig();
+    closingIn(near, 2);
+    steerOnce(near.bot);
+    expect(isDown(near.bot.lastCommand.buttons, Btn.Crouch), 'too close').toBe(false);
+
+    const far = rig();
+    closingIn(far, 8);
+    steerOnce(far.bot);
+    expect(isDown(far.bot.lastCommand.buttons, Btn.Crouch), 'too far').toBe(false);
+
+    const walking = rig();
+    closingIn(walking, 4);
+    walking.bot.controller.sim.sprintHeldTime = 0.1;
+    steerOnce(walking.bot);
+    expect(isDown(walking.bot.lastCommand.buttons, Btn.Crouch), 'not sprinting yet').toBe(false);
+
+    const cooling = rig();
+    closingIn(cooling, 4);
+    cooling.bot.controller.sim.slideCooldown = 0.8;
+    steerOnce(cooling.bot);
+    expect(isDown(cooling.bot.lastCommand.buttons, Btn.Crouch), 'the last slide is too recent').toBe(false);
+  });
+
+  it('slides only on the way to cover, not on a push or to a flag', () => {
+    for (const state of ['PUSH', 'OBJECTIVE', 'FLANK'] as const) {
+      const r = rig();
+      closingIn(r, 4, state);
+      steerOnce(r.bot);
+      expect(isDown(r.bot.lastCommand.buttons, Btn.Crouch), state).toBe(false);
+    }
+  });
+
+  it('does not slide while nobody is shooting at it and nothing is in sight', () => {
+    const r = rig();
+    closingIn(r, 4);
+    r.bot.blackboard.sinceDamage = 5;
+    r.bot.blackboard.hasLos = false;
+    steerOnce(r.bot);
+    expect(isDown(r.bot.lastCommand.buttons, Btn.Crouch)).toBe(false);
+  });
+
+  it('counts a slide the tick the body starts one', () => {
+    const r = rig();
+    closingIn(r, 4);
+    expect(r.brain.tally.summary().slides).toBe(0);
+    r.bot.controller.sim.slideActive = true;
+    steerOnce(r.bot);
+    expect(r.brain.tally.summary().slides).toBe(1);
+    steerOnce(r.bot);
+    expect(r.brain.tally.summary().slides, 'once per slide, not per tick').toBe(1);
   });
 });

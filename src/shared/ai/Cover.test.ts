@@ -352,3 +352,55 @@ describe('cover a bot can shoot from (bot AI plan, S5)', () => {
     expect(low.protects(99, 16, 1.6, 4, perception)).toBe(false);
   });
 });
+
+describe('cover derived from the walls (bot AI plan, S5c-B)', () => {
+  /** An index with two authored points, and a bot holding the first of them. */
+  function authored() {
+    const index = new CoverIndex([point(4, 4), point(6, 6)], navGrid());
+    index.claim(0, 7);
+    return index;
+  }
+
+  it('appends at the end, so an index a bot is holding still means what it did', () => {
+    const index = authored();
+    const before = index.count;
+    expect(index.add(10.5, 0, 10.5, 0, 'high', 0)).toBe(true);
+    expect(index.count).toBe(before + 1);
+    // The authored two are untouched, occupant and all.
+    expect(index.slots[0]?.occupantId).toBe(7);
+    expect(index.slots[0]?.x).toBe(4.5);
+    expect(index.slots[1]?.x).toBe(6.5);
+    const added = index.slots[before];
+    expect([added?.x, added?.z, added?.height, added?.occupantId]).toEqual([10.5, 10.5, 'high', -1]);
+  });
+
+  it('refuses a candidate too near an authored slot, and one too near another derived slot', () => {
+    const index = authored();
+    // 1.1 m from the authored slot at (4.5, 4.5): inside the 1.2 m skirt.
+    expect(index.add(5.3, 0, 5.2, 0, 'high', 0)).toBe(false);
+    expect(index.add(10.5, 0, 10.5, 0, 'high', 0)).toBe(true);
+    // 1.4 m from the one just added: inside the 1.5 m skirt derived slots keep from each other.
+    expect(index.add(11.5, 0, 11.5, 0, 'high', 0)).toBe(false);
+    expect(index.add(12.5, 0, 12.5, 0, 'high', 0)).toBe(true);
+    expect(index.derived).toBe(2);
+  });
+
+  it('lets two levels of the same column both be cover', () => {
+    const index = authored();
+    expect(index.add(10.5, 0, 10.5, 0, 'high', 0)).toBe(true);
+    // Straight above, which is another floor rather than the same spot.
+    expect(index.add(10.5, 4, 10.5, 0, 'high', 0)).toBe(true);
+  });
+
+  it('stops at the cap', () => {
+    const index = new CoverIndex([], navGrid(64));
+    let taken = 0;
+    for (let i = 0; i < 400; i++) {
+      // Two metres apart along a line, so spacing never refuses one.
+      if (index.add(1 + i * 2, 0, 1, 0, 'high', 0)) taken++;
+    }
+    expect(taken).toBe(260);
+    expect(index.derived).toBe(260);
+    expect(index.count).toBe(260);
+  });
+});

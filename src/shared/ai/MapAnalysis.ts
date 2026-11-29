@@ -25,6 +25,7 @@
 //#region Imports
 import { Rng } from '../core/Rng';
 import type { NavGrid } from '../world/NavGrid';
+import type { CoverSink } from './Cover';
 import { Path, type PathClient, type Pathfinder } from './Pathing';
 import type { Perception } from './Perception';
 //#endregion
@@ -40,6 +41,8 @@ export interface MapAnalysisReport {
   readonly topTraffic: number;
   readonly rays: number;
   readonly searches: number;
+  /** Cover slots the wall scan added to the index (S5c-B). */
+  readonly coverFound: number;
   /** Searches that found a way. The rest hit `SEARCH_NODES` and were dropped. */
   readonly routesFound: number;
 }
@@ -84,6 +87,22 @@ const SEARCH_NODES = 4500;
  */
 const SPREAD_PER_UNIT = 20;
 
+/**
+ * The wall scan (S5c-B): one lattice point every `SCAN_STRIDE` cells, a metre apart at the
+ * 0.5 m nav cell, and from each a metre-long ray in eight directions at two heights.
+ *
+ * Crouch height and standing height, because that is the difference between cover a bot hides
+ * behind and cover it has to lie down for. Sixteen rays is what a lattice point costs.
+ */
+const SCAN_STRIDE = 2;
+const SCAN_REACH = 1;
+const SCAN_LOW = 0.77;
+const SCAN_HIGH = 1.5;
+const SCAN_DIRS_X = [1, 0.7071, 0, -0.7071, -1, -0.7071, 0, 0.7071] as const;
+const SCAN_DIRS_Z = [0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071] as const;
+const SCAN_RAYS_PER_POINT = SCAN_DIRS_X.length * 2;
+
+
 /** Keeps the analysis stream clear of every other `Rng` built from the same match seed. */
 const SEED_SALT = 0x3a9;
 //#endregion
@@ -101,6 +120,7 @@ export class MapAnalysis {
   private readonly nav: NavGrid;
   private readonly perception: Perception;
   private readonly observers: Int32Array;
+  private readonly cover: CoverSink;
   private readonly rng: Rng;
   private readonly pathfinder: Pathfinder;
 
@@ -126,6 +146,12 @@ export class MapAnalysis {
   private routesFound = 0;
   /** How far the last pass has got through the cells. */
   private spreadAt = 0;
+  /** How far the wall scan has got through the lattice, and what it found (S5c-B). */
+  private scanAt = 0;
+  private coverFound = 0;
+  private readonly latticeX: number;
+  private readonly latticeZ: number;
+  private readonly latticeCount: number;
   private done = false;
   private rays = 0;
 
@@ -140,10 +166,12 @@ export class MapAnalysis {
     observers: Int32Array,
     pathfinderFactory: (nav: NavGrid) => Pathfinder,
     seed: number,
+    cover: CoverSink,
   ) {
     this.nav = nav;
     this.perception = perception;
     this.observers = observers;
+    this.cover = cover;
     this.rng = new Rng(seed ^ SEED_SALT);
     this.pathfinder = pathfinderFactory(nav);
 
@@ -157,6 +185,9 @@ export class MapAnalysis {
     this.bucketExposure = new Float32Array(this.bucketCount);
     this.bucketRoutes = new Float32Array(this.bucketCount);
     this.seenInSearch = new Int32Array(this.bucketCount).fill(-1);
+    this.latticeX = Math.max(1, Math.ceil(nav.dimX / SCAN_STRIDE));
+    this.latticeZ = Math.max(1, Math.ceil(nav.dimZ / SCAN_STRIDE));
+    this.latticeCount = this.latticeX * this.latticeZ * nav.layers;
     this.findSamples();
     this.client = new AnalysisPathClient();
   }
@@ -191,6 +222,10 @@ export class MapAnalysis {
       this.credit -= SEARCH_COST;
     }
     if (this.cursor < this.bucketCount || this.routes < TRAFFIC_ROUTES) return false;
+    while (this.credit > 0 && this.scanAt < this.latticeCount) {
+      this.credit -= this.stepScan();
+    }
+    if (this.scanAt < this.latticeCount) return false;
     while (this.credit > 0 && this.spreadAt < this.nav.cellCount) {
       this.credit -= this.spreadOntoCells(this.credit);
     }
@@ -208,6 +243,7 @@ export class MapAnalysis {
       topTraffic: this.highest(this.bucketRoutes),
       rays: this.rays,
       searches: this.routes,
+      coverFound: this.coverFound,
       routesFound: this.routesFound,
     };
   }
@@ -315,6 +351,59 @@ export class MapAnalysis {
       this.seenInSearch[bucket] = index;
       this.bucketRoutes[bucket] = (this.bucketRoutes[bucket] ?? 0) + 1 / TRAFFIC_ROUTES;
     });
+  }
+
+  /**
+   * One lattice point of the wall scan (S5c-B): is there something to hide behind here?
+   *
+   * Eight directions at two heights. Blocked at the waist and clear at the shoulder is low
+   * cover; blocked at both is high. High wins when a point has both, because a wall is worth
+   * more than a crate, and the first direction in index order wins among equals.
+   *
+   * Returns what it spent: a point with nothing walkable on it costs one, a scanned one costs
+   * its sixteen rays whether or not they find anything.
+   */
+  private stepScan(): number {
+    const nav = this.nav;
+    const at = this.scanAt++;
+    const layer = Math.floor(at / (this.latticeX * this.latticeZ));
+    const rest = at - layer * this.latticeX * this.latticeZ;
+    const cell = nav.node(
+      (rest % this.latticeX) * SCAN_STRIDE,
+      Math.floor(rest / this.latticeX) * SCAN_STRIDE,
+      layer,
+    );
+    if (cell < 0 || cell >= nav.cellCount || !nav.isWalkable(cell)) return 1;
+
+    const x = nav.centerX(nav.indexOfX(cell));
+    const y = nav.heightAt(cell);
+    const z = nav.centerZ(nav.indexOfZ(cell));
+    let best = -1;
+    let bestHigh = false;
+    for (let d = 0; d < SCAN_DIRS_X.length; d++) {
+      const dx = (SCAN_DIRS_X[d] ?? 0) * SCAN_REACH;
+      const dz = (SCAN_DIRS_Z[d] ?? 0) * SCAN_REACH;
+      const low = !this.perception.clearLine(x, y + SCAN_LOW, z, x + dx, y + SCAN_LOW, z + dz);
+      const high = !this.perception.clearLine(x, y + SCAN_HIGH, z, x + dx, y + SCAN_HIGH, z + dz);
+      this.rays += 2;
+      if (!low) continue;
+      if (high && !bestHigh) {
+        best = d;
+        bestHigh = true;
+      } else if (best < 0) {
+        best = d;
+      }
+    }
+    if (best >= 0) this.takeCover(best, bestHigh, x, y, z, cell);
+    return SCAN_RAYS_PER_POINT;
+  }
+
+  /** Offer the slot to the index, facing the thing that blocked the ray. */
+  private takeCover(dir: number, high: boolean, x: number, y: number, z: number, cell: number): void {
+    const dx = SCAN_DIRS_X[dir] ?? 0;
+    const dz = SCAN_DIRS_Z[dir] ?? 0;
+    const yaw = Math.atan2(-dx, -dz);
+    if (this.cover.add(x, y, z, yaw, high ? 'high' : 'low', cell)) this.coverFound++;
   }
 
   /**

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { installClock } from '../core/Clock';
+import { simCos } from '../core/SimMath';
 import { ColliderSet } from '../world/ColliderSet';
 import { CollisionWorld } from '../world/CollisionWorld';
 import { bakeNavmesh } from '../world/NavBake';
@@ -7,6 +8,7 @@ import type { NavGrid } from '../world/NavGrid';
 import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
 import { Pathfinder } from './Pathing';
 import { Perception } from './Perception';
+import type { CoverSink } from './Cover';
 import { MapAnalysis } from './MapAnalysis';
 
 /**
@@ -54,12 +56,38 @@ function world(...boxes: ReadonlyArray<readonly [number, number, number, number,
   return new CollisionWorld(set, BOUNDS, 4);
 }
 
+/** A sink that takes what it is given and remembers it, for the scan's own tests. */
+interface Taken {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  height: 'low' | 'high';
+  cell: number;
+}
+
+function sink(limit = 1000): CoverSink & { readonly taken: Taken[] } {
+  const taken: Taken[] = [];
+  return {
+    taken,
+    get derived() {
+      return taken.length;
+    },
+    add(x, y, z, yaw, height, cell) {
+      if (taken.length >= limit) return false;
+      taken.push({ x, y, z, yaw, height, cell });
+      return true;
+    },
+  };
+}
+
 /** The analysis over one world, with `observers` as the places bots look from. */
 function analysisOver(
   collision: CollisionWorld,
   nav: NavGrid,
   observers: Int32Array,
   seed = 7,
+  cover: CoverSink = sink(),
 ): MapAnalysis {
   const m = DEFAULT_MOVEMENT_CONFIG;
   return new MapAnalysis(
@@ -68,6 +96,7 @@ function analysisOver(
     observers,
     () => new Pathfinder(nav, m.stepHeight, m.groundSnapDist),
     seed,
+    cover,
   );
 }
 
@@ -204,5 +233,64 @@ describe('two floors', () => {
     // which is only possible if the column's two layers are two buckets.
     expect(analysis.exposure[roof]).toBe(1);
     expect(analysis.exposure[ground]).toBe(0);
+  });
+});
+
+describe('the cover it derives from the walls (bot AI plan, S5c-B)', () => {
+  /** Scan a world to completion and hand back what the sink took. */
+  function scan(
+    boxes: ReadonlyArray<readonly [number, number, number, number, number, number]>,
+    limit = 1000,
+    budget = 600,
+  ) {
+    const collision = world(...boxes);
+    const nav = bakeNavmesh(collision, BOUNDS, bakeOptions());
+    const into = sink(limit);
+    const analysis = analysisOver(collision, nav, Int32Array.of(cellAt(nav, 4, 4)), 7, into);
+    run(analysis, budget);
+    return { nav, taken: into.taken };
+  }
+
+  it('finds high cover on both sides of a plain wall', () => {
+    const { taken } = scan([[12, 1.5, 12, 16, 3, 0.6]]);
+    const near = taken.filter((t) => Math.abs(t.z - 11.3) < 0.9 && t.height === 'high');
+    const far = taken.filter((t) => Math.abs(t.z - 12.7) < 0.9 && t.height === 'high');
+    expect(near.length).toBeGreaterThan(0);
+    expect(far.length).toBeGreaterThan(0);
+    // The yaw points at the wall, which is what `scoreAgainstThreat` reads as "protects from".
+    for (const t of near) expect(simCos(t.yaw)).toBeLessThan(0);
+    for (const t of far) expect(simCos(t.yaw)).toBeGreaterThan(0);
+  });
+
+  it('calls a waist-high ledge low cover', () => {
+    const { taken } = scan([[12, 0.5, 12, 16, 1, 0.6]]);
+    expect(taken.length).toBeGreaterThan(0);
+    expect(taken.every((t) => t.height === 'low')).toBe(true);
+  });
+
+  it('stands every slot it hands over on the navmesh', () => {
+    const { nav, taken } = scan([[12, 1.5, 12, 16, 3, 0.6]]);
+    expect(taken.length).toBeGreaterThan(0);
+    for (const t of taken) {
+      expect(nav.isWalkable(t.cell), `cell ${t.cell}`).toBe(true);
+      expect(nav.centerX(nav.indexOfX(t.cell))).toBe(t.x);
+      expect(nav.centerZ(nav.indexOfZ(t.cell))).toBe(t.z);
+    }
+  });
+
+  it('stops asking once the sink is full', () => {
+    const { taken } = scan([[12, 1.5, 12, 16, 3, 0.6]], 3);
+    expect(taken.length).toBe(3);
+  });
+
+  it('finds the same cover however the work is sliced', () => {
+    const small = scan([[12, 1.5, 12, 16, 3, 0.6]], 1000, 40);
+    const large = scan([[12, 1.5, 12, 16, 3, 0.6]], 1000, 5000);
+    expect(small.taken).toEqual(large.taken);
+  });
+
+  it('finds nothing in an empty room', () => {
+    const { taken } = scan([]);
+    expect(taken).toEqual([]);
   });
 });

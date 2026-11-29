@@ -40,6 +40,27 @@ export interface CoverSlot {
 }
 
 /**
+ * Where derived cover goes (S5c-B).
+ *
+ * `MapAnalysis` finds cover by walking the map and asking the walls, and hands what it finds
+ * here. A narrow door rather than the whole index: the analysis has no business claiming slots
+ * or scoring them, and a test of the scan needs nothing but a list.
+ */
+export interface CoverSink {
+  /** Take a slot, or refuse it as too near another. True when it was taken. */
+  add(
+    x: number,
+    y: number,
+    z: number,
+    facingYaw: number,
+    height: CoverPoint['height'],
+    cellIndex: number,
+  ): boolean;
+  /** How many derived slots are in, so a caller knows when to stop looking. */
+  readonly derived: number;
+}
+
+/**
  * One `selectFiring` question, as a record the caller owns and refills (S5).
  *
  * Eleven arguments is not a signature. The brain holds one of these and writes into it every
@@ -71,6 +92,22 @@ const STAND_TORSO = 1.26;
 
 /** Candidates scored per evaluation. Bounds the raycast spike on one tick. */
 const MAX_SCORED = 16;
+
+/**
+ * Derived cover a map may add to what its author placed (S5c-B).
+ *
+ * The cap is the point: a bot does not need every wall in the map indexed, it needs enough
+ * choices that two bots are not sent to the same crate, and `gatherNearest` walks the whole
+ * list on every request.
+ */
+const MAX_DERIVED = 260;
+
+/** How square a slot has to be to the threat to count as cover against it, as a dot product. */
+const MIN_FACING = 0.15;
+
+/** How far a derived slot keeps from an authored one, and from another derived one, metres. */
+const AUTHORED_SKIRT = 1.2;
+const DERIVED_SKIRT = 1.5;
 
 /** Eye height a bot shoots from while leaning out of cover, metres (S5). */
 const PEEK_EYE = 1.55;
@@ -137,6 +174,8 @@ export class CoverIndex {
   private readonly candidateDist = new Float64Array(MAX_SCORED);
   private worstDist = -Infinity;
   private worstAt = -1;
+  /** Slots the map author placed. Everything from here on was derived (S5c-B). */
+  private readonly authoredCount: number;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -163,6 +202,7 @@ export class CoverIndex {
       });
     }
     this.rejected = rejected;
+    this.authoredCount = this.slots.length;
   }
   //#endregion
 
@@ -183,6 +223,42 @@ export class CoverIndex {
     for (const slot of this.slots) {
       if (slot.occupantId === occupantId) slot.occupantId = -1;
     }
+  }
+
+  /** Derived slots held, of `MAX_DERIVED` (S5c-B). */
+  get derived(): number {
+    return this.slots.length - this.authoredCount;
+  }
+
+  /**
+   * Take a slot the map analysis derived from a wall, at the end of the list (S5c-B).
+   *
+   * **At the end** is the contract: a bot in cover holds an index, and S5's commitment holds it
+   * for seconds, so nothing already in the list may move. Authored points keep their indices
+   * and keep coming first.
+   *
+   * Refused when the cap is reached or another slot is already covering that spot — a metre and
+   * a fifth from an authored one, a metre and a half from another derived one. Height is part
+   * of the question: a catwalk and the floor under it are two places, not one.
+   */
+  add(
+    x: number,
+    y: number,
+    z: number,
+    facingYaw: number,
+    height: CoverPoint['height'],
+    cellIndex: number,
+  ): boolean {
+    if (this.derived >= MAX_DERIVED) return false;
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (slot === undefined) continue;
+      if (Math.abs(slot.y - y) > MAX_HEIGHT_DELTA) continue;
+      const skirt = i < this.authoredCount ? AUTHORED_SKIRT : DERIVED_SKIRT;
+      if (Math.hypot(slot.x - x, slot.z - z) < skirt) return false;
+    }
+    this.slots.push({ x, y, z, facingYaw, height, cellIndex, occupantId: -1 });
+    return true;
   }
 
   claim(slotIndex: number, occupantId: number): void {
@@ -358,7 +434,7 @@ export class CoverIndex {
     const fx = -simSin(slot.facingYaw);
     const fz = -simCos(slot.facingYaw);
     const facing = (toThreatX * fx + toThreatZ * fz) / threatDist;
-    if (facing < 0.15) return -Infinity;
+    if (facing < MIN_FACING) return -Infinity;
 
     // The test that matters: standing here, can the threat see me?
     if (!this.protectsSlot(slot, this.threatX, this.threatY, this.threatZ, perception)) return -Infinity;

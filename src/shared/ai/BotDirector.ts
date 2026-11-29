@@ -445,6 +445,7 @@ export class BotDirector extends Disposable {
             patrolCells,
             (nav) => new Pathfinder(nav, deps.movement.stepHeight, deps.movement.groundSnapDist),
             deps.seed,
+            this.cover,
           );
     this.brainDeps = this.makeBrainDeps(patrolCells);
 

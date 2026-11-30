@@ -81,6 +81,8 @@ function rig(spec: Partial<BotSpec> = {}): Rig {
     tally: new TacticalTally(),
     frozen: () => false,
     alliesNear: () => 0,
+      orderFor: () => null,
+      releaseOrder: () => {},
   };
   const deps: BotDeps = {
     world: COLLISION.collision,

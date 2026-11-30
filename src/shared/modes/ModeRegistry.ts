@@ -84,6 +84,17 @@ export interface ModeEntry {
    */
   readonly pushAggressionScale?: number;
   /**
+   * Bot AI plan S7. Whether bots obey squad orders in this mode. Absent means they do.
+   *
+   * Only Search & Destroy turns them off, for the same reason it scales push aggression down:
+   * with one life a round, walking round somebody is the losing move the mode's own caution
+   * exists to prevent, and a flank order is exactly an instruction to walk round somebody.
+   * Measured — the manoeuvre completed in a third of the orders there against about a half
+   * everywhere else, and stuck events more than doubled — so the mode opts out rather than the
+   * figures being bent to fit it. Callouts stay on: hearing where somebody is costs nothing.
+   */
+  readonly squadCommands?: boolean;
+  /**
    * Post-M8. Whether the start of a round puts every combatant back on a spawn.
    *
    * True only for Search & Destroy, and it is a *mode* property rather than something derived
@@ -193,6 +204,7 @@ export const MODES: readonly ModeEntry[] = [
       new SearchAndDestroy(deps, deps.variant === 'SKIRMISH' ? SND_SKIRMISH_CONFIG : SND_CONFIG),
     populatesRoster: true,
     pushAggressionScale: SND_CONFIG.cautionScale,
+    squadCommands: false,
     unrestricted: false,
     banksProgress: true,
     forcedMapId: null,

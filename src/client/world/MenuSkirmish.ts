@@ -288,6 +288,7 @@ export class MenuSkirmish extends Disposable {
     };
     this.bots.objectives = isObjectiveProvider(this.mode) ? this.mode : null;
     this.bots.pushAggressionScale = modeEntry.pushAggressionScale ?? 1;
+    this.bots.squadCommands = modeEntry.squadCommands ?? true;
   }
 
   /** A full roster: the map's team size a side, and nobody's seat held back for a human. */

@@ -1028,6 +1028,14 @@ describe('the squad coordinator the director owns (bot AI plan, S6)', () => {
     ]);
   });
 
+  it('thinks for nobody in a mode that declined the whole layer (S7)', () => {
+    const { director } = populated(2, 2);
+    director.squadCommands = false;
+    const calls = watchSquad(director);
+    for (let tick = 1; tick <= 60; tick++) director.simulate(tick, tick * 16);
+    expect(calls).toEqual([]);
+  });
+
   it('thinks for nobody in free-for-all, where there is no us', () => {
     const { director } = populated(2, 2);
     director.freeForAll = true;

@@ -154,6 +154,17 @@ describe('the brief audit', () => {
     }
   });
 
+  it('lets one mode alone decline squad orders (bot AI plan, S7)', () => {
+    // One life a round makes walking round somebody the losing move the mode's own caution
+    // exists to prevent, so Search & Destroy is the one entry that turns the layer off.
+    const declined = MODES.filter((m) => m.squadCommands === false).map((m) => m.id);
+    expect(declined).toEqual(['SND']);
+    for (const mode of MODES) {
+      if (mode.id === 'SND') continue;
+      expect(mode.squadCommands ?? true, mode.id).toBe(true);
+    }
+  });
+
   it('reports briefs that are genuinely distinct, which is what it is for', () => {
     // A banner that reads the same for two modes tells the player nothing about either.
     const briefs = auditModeBriefs().rows.map((r) => r.brief);

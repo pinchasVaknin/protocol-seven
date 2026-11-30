@@ -1080,6 +1080,7 @@ export class ServerMatch extends Disposable {
      * of hunting, and on the server every mode has been running at the default.
      */
     this.bots.pushAggressionScale = this.modeEntry.pushAggressionScale ?? 1;
+    this.bots.squadCommands = this.modeEntry.squadCommands ?? true;
     /**
      * Every human asks; every bot walks on (post-M8 playtest, generalised at M11 Gate B).
      *

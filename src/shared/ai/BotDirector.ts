@@ -374,6 +374,14 @@ export class BotDirector extends Disposable {
   private ffa = false;
 
   /**
+   * Whether this mode lets the squad give orders (S7). Set by the host from the mode entry.
+   *
+   * The same inversion as `silentFootsteps` and the objectives: `ai/` asks a question and
+   * something outside it answers, so nothing in this package has to know what a mode is.
+   */
+  squadCommands = true;
+
+  /**
    * Multiplier on every tier's `pushAggression` for this match (M7).
    *
    * Search & Destroy sets it to 0.35: with one life, running at somebody is a losing move,
@@ -451,8 +459,8 @@ export class BotDirector extends Disposable {
       deps.perceptionConfig,
     );
     this.scheduler = new AiScheduler(deps.scheduler);
-    this.squad = this.makeSquad();
     this.callouts = new Callouts({ seed: deps.seed, tally: this.tally });
+    this.squad = this.makeSquad();
 
     this.analysis = this.makeAnalysis(patrolCells);
     this.brainDeps = this.makeBrainDeps(patrolCells);
@@ -1000,6 +1008,7 @@ export class BotDirector extends Disposable {
       nav: this.nav,
       perception: this.perception,
       tally: this.tally,
+      post: this.callouts,
     });
   }
 
@@ -1007,10 +1016,11 @@ export class BotDirector extends Disposable {
    * One team's squad orders, on its own tick of every thirty (S6).
    *
    * Inside the timed block, because the coordinator's rays are an AI cost like any other. Free
-   * for all has no squad to coordinate: every other man is an enemy, so there is no "us".
+   * for all has no squad to coordinate: every other man is an enemy, so there is no "us". A
+   * mode may also decline the whole layer — Search & Destroy does (S7).
    */
   private stepSquad(tick: number): void {
-    if (this.ffa) return;
+    if (this.ffa || !this.squadCommands) return;
     const phase = tick % SQUAD_PERIOD;
     if (phase === SQUAD_TICK_A) this.squad.update(tick, 'A', this.bots);
     else if (phase === SQUAD_TICK_B) this.squad.update(tick, 'B', this.bots);
@@ -1130,6 +1140,10 @@ export class BotDirector extends Disposable {
       tally: this.tally,
       frozen: () => this.inputFrozen,
       alliesNear: (bot, radius) => this.alliesNear(bot, radius),
+      // The tick is the director's business, not the brain's: an order in the post is simply
+      // not there yet as far as a bot is concerned (S7).
+      orderFor: (entityId) => this.squad.orderNow(entityId, this.tick),
+      releaseOrder: (entityId) => this.squad.release(entityId),
     };
   }
 

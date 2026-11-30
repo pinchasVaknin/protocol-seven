@@ -20,6 +20,7 @@ import type { TacticalInput } from './Tactics';
 import { CoverIndex } from './Cover';
 import { cloneTierTable, DEFAULT_PERCEPTION, DEFAULT_TIERS, type TierTable } from './DifficultyTiers';
 import { makeObjectiveTarget, type ObjectiveProvider, type ObjectiveTarget } from './ObjectiveIntent';
+import type { SquadOrder } from './SquadCoordinator';
 import { Pathfinder } from './Pathing';
 import { Perception } from './Perception';
 
@@ -103,6 +104,10 @@ interface Rig {
   setStreakObjective(provider: ObjectiveProvider | null): void;
   /** How many team-mates `alliesNear` reports, for the radius it is asked about (S3b). */
   setAllies(count: (radius: number) => number): void;
+  /** The squad order the brain is handed, or null (S7). */
+  setOrder(order: SquadOrder | null): void;
+  /** Ids the brain handed an order back for, in order (S7). */
+  readonly released: number[];
 }
 
 function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
@@ -110,6 +115,8 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
   let objectives: ObjectiveProvider | null = null;
   let streakObjectives: ObjectiveProvider | null = null;
   let allies: (radius: number) => number = () => 0;
+  let order: SquadOrder | null = null;
+  const released: number[] = [];
   const brain: BrainDeps = {
     nav: NAV,
     pathfinder: new Pathfinder(NAV, DEFAULT_MOVEMENT_CONFIG.stepHeight, DEFAULT_MOVEMENT_CONFIG.groundSnapDist),
@@ -122,6 +129,11 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
     tally: new TacticalTally(),
     frozen: () => false,
     alliesNear: (_bot, radius) => allies(radius),
+    orderFor: () => order,
+    releaseOrder: (entityId) => {
+      released.push(entityId);
+      order = null;
+    },
   };
   const deps: BotDeps = {
     world: COLLISION.collision,
@@ -151,6 +163,10 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
     setAllies: (count) => {
       allies = count;
     },
+    setOrder: (next) => {
+      order = next;
+    },
+    released,
   };
 }
 
@@ -2002,5 +2018,196 @@ describe('the cover a bot is already walking to (bot AI plan, S5c-B repair)', ()
     sees(r.bot, 10);
     r.bot.brain.decide(r.bot);
     expect(selects.calls, 'the new claim was born stalled').toBe(0);
+  });
+});
+
+describe('a bot under a squad order (bot AI plan, S7)', () => {
+  /** A job the mode is offering at `priority`, twelve metres away. */
+  function objectiveAt(priority: number): ObjectiveProvider {
+    const job = Object.assign(makeObjectiveTarget(), {
+      id: 'flag-b',
+      label: 'B',
+      action: 'capture',
+      x: AT.x + 12,
+      y: AT.y,
+      z: AT.z,
+      radius: 3,
+      priority,
+    });
+    return { assign: () => job, onArrived: () => {} };
+  }
+
+  /** A FLANK order to a cell `metres` east of the bot, already arrived. */
+  function flankOrder(r: Rig, metres: number): SquadOrder {
+    const nav = r.brain.nav;
+    const cell = nav.cellAtY(r.bot.px + metres, r.bot.py, r.bot.pz);
+    expect(cell, 'the fixture needs a cell to send the bot to').toBeGreaterThanOrEqual(0);
+    return { role: 'FLANK', targetId: 900, cell, startTick: 0, untilTick: 10_000 };
+  }
+
+  it('walks to the cell it was given, from a fight', () => {
+    const r = rig();
+    engaged(r, 12);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    r.setOrder(flankOrder(r, 8));
+    sees(r.bot, 12);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('FLANK');
+    expect(r.bot.brain.goal).toBe('FLANK');
+    expect(r.bot.brain.goalX).toBeGreaterThan(r.bot.px + 4);
+  });
+
+  it('walks to it from a patrol as something to investigate, and not through a man it can see', () => {
+    const r = rig();
+    r.setOrder(flankOrder(r, 8));
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state, 'nothing in view: go and look').toBe('INVESTIGATE');
+    expect(r.bot.brain.goal).toBe('INVESTIGATE');
+
+    const other = rig();
+    other.setOrder(flankOrder(other, 8));
+    other.bot.brain.state = 'PATROL';
+    sees(other.bot, 12);
+    other.bot.brain.decide(other.bot);
+    expect(other.bot.brain.state, 'contact first, then the corner').not.toBe('INVESTIGATE');
+  });
+
+  it('hands the order back on arrival and fights from there', () => {
+    const r = rig();
+    engaged(r, 12);
+    r.setOrder(flankOrder(r, 0.8));
+    sees(r.bot, 12);
+    r.bot.brain.decide(r.bot);
+    expect(r.released).toEqual([r.bot.entityId]);
+    expect(r.brain.tally.summary().squadArrived).toBe(1);
+    expect(r.brain.tally.summary().squadArrivedSeeing, 'it arrived with the man in sight').toBe(1);
+    expect(r.bot.brain.state, 'at the cell it is a bot in a gunfight again').toBe('ENGAGE');
+  });
+
+  it('counts an arrival with nobody in sight as exactly that', () => {
+    const r = rig();
+    // Standing on the cell with no contact at all: the walk is over either way, and the
+    // difference between the two counters is whether the manoeuvre found anybody.
+    r.setOrder(flankOrder(r, 0.8));
+    r.bot.brain.state = 'ENGAGE';
+    r.bot.brain.decide(r.bot);
+    const s = r.brain.tally.summary();
+    expect(s.squadArrived).toBe(1);
+    expect(s.squadArrivedSeeing).toBe(0);
+  });
+
+  it('refuses it when badly hurt, and when the magazine is dry', () => {
+    const hurtRig = rig();
+    engaged(hurtRig, 12);
+    hurtRig.bot.health.applyDamage(hurtRig.bot.health.max * 0.7);
+    hurtRig.setOrder(flankOrder(hurtRig, 8));
+    sees(hurtRig.bot, 12);
+    hurtRig.bot.brain.decide(hurtRig.bot);
+    expect(hurtRig.bot.brain.state, 'survival outranks the plan').not.toBe('FLANK');
+
+    // Dry with nobody in view: the magazine comes first, and the order waits a decision.
+    // (Dry *with* somebody in view is S5b's sidearm, and that bot fights rather than reloads.)
+    const dryRig = rig();
+    dryRig.bot.weapons.weapon.mag = 0;
+    dryRig.setOrder(flankOrder(dryRig, 8));
+    dryRig.bot.brain.decide(dryRig.bot);
+    expect(dryRig.bot.brain.state, 'a man with no rounds obeys nobody').toBe('RELOAD');
+    expect(dryRig.bot.brain.goal).not.toBe('FLANK');
+  });
+
+  it('obeys it on a flag capture and refuses it on a plant (D3)', () => {
+    for (const [priority, obeyed] of [
+      [0.8, true],
+      [0.9, false],
+    ] as const) {
+      const r = rig();
+      engaged(r, 12);
+      r.setObjective(objectiveAt(priority));
+      // One decision with the job and no order, so the brain has taken the job on and knows
+      // what it is worth; the order arrives after that, as it does in a match.
+      sees(r.bot, 12);
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.objectivePriority, `priority ${priority}`).toBeCloseTo(priority, 5);
+
+      r.setOrder(flankOrder(r, 8));
+      sees(r.bot, 12);
+      r.bot.brain.decide(r.bot);
+      expect(r.bot.brain.state === 'FLANK', `priority ${priority}`).toBe(obeyed);
+    }
+  });
+
+  it('does nothing with an order it has not been handed', () => {
+    const r = rig();
+    engaged(r, 12);
+    // What the director passes before `startTick`: no order at all.
+    r.setOrder(null);
+    sees(r.bot, 12);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.state).toBe('ENGAGE');
+    expect(r.released).toEqual([]);
+  });
+});
+
+describe('a bot holding the enemy for somebody else (bot AI plan, S7)', () => {
+  function baseOrder(): SquadOrder {
+    return { role: 'BASE', targetId: 900, cell: -1, startTick: 0, untilTick: 10_000 };
+  }
+
+  it('neither pushes nor flanks while it holds him, however keen it is', () => {
+    for (const move of ['push', 'flank'] as const) {
+      // The tier is certain to want it, and the open spawn is where a flank can be pathed to,
+      // so only `holdsBase` can be what stops it.
+      const keen = rig(committedTo(move), 1234, OPEN);
+      engaged(keen, 24);
+      sees(keen.bot, 24);
+      keen.bot.brain.decide(keen.bot);
+      expect(['PUSH', 'FLANK'], `${move}: the fixture has to produce the manoeuvre`).toContain(
+        keen.bot.brain.state,
+      );
+
+      const held = rig(committedTo(move), 1234, OPEN);
+      engaged(held, 24);
+      held.setOrder(baseOrder());
+      for (let i = 0; i < 20; i++) {
+        sees(held.bot, 24);
+        held.bot.brain.decide(held.bot);
+        expect(['PUSH', 'FLANK'], `${move}, decision ${i}`).not.toContain(held.bot.brain.state);
+      }
+    }
+  });
+
+  it('keeps shooting at the doorway for four seconds, not for one and a half', () => {
+    for (const [since, suppressing] of [
+      [3.5, true],
+      [4.1, false],
+    ] as const) {
+      const r = rig();
+      engaged(r, 12);
+      r.setOrder(baseOrder());
+      const bb = r.bot.blackboard;
+      bb.hasLos = false;
+      bb.sinceLos = since;
+      bb.confidence = 0.9;
+      r.bot.brain.state = 'ENGAGE';
+      r.bot.brain.decide(r.bot);
+      // Read through a widening copy: the assignment above narrows the field's type, and the
+      // question here is exactly whether `decide` moved it off that value.
+      const after: string = r.bot.brain.state;
+      expect(after === 'SUPPRESS', `${since}s`).toBe(suppressing);
+    }
+  });
+
+  it('goes back to one and a half seconds the moment the order lapses', () => {
+    const r = rig();
+    engaged(r, 12);
+    const bb = r.bot.blackboard;
+    bb.hasLos = false;
+    bb.sinceLos = 3.5;
+    bb.confidence = 0.9;
+    r.bot.brain.state = 'ENGAGE';
+    r.bot.brain.decide(r.bot);
+    const after: string = r.bot.brain.state;
+    expect(after, 'with no order, 3.5 s is stale').not.toBe('SUPPRESS');
   });
 });

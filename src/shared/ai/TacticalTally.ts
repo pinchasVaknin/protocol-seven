@@ -82,6 +82,8 @@ export interface TacticalSummary {
   calloutsLost: number;
   calloutsDropped: number;
   calloutsUsed: number;
+  squadArrived: number;
+  squadArrivedSeeing: number;
 }
 //#endregion
 
@@ -199,6 +201,14 @@ export class TacticalTally {
   calloutsLost = 0;
   calloutsDropped = 0;
   calloutsUsed = 0;
+  /**
+   * Flank orders walked to the end, and how many of those ended with the enemy in sight (S7).
+   *
+   * The ratio against `squadOrders` is the stage's own acceptance line: an order nobody ever
+   * completes is a manoeuvre that exists only in the coordinator.
+   */
+  squadArrived = 0;
+  squadArrivedSeeing = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -272,6 +282,11 @@ export class TacticalTally {
     this.calloutsUsed++;
   }
 
+  noteSquadArrived(seeing: boolean): void {
+    this.squadArrived++;
+    if (seeing) this.squadArrivedSeeing++;
+  }
+
   /** One `transition` the legal table refused. */
   noteRejected(): void {
     this.rejected++;
@@ -342,20 +357,28 @@ export class TacticalTally {
   }
 
   /**
-   * The callout counters, split out of `summary` to keep that function inside R9's line limit.
+   * The talking and the squad's own counters, split out of `summary` to keep that function
+   * inside R9's line limit.
    *
    * A second object per report, which costs nothing where it is called: the report is built a
    * few times a match, never in a tick path.
    */
   private talkSummary(): Pick<
     TacticalSummary,
-    'calloutsSent' | 'calloutsLost' | 'calloutsDropped' | 'calloutsUsed'
+    | 'calloutsSent'
+    | 'calloutsLost'
+    | 'calloutsDropped'
+    | 'calloutsUsed'
+    | 'squadArrived'
+    | 'squadArrivedSeeing'
   > {
     return {
       calloutsSent: this.calloutsSent,
       calloutsLost: this.calloutsLost,
       calloutsDropped: this.calloutsDropped,
       calloutsUsed: this.calloutsUsed,
+      squadArrived: this.squadArrived,
+      squadArrivedSeeing: this.squadArrivedSeeing,
     };
   }
 
@@ -399,6 +422,8 @@ export class TacticalTally {
     this.calloutsLost = 0;
     this.calloutsDropped = 0;
     this.calloutsUsed = 0;
+    this.squadArrived = 0;
+    this.squadArrivedSeeing = 0;
     this.stateTicks.fill(0);
     this.stuckByState.fill(0);
   }

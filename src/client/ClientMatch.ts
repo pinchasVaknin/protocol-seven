@@ -1434,6 +1434,7 @@ export class Match {
             this.score.records = false;
         }
         this.bots.pushAggressionScale = deps.mode.pushAggressionScale ?? 1;
+        this.bots.squadCommands = deps.mode.squadCommands ?? true;
     }
 
     private createArsenal(deps: MatchDeps): MatchArsenal {

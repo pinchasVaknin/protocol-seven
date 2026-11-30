@@ -299,6 +299,18 @@ describe('a bot telling its friends where somebody is (bot AI plan, S6b)', () =>
     expect(fromSeed()).toEqual(fromSeed());
   });
 
+  it('hands a squad order the same error it would get the voice wrong by (S7)', () => {
+    const { calls } = rig(4242);
+    const worst = { RECRUIT: 0, VETERAN: 0 };
+    for (let draw = 0; draw < 400; draw++) {
+      worst.RECRUIT = Math.max(worst.RECRUIT, Math.abs(calls.jitter('RECRUIT')));
+      worst.VETERAN = Math.max(worst.VETERAN, Math.abs(calls.jitter('VETERAN')));
+    }
+    expect(worst.VETERAN).toBeLessThanOrEqual(1);
+    expect(worst.RECRUIT).toBeLessThanOrEqual(3);
+    expect(worst.RECRUIT, 'a recruit order is as vague as a recruit shout').toBeGreaterThan(1);
+  });
+
   it('forgets everything in flight on reset', () => {
     const { calls } = rig();
     const talker = speaker();

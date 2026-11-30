@@ -52,6 +52,8 @@ function flatGrid(dim = 60): NavGrid {
 
 interface Rig {
   readonly squad: SquadCoordinator;
+  /** How the order travels: set these to make one late, wrong or lost (S7). */
+  readonly post: { lost: boolean; delay: number; jitter: number };
   readonly nav: NavGrid;
   readonly tally: { orders: number; failures: number; rays: number };
   readonly seen: { lines: number; clear: boolean };
@@ -61,8 +63,16 @@ function rig(clear = true, blocked?: (ax: number, ay: number, az: number) => boo
   const nav = flatGrid();
   const tally = { orders: 0, failures: 0, rays: 0 };
   const seen = { lines: 0, clear };
+  const post = { lost: false, delay: 0, jitter: 0 };
   const deps: SquadDeps = {
     nav,
+    // The post: by default nothing is lost, orders arrive at once and the cell is exact, so a
+    // test that is not about the delivery sees the coordinator's own arithmetic (S7).
+    post: {
+      lost: () => post.lost,
+      delayFor: () => post.delay,
+      jitter: () => post.jitter,
+    },
     perception: {
       clearLine(ax: number, ay: number, az: number): boolean {
         seen.lines++;
@@ -82,7 +92,7 @@ function rig(clear = true, blocked?: (ax: number, ay: number, az: number) => boo
       },
     },
   };
-  return { squad: new SquadCoordinator(deps), nav, tally, seen };
+  return { squad: new SquadCoordinator(deps), nav, tally, seen, post };
 }
 
 /**
@@ -564,5 +574,91 @@ describe('who gets which job (bot AI plan, S6)', () => {
     r.squad.update(100, 'A', members);
     expect(roles(r, members)).toEqual(['NONE', 'NONE']);
     expect(r.tally.failures).toBe(1);
+  });
+});
+
+describe('an order in the post (bot AI plan, S7)', () => {
+  it('is invisible to the bot it is for until it arrives', () => {
+    const r = rig();
+    r.post.delay = 54;
+    const members = pair();
+    r.squad.update(100, 'A', members);
+    const flanker = members[1] as Member;
+    expect(r.squad.orderFor(flanker.entityId)?.role, 'the panel sees it at once').toBe('FLANK');
+    expect(r.squad.orderNow(flanker.entityId, 100), 'the bot does not').toBeNull();
+    expect(r.squad.orderNow(flanker.entityId, 153)).toBeNull();
+    expect(r.squad.orderNow(flanker.entityId, 154)?.role).toBe('FLANK');
+  });
+
+  it('reaches the man holding the enemy at once: nobody has to tell him', () => {
+    const r = rig();
+    r.post.delay = 96;
+    const members = pair();
+    r.squad.update(100, 'A', members);
+    const base = members[0] as Member;
+    expect(r.squad.orderNow(base.entityId, 100)?.role).toBe('BASE');
+  });
+
+  it('still runs out on the tick it was going to, late or not', () => {
+    const r = rig();
+    r.post.delay = 96;
+    const members = pair();
+    r.squad.update(100, 'A', members);
+    const flanker = members[1] as Member;
+    // Issued at 100 for 480 ticks: a late order is a shorter order, not a longer manoeuvre.
+    expect(r.squad.orderFor(flanker.entityId)?.untilTick).toBe(580);
+  });
+
+  it('is sometimes never sent at all, and then the target is left alone for a while', () => {
+    const r = rig();
+    r.post.lost = true;
+    const members = pair();
+    r.squad.update(100, 'A', members);
+    expect(roles(r, members)).toEqual(['NONE', 'NONE']);
+    expect(r.tally.orders).toBe(0);
+    expect(r.tally.failures, 'a lost order is a failed manoeuvre, back-off and all').toBe(1);
+    r.squad.update(130, 'A', members);
+    expect(r.tally.failures, 'still inside the back-off').toBe(1);
+  });
+
+  it('moves the cell by what the speaker gets wrong, and only onto ground there is', () => {
+    const near = rig();
+    near.post.jitter = 0;
+    const exact = pair();
+    near.squad.update(100, 'A', exact);
+    const sharp = near.squad.orderFor(2)?.cell ?? -1;
+
+    const far = rig();
+    far.post.jitter = 3;
+    const vague = pair();
+    far.squad.update(100, 'A', vague);
+    const blurred = far.squad.orderFor(2)?.cell ?? -1;
+    expect(sharp).toBeGreaterThanOrEqual(0);
+    expect(blurred).toBeGreaterThanOrEqual(0);
+    expect(blurred, 'three metres on each axis is another cell').not.toBe(sharp);
+
+    // Off the map the error is dropped rather than clamped: a point that is not ground is not
+    // a worse order, it is no order.
+    const off = rig();
+    off.post.jitter = 400;
+    const kept = pair();
+    off.squad.update(100, 'A', kept);
+    expect(off.squad.orderFor(2)?.cell).toBe(sharp);
+  });
+
+  it('gives the job to somebody else once the man holding it is dead', () => {
+    const r = rig();
+    const members = pair();
+    // A spare with eyes on him to take the job over, and a spare free to go round: rebuilding
+    // the manoeuvre needs both halves, and the first flanker is still out there with its own.
+    members.push(member({ entityId: 3, px: 26, pz: 38 }));
+    members.push(member({ entityId: 4, px: 34, pz: 38, blackboard: { hasLos: false } as Belief }));
+    r.squad.update(100, 'A', members);
+    expect(r.squad.orderFor(1)?.role).toBe('BASE');
+    (members[0] as Member).health.alive = false;
+    (members[0] as Member).blackboard.hasLos = false;
+    r.squad.update(130, 'A', members);
+    expect(r.squad.orderFor(1), 'the dead hold nothing').toBeNull();
+    expect(r.squad.orderFor(3)?.role, 'and the spare picks the enemy up').toBe('BASE');
   });
 });

@@ -42,6 +42,15 @@ export interface SquadOrder {
   targetId: number;
   /** The navmesh cell a FLANK order sends the bot to, or -1 for a BASE. */
   cell: number;
+  /**
+   * The tick the order reaches the bot it is for (S7).
+   *
+   * An order is something a man says, so it arrives when his voice would have: the BASE is
+   * told to do what it is already doing and starts at once, and the flanker hears it a tier's
+   * delay later. `untilTick` still counts from the tick the order was made, so a late order is
+   * a shorter order rather than a longer manoeuvre.
+   */
+  startTick: number;
   untilTick: number;
 }
 
@@ -80,6 +89,17 @@ export interface SquadMember {
 
 export interface SquadDeps {
   readonly nav: NavGrid;
+  /**
+   * How an order travels: the callout layer's own delay, error and loss (S7).
+   *
+   * The same generator, so the squad's orders and the squad's talking are one sequence rather
+   * than two, and a tier that calls late is a tier whose orders arrive late.
+   */
+  readonly post: {
+    lost(): boolean;
+    delayFor(tier: BotTier): number;
+    jitter(tier: BotTier): number;
+  };
   readonly perception: {
     clearLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean;
   };
@@ -203,12 +223,25 @@ export class SquadCoordinator {
     this.deps.tally.noteSquadRays(this.rays);
   }
 
-  /** The order a bot is under, or null. For the debug panel, and for S7 to act on. */
+  /** The order a bot is under, or null. For the debug read-out: it ignores `startTick`. */
   orderFor(entityId: number): SquadOrder | null {
     const slot = this.slots.get(entityId);
     if (slot === undefined) return null;
     const order = this.orders[slot];
     if (order === undefined || order.role === 'NONE') return null;
+    return order;
+  }
+
+  /**
+   * The order a bot is under **and has heard**, or null. What the brain is given (S7).
+   *
+   * An order that has been made but not yet arrived is invisible to the bot it is for; the
+   * panel still shows it, because a plan you cannot see while it is in the post is a plan you
+   * cannot debug.
+   */
+  orderNow(entityId: number, tick: number): SquadOrder | null {
+    const order = this.orderFor(entityId);
+    if (order === null || order.startTick > tick) return null;
     return order;
   }
 
@@ -299,13 +332,32 @@ export class SquadCoordinator {
       cost = this.pickedCost;
     }
 
-    if (flanker === null) {
+    // The draw that loses an order is the same draw that loses a shout, and it comes before
+    // the two that move the cell, so the sequence depends on the roster and not on the map.
+    if (flanker === null || this.deps.post.lost()) {
       this.failedAt.set(targetId, tick);
       this.deps.tally.noteSquadFailure();
       return;
     }
-    this.issue(base, 'BASE', targetId, -1, tick + BASE_TICKS);
-    this.issue(flanker, 'FLANK', targetId, cell, tick + FLANK_TICKS);
+    const heard = this.movedCell(base.tierName, cell, belief);
+    const arrives = tick + this.deps.post.delayFor(base.tierName);
+    this.issue(base, 'BASE', targetId, -1, tick, tick + BASE_TICKS);
+    this.issue(flanker, 'FLANK', targetId, heard, arrives, tick + FLANK_TICKS);
+  }
+
+  /**
+   * The cell as the flanker heard it: a couple of metres off, or exactly right (S7).
+   *
+   * A point that lands off the navmesh is not a worse order, it is no order, so the error is
+   * dropped rather than clamped — which is also why a cramped map produces sharper orders than
+   * an open one, as it should.
+   */
+  private movedCell(tier: BotTier, cell: number, belief: SquadBelief): number {
+    const nav = this.deps.nav;
+    const x = nav.centerX(nav.indexOfX(cell)) + this.deps.post.jitter(tier);
+    const z = nav.centerZ(nav.indexOfZ(cell)) + this.deps.post.jitter(tier);
+    const moved = nav.cellAtY(x, belief.lastKnownFeetY, z);
+    return moved < 0 ? cell : moved;
   }
 
   /**
@@ -415,12 +467,20 @@ export class SquadCoordinator {
     return this.deps.perception.clearLine(x, y, z, belief.lastKnownX, belief.lastKnownY, belief.lastKnownZ);
   }
 
-  private issue(member: SquadMember, role: SquadRole, targetId: number, cell: number, untilTick: number): void {
+  private issue(
+    member: SquadMember,
+    role: SquadRole,
+    targetId: number,
+    cell: number,
+    startTick: number,
+    untilTick: number,
+  ): void {
     const order = this.orders[this.slotOf(member.entityId)];
     if (order === undefined) return;
     order.role = role;
     order.targetId = targetId;
     order.cell = cell;
+    order.startTick = startTick;
     order.untilTick = untilTick;
     this.deps.tally.noteSquadOrder();
   }
@@ -430,7 +490,7 @@ export class SquadCoordinator {
     const known = this.slots.get(entityId);
     if (known !== undefined) return known;
     const slot = this.orders.length;
-    this.orders.push({ role: 'NONE', targetId: -1, cell: -1, untilTick: 0 });
+    this.orders.push({ role: 'NONE', targetId: -1, cell: -1, startTick: 0, untilTick: 0 });
     this.ownerIds.push(entityId);
     this.slots.set(entityId, slot);
     return slot;

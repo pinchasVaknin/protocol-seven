@@ -30,6 +30,7 @@ import {
   type TacticalAction,
   type TacticalInput,
 } from './Tactics';
+import type { SquadOrder } from './SquadCoordinator';
 import { simCos, simSin } from '../core/SimMath';
 //#endregion
 
@@ -62,6 +63,16 @@ export interface BrainDeps {
    * bot itself not; 0 in Free-for-All (S3b). Reads team-mates only, never an enemy.
    */
   readonly alliesNear: (bot: Bot, radius: number) => number;
+  /**
+   * The squad order this bot has been given **and has heard**, or null (S7).
+   *
+   * Read-only: the brain obeys an order or ignores it, and the one thing it may do to one is
+   * hand it back once the walk is over, through `releaseOrder`. Everything about the enemy in
+   * it came from the bot that can see him (R6).
+   */
+  readonly orderFor: (entityId: number) => SquadOrder | null;
+  /** Give the order back: the walk is finished, and the squad may plan another (S7). */
+  readonly releaseOrder: (entityId: number) => void;
 }
 
 type GoalKind = 'NONE' | 'PATROL' | 'INVESTIGATE' | 'COVER' | 'FLANK' | 'PUSH' | 'OBJECTIVE';
@@ -139,6 +150,26 @@ const STRAFE_PROBE = 0.8;
  * still interrupt; a wobble in the tactical picture no longer does.
  */
 const FLANK_COMMIT_SECONDS = 5.0;
+
+/**
+ * How close is "there" for a flank the squad ordered, in metres (S7).
+ *
+ * At the cell the order is finished and handed back: a bot that kept walking to the centre of a
+ * cell it is standing in would spend the manoeuvre shuffling.
+ */
+const ORDER_ARRIVED = 1.2;
+
+/**
+ * Seconds a lost sighting is worth shooting at: normally, and while holding a man for a flanker.
+ *
+ * The job of a BASE is to keep somebody's head down, and a man who stops shooting at a doorway
+ * 1.4 s after the last glimpse is not keeping anybody's head down for the six or seven seconds
+ * the walk round takes (S7).
+ */
+const FRESH_LOSS_SECONDS = 1.4;
+const BASE_LOSS_SECONDS = 4;
+/** How sure a lost sighting still has to be to shoot at it. */
+const FRESH_LOSS_CONFIDENCE = 0.35;
 
 /**
  * The objective priority from which a badly hurt bot no longer breaks for cover (S3).
@@ -368,6 +399,8 @@ export class BotBrain {
   private stuckMarkX = 0;
   private stuckMarkZ = 0;
   private patrolCursor = 0;
+  /** The squad order in force for this decision, read once at the top of `decide` (S7). */
+  private order: SquadOrder | null = null;
   /**
    * Nearest the bot has been to the cover slot it holds, so a stall is visible (S5c-B).
    *
@@ -455,6 +488,7 @@ export class BotBrain {
     this.goalCell = -1;
     this.coverSlot = -1;
     this.coverApproach = Infinity;
+    this.order = null;
     this.strafing = false;
     this.strafeTimer = 0;
     this.peeking = false;
@@ -488,10 +522,13 @@ export class BotBrain {
     this.deps.tally.noteDecision(this.state, seeing, hurt);
     this.stepDecisionCounters();
 
+    this.order = this.deps.orderFor(bot.entityId);
+
     const swap = this.tryWeaponSwap(bot, seeing);
     if (swap === 'DONE') return;
     if (swap !== 'FIGHT' && this.tryReload(bot, seeing)) return;
     if (this.holdsFiringCover(bot)) return;
+    if (this.tryFlankOrder(bot, hurt, seeing)) return;
 
     const hasTarget = bb.hasKnownTarget;
 
@@ -866,6 +903,57 @@ export class BotBrain {
     return foes > friends;
   }
 
+  /**
+   * Walk to the cell the squad picked, if it picked one and the bot can spare the time (S7).
+   *
+   * It sits above the bot's own flank commitment on purpose: an order outranks a manoeuvre the
+   * bot started by itself, which is the whole difference between a squad and five men who each
+   * had an idea. It sits below ammunition and the firing-cover commitment, because a man with
+   * an empty magazine obeys nobody and a man already shooting from cover is doing the job.
+   *
+   * Three ways it declines. Badly hurt, or on a plant or a defuse (D3): survival and the round
+   * outrank the plan. At the cell: the order is handed back and the bot fights from where it
+   * stands, which is what it walked there for. And with the enemy already in view while the bot
+   * is still wandering, it enters contact first, because walking across a man you can see to
+   * reach a corner is the one thing that looks worse than not flanking at all.
+   */
+  private tryFlankOrder(bot: Bot, hurt: boolean, seeing: boolean): boolean {
+    const order = this.order;
+    if (order === null || order.role !== 'FLANK' || order.cell < 0 || hurt) return false;
+    if (this.objectivePriority >= SURVIVAL_YIELDS_AT) return false;
+
+    const nav = this.deps.nav;
+    const cell = order.cell;
+    const gap = Math.hypot(
+      nav.centerX(nav.indexOfX(cell)) - bot.px,
+      nav.centerZ(nav.indexOfZ(cell)) - bot.pz,
+    );
+    if (gap <= ORDER_ARRIVED) {
+      this.deps.releaseOrder(bot.entityId);
+      this.deps.tally.noteSquadArrived(seeing);
+      return false;
+    }
+
+    const wandering =
+      this.state === 'IDLE' || this.state === 'PATROL' || this.state === 'INVESTIGATE';
+    if (wandering) {
+      if (seeing) return false;
+      this.setGoalAtCell('INVESTIGATE', cell);
+      this.transition(bot, 'INVESTIGATE');
+      return true;
+    }
+    if (!isLegalBotTransition(this.state, 'FLANK')) return false;
+    this.setGoalAtCell('FLANK', cell);
+    this.transition(bot, 'FLANK');
+    return true;
+  }
+
+  /** True while this bot is the one holding a man's attention for somebody else (S7). */
+  private holdsBaseOrder(): boolean {
+    const order = this.order;
+    return order !== null && order.role === 'BASE';
+  }
+
   /** A flank under way for less than `FLANK_COMMIT_SECONDS`, by a bot that is not badly hurt. */
   private isFlankCommitted(bot: Bot, hurt: boolean): boolean {
     return (
@@ -1008,7 +1096,7 @@ export class BotBrain {
     input.underFire = bb.sinceDamage < UNDER_FIRE_SECONDS;
     input.coverReady = this.coverCooldown === 0;
     input.onSidearm = bot.onSidearm;
-    input.holdsBase = false;
+    input.holdsBase = this.holdsBaseOrder();
     input.current = this.action;
   }
 
@@ -1055,9 +1143,16 @@ export class BotBrain {
     return true;
   }
 
-  /** A target lost so recently, and so surely, that shooting at where it was is still worth a beat. */
+  /**
+   * A target lost so recently, and so surely, that shooting at where it was is worth a beat.
+   *
+   * The window is the only thing a BASE order changes about shooting: four seconds instead of
+   * 1.4, so the man holding the enemy keeps firing at the doorway long enough for the flank to
+   * get round it. The code that decides to suppress is untouched (S7).
+   */
   private isFreshLoss(bb: BotBlackboard): boolean {
-    return bb.sinceLos < 1.4 && bb.confidence > 0.35;
+    const seconds = this.holdsBaseOrder() ? BASE_LOSS_SECONDS : FRESH_LOSS_SECONDS;
+    return bb.sinceLos < seconds && bb.confidence > FRESH_LOSS_CONFIDENCE;
   }
 
   /** Believed but not seen. Shoot at the last known position for a beat, then move. */

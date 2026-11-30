@@ -168,6 +168,17 @@ export class Callouts {
     return this.rng.chance(LOST_CHANCE);
   }
 
+  /**
+   * One axis of a tier's position error, drawn here (S7).
+   *
+   * A squad order is a thing somebody says, so it is late and wrong in exactly the way a shout
+   * is: S7 moves its flank cells with this, from this sequence, and there stays one generator
+   * in the game to reason about rather than two that drift apart (R4).
+   */
+  jitter(tier: BotTier): number {
+    return this.rng.spread() * this.errorFor(tier);
+  }
+
   /** Messages in flight, for the read-out. */
   get pending(): number {
     let n = 0;

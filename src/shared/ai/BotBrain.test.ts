@@ -1964,4 +1964,43 @@ describe('the cover a bot is already walking to (bot AI plan, S5c-B repair)', ()
     r.bot.brain.decide(r.bot);
     expect(selects.calls).toBe(1);
   });
+
+  it('measures the approach from the claim, not from the slot before it', () => {
+    const r = rig();
+    seeking(r);
+    // A metre from the first slot, so the approach the brain remembers is a metre.
+    standOff(r, 1);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+
+    // The threat comes round, and the slot chosen instead is right across the map.
+    const slots = r.brain.cover.slots;
+    let far = 0;
+    let farDist = -1;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (slot === undefined) continue;
+      const d = Math.hypot(slot.x - r.bot.px, slot.z - r.bot.pz);
+      if (d > farDist) {
+        farDist = d;
+        far = i;
+      }
+    }
+    Object.assign(r.brain.cover, { select: () => far });
+    setFacing(r, false);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(r.bot.brain.coverSlot).toBe(far);
+
+    setFacing(r, true);
+    const selects = countSelects(r);
+    const gap = Math.hypot(r.bot.brain.goalX - r.bot.px, r.bot.brain.goalZ - r.bot.pz);
+    expect(gap, 'the fixture has to put the new slot further off than the old approach').toBeGreaterThan(4);
+    // Two metres of progress towards the new slot. Judged against the metre the bot reached on
+    // the slot before it, that reads as a bot that has stopped closing and the churn is back.
+    standOff(r, gap - 2);
+    sees(r.bot, 10);
+    r.bot.brain.decide(r.bot);
+    expect(selects.calls, 'the new claim was born stalled').toBe(0);
+  });
 });

@@ -1112,6 +1112,9 @@ export class BotBrain {
     this.deps.cover.claim(slot, bot.entityId);
     this.coverSlot = slot;
     this.setGoal('COVER', point.x, point.y, point.z);
+    // Every claim starts the approach afresh: a value left over from the slot before would
+    // read as a bot that has already stopped closing, and churn would be back (S5c-B repair).
+    this.coverApproach = Math.hypot(point.x - bot.px, point.z - bot.pz);
     this.transition(bot, 'SEEK_COVER');
     return true;
   }

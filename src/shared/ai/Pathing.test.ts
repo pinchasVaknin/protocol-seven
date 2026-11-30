@@ -464,3 +464,215 @@ describe('the waypoint cap', () => {
     expect(bot.path.count).toBeLessThanOrEqual(MAX_WAYPOINTS);
   });
 });
+
+describe('what open ground costs a route (bot AI plan, S5c-C)', () => {
+  /** A client that carries the stage's weights, which the plain `client` deliberately does not. */
+  function cautious(id: number, caution: number, avoidTraffic = 0): PathClient & {
+    calls: boolean[];
+    caution: number;
+    avoidTraffic: number;
+  } {
+    return { ...client(id), caution, avoidTraffic };
+  }
+
+  /** A wall across the middle of a square grid, with one gap left and one right. */
+  function twoGaps(dim: number, leftGap: number, rightGap: number): NavGrid {
+    const blocked: Array<readonly [number, number]> = [];
+    const mid = Math.floor(dim / 2);
+    for (let ix = 0; ix < dim; ix++) if (ix !== leftGap && ix !== rightGap) blocked.push([ix, mid]);
+    return grid(dim, { blocked });
+  }
+
+  /** A rectangle of open ground at `value`, nothing anywhere else. */
+  function band(nav: NavGrid, x0: number, x1: number, z0: number, z1: number, value = 1): Float32Array {
+    const field = new Float32Array(nav.cellCount);
+    for (let iz = z0; iz <= z1; iz++) {
+      for (let ix = x0; ix <= x1; ix++) field[nav.index(ix, iz)] = value;
+    }
+    return field;
+  }
+
+  /** The least x any waypoint reaches, which says which gap a route went through. */
+  function leastX(path: Path): number {
+    let least = Infinity;
+    for (let i = 0; i < path.count; i++) least = Math.min(least, path.x[i] ?? Infinity);
+    return least;
+  }
+
+  /** Every waypoint as plain numbers, for an exact comparison between two searches. */
+  function waypoints(path: Path): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < path.count; i++) out.push(path.x[i] ?? 0, path.y[i] ?? 0, path.z[i] ?? 0);
+    return out;
+  }
+
+  /** Mean exposure along the route as it is actually walked, sampled every half metre. */
+  function walkedExposure(nav: NavGrid, path: Path, field: Float32Array, fromX: number, fromZ: number): number {
+    let total = 0;
+    let samples = 0;
+    let px = fromX;
+    let pz = fromZ;
+    for (let i = 0; i < path.count; i++) {
+      const wx = path.x[i] ?? px;
+      const wz = path.z[i] ?? pz;
+      const steps = Math.max(1, Math.round(Math.hypot(wx - px, wz - pz) * 2));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const cell = nav.cellAtY(px + (wx - px) * t, 0, pz + (wz - pz) * t);
+        total += cell < 0 ? 0 : (field[cell] ?? 0);
+        samples++;
+      }
+      px = wx;
+      pz = wz;
+    }
+    return samples === 0 ? 0 : total / samples;
+  }
+
+  it('sends a cautious bot through whichever gap is not in the open', () => {
+    // Both gaps are the same distance from start and goal, so nothing but the field can decide.
+    const nav = twoGaps(21, 4, 16);
+    const start = nav.index(10, 2);
+    const goal = nav.index(10, 18);
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+
+    pf.setCosts(band(nav, 12, 20, 4, 16), null);
+    const fromRight = cautious(1, 2);
+    pf.request(fromRight, start, goal);
+    drain(pf);
+    expect(leastX(fromRight.path), 'the right gap is the exposed one').toBeLessThan(8);
+
+    pf.setCosts(band(nav, 0, 8, 4, 16), null);
+    const fromLeft = cautious(2, 2);
+    pf.request(fromLeft, start, goal);
+    drain(pf);
+    expect(leastX(fromLeft.path), 'and now the left one is').toBeGreaterThan(8);
+  });
+
+  it('leaves a client that asked for nothing the route it would have had', () => {
+    const nav = twoGaps(21, 4, 16);
+    const start = nav.index(10, 2);
+    const goal = nav.index(10, 18);
+    const bare = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    const plain = client(1);
+    bare.request(plain, start, goal);
+    drain(bare);
+
+    const costed = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    costed.setCosts(band(nav, 12, 20, 4, 16), band(nav, 0, 20, 0, 20));
+    const same = client(2);
+    costed.request(same, start, goal);
+    drain(costed);
+    expect(waypoints(same.path)).toEqual(waypoints(plain.path));
+  });
+
+  it('will not walk the long way round for one doorway', () => {
+    // Exposure at the near gap only, and three rows of it: a dash across a doorway, not a field.
+    const nav = twoGaps(21, 1, 16);
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    pf.setCosts(band(nav, 14, 18, 9, 11), null);
+    const careful = cautious(1, 2);
+    pf.request(careful, nav.index(16, 2), nav.index(16, 18));
+    drain(pf);
+    expect(leastX(careful.path), 'the far gap costs 30 m to save 6').toBeGreaterThan(12);
+  });
+
+  it('does not straighten a cautious route back through the ground it went round', () => {
+    const nav = grid(21);
+    const open = band(nav, 7, 13, 7, 13);
+    const x0 = nav.centerX(2);
+    const z0 = nav.centerZ(10);
+
+    const bare = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    const plain = client(1);
+    bare.request(plain, nav.index(2, 10), nav.index(18, 10));
+    drain(bare);
+    expect(walkedExposure(nav, plain.path, open, x0, z0), 'straight across the middle').toBeGreaterThan(0.3);
+
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    pf.setCosts(open, null);
+    const careful = cautious(2, 2);
+    pf.request(careful, nav.index(2, 10), nav.index(18, 10));
+    drain(pf);
+    // Two waypoints is a straight line: the string pull would have undone the whole detour.
+    expect(careful.path.count).toBeGreaterThan(2);
+    // And it is still a string pull: a route that refused every shortcut would come back as
+    // the raw staircase, about twenty cells of it.
+    expect(careful.path.count).toBeLessThan(10);
+    expect(walkedExposure(nav, careful.path, open, x0, z0)).toBeLessThan(0.1);
+  });
+
+  it('measures a shortcut against the cells it replaces, not against nothing', () => {
+    // No corner of this map is perfectly safe: the whole floor reads a third exposed, and the
+    // middle of it reads all the way. A route round the middle is as good as this map gets, so
+    // the straight line through has to be refused by comparison with that and not with zero.
+    const nav = grid(21);
+    const open = band(nav, 0, 20, 0, 20, 0.3);
+    for (let iz = 7; iz <= 13; iz++) {
+      for (let ix = 7; ix <= 13; ix++) open[nav.index(ix, iz)] = 1;
+    }
+    const x0 = nav.centerX(2);
+    const z0 = nav.centerZ(10);
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    pf.setCosts(open, null);
+    const careful = cautious(1, 2);
+    pf.request(careful, nav.index(2, 10), nav.index(18, 10));
+    drain(pf);
+    expect(careful.path.count).toBeGreaterThan(2);
+    // A third is the floor; anything above that is the middle, which it went round.
+    expect(walkedExposure(nav, careful.path, open, x0, z0)).toBeLessThan(0.4);
+  });
+
+  it('keeps a flanking bot off the ground the rest of the map walks through', () => {
+    const nav = twoGaps(21, 4, 16);
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    // Nothing is exposed; the right-hand gap is simply the one everybody uses.
+    pf.setCosts(null, band(nav, 12, 20, 4, 16));
+    const flanker = cautious(1, 0, 1);
+    pf.request(flanker, nav.index(10, 2), nav.index(10, 18));
+    drain(pf);
+    expect(leastX(flanker.path), 'round the busy gap').toBeLessThan(8);
+  });
+
+  it('costs one search one way, whatever the client does while it runs', () => {
+    const nav = twoGaps(21, 4, 16);
+    const pf = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    pf.setCosts(band(nav, 12, 20, 4, 16), null);
+    const careful = cautious(1, 2);
+    pf.request(careful, nav.index(10, 2), nav.index(10, 18));
+    // One node of it, so the search is latched and nowhere near finished.
+    pf.step(1);
+    careful.caution = 0;
+    drain(pf);
+    expect(leastX(careful.path), 'the weights of the tick it began on').toBeLessThan(8);
+  });
+
+  it('leaves 200 unweighted searches over broken ground bit for bit as they were', () => {
+    const blocked: Array<readonly [number, number]> = [];
+    for (let iz = 0; iz < 32; iz++) {
+      for (let ix = 0; ix < 32; ix++) if ((ix * 7 + iz * 13) % 11 === 0) blocked.push([ix, iz]);
+    }
+    const nav = grid(32, { blocked });
+    const field = new Float32Array(nav.cellCount);
+    for (let i = 0; i < field.length; i++) field[i] = ((i * 37) % 100) / 100;
+
+    const plain = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    const costed = new Pathfinder(nav, STEP_HEIGHT, MAX_DROP);
+    costed.setCosts(field, field);
+    let routes = 0;
+    for (let n = 0; n < 200; n++) {
+      const from = (n * 97 + 13) % (32 * 32);
+      const to = (n * 61 + 517) % (32 * 32);
+      if (nav.walkable[from] !== 1 || nav.walkable[to] !== 1) continue;
+      const one = client(1);
+      const two = client(2);
+      plain.request(one, from, to);
+      drain(plain);
+      costed.request(two, from, to);
+      drain(costed);
+      expect(two.calls, `pair ${n}`).toEqual(one.calls);
+      expect(waypoints(two.path), `pair ${n}`).toEqual(waypoints(one.path));
+      if (one.calls[0] === true) routes++;
+    }
+    expect(routes, 'the fixture has to produce real routes').toBeGreaterThan(100);
+  });
+});

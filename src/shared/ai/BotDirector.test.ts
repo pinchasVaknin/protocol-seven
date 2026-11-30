@@ -923,3 +923,62 @@ describe('working the map out while the match runs (bot AI plan, S5c-A)', () => 
     expect(director.bots.length).toBe(4);
   });
 });
+
+describe('the routes that pay for what the analysis found (bot AI plan, S5c-C)', () => {
+  it('hands the pathfinder both fields on the tick the analysis finishes, and once', () => {
+    const { director } = populated(2, 2);
+    const analysis = director.analysis;
+    if (analysis === null) throw new Error('the analysis is on by default');
+    const taken: Array<Float32Array | null> = [];
+    const real = director.pathfinder.setCosts.bind(director.pathfinder);
+    Object.assign(director.pathfinder, {
+      setCosts: (exposure: Float32Array | null, traffic: Float32Array | null) => {
+        taken.push(exposure);
+        real(exposure, traffic);
+      },
+    });
+    let tick = 1;
+    for (; tick <= 700 && taken.length === 0; tick++) director.simulate(tick, tick * 16);
+    expect(analysis.ready, 'the analysis finished inside 700 ticks').toBe(true);
+    expect(taken).toEqual([analysis.exposure]);
+    // And never again: the fields are written once, so this is not a per-tick cost.
+    for (let more = 0; more < 40; more++, tick++) director.simulate(tick, tick * 16);
+    expect(taken.length).toBe(1);
+  });
+
+  it('files the exposure of the ground a bot died on', () => {
+    const { director, bus } = populated(2, 2);
+    const analysis = director.analysis;
+    if (analysis === null) throw new Error('the analysis is on by default');
+    for (let tick = 1; tick <= 700 && !analysis.ready; tick++) director.simulate(tick, tick * 16);
+    const victim = director.bots[0];
+    if (victim === undefined) throw new Error('populate gave no bots');
+    bus.emit(EV.EntityKilled, {
+      targetId: victim.entityId,
+      sourceId: 0,
+      weaponId: 'ar_carbine',
+      zone: 'torso',
+      killerHealth: 80,
+    });
+    const tactics = director.report().tactics;
+    expect(tactics.deaths).toBe(1);
+    expect(tactics.deathExposureCount).toBe(1);
+  });
+
+  it('files none for a death nothing can price', () => {
+    const { director, bus } = rig({ analyse: false });
+    director.populate(2, 2, MIX);
+    const victim = director.bots[0];
+    if (victim === undefined) throw new Error('populate gave no bots');
+    bus.emit(EV.EntityKilled, {
+      targetId: victim.entityId,
+      sourceId: 0,
+      weaponId: 'ar_carbine',
+      zone: 'torso',
+      killerHealth: 80,
+    });
+    const tactics = director.report().tactics;
+    expect(tactics.deaths).toBe(1);
+    expect(tactics.deathExposureCount).toBe(0);
+  });
+});

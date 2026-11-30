@@ -73,6 +73,8 @@ export interface TacticalSummary {
   holdTimeouts: number;
   slides: number;
   deathsSidearm: number;
+  deathExposureSum: number;
+  deathExposureCount: number;
 }
 //#endregion
 
@@ -158,6 +160,16 @@ export class TacticalTally {
   slides = 0;
   /** Deaths with the pistol in hand, the price of the sidearm rule (S5b). */
   deathsSidearm = 0;
+  /**
+   * Exposure of the ground bots died on, summed and counted separately (S5c-C).
+   *
+   * Two numbers rather than a mean, because the bench sums counters over matches and divides
+   * once; a mean per match would weight a three-death match like a thirty-death one. Deaths
+   * the map analysis could not price — it is off, or not finished yet — are counted in
+   * neither, so the figure always describes the deaths it actually knows about.
+   */
+  deathExposureSum = 0;
+  deathExposureCount = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -237,8 +249,12 @@ export class TacticalTally {
    * A bot has just died. Call it before the bot's own `onKilled`, which overwrites its state.
    * `bots` is the roster of bots, for the team-mates standing near the victim.
    */
-  noteDeath(victim: TallyVictim, bots: readonly TallyBot[]): void {
+  noteDeath(victim: TallyVictim, bots: readonly TallyBot[], exposure = -1): void {
     this.deaths++;
+    if (exposure >= 0) {
+      this.deathExposureSum += exposure;
+      this.deathExposureCount++;
+    }
     const state = victim.brain.state;
     if (state === 'OBJECTIVE') {
       this.deathsObjective++;
@@ -299,6 +315,8 @@ export class TacticalTally {
     this.holdTimeouts = 0;
     this.slides = 0;
     this.deathsSidearm = 0;
+    this.deathExposureSum = 0;
+    this.deathExposureCount = 0;
     this.stateTicks.fill(0);
     this.stuckByState.fill(0);
   }
@@ -344,6 +362,8 @@ export class TacticalTally {
       holdTimeouts: this.holdTimeouts,
       slides: this.slides,
       deathsSidearm: this.deathsSidearm,
+      deathExposureSum: this.deathExposureSum,
+      deathExposureCount: this.deathExposureCount,
     };
   }
   //#endregion

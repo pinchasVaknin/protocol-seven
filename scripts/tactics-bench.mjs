@@ -45,6 +45,9 @@ const SUMMED = [
   'firstBursts', 'ticks',
   // Counters later stages add; absent in S0 and then simply zero.
   'holds', 'holdTimeouts', 'slides', 'deathsSidearm',
+  'deathExposureSum', 'deathExposureCount',
+  // The pathfinder's own two, which `match.tactics` carries beside the tally's (S5c-C).
+  'pathFailures', 'pathBudgetTicks',
 ];
 
 const pct = (n, d) => (d > 0 ? (100 * n) / d : 0);
@@ -145,6 +148,12 @@ function summarise(cell, tactics, ends) {
   row.slides = s.slides;
   row.deathsSidearm = s.deathsSidearm;
   row.aiP99 = Math.round(s.aiP99 * 1000) / 1000;
+  // Mean exposure where bots died: summed and counted over the matches, divided once (S5c-C).
+  row.dthExp =
+    s.deathExposureCount > 0 ? Math.round((10000 * s.deathExposureSum) / s.deathExposureCount) / 10000 : 0;
+  row.deathExposureCount = s.deathExposureCount;
+  row.pathFailures = s.pathFailures;
+  row.pathBudgetTicks = s.pathBudgetTicks;
   row.wins = s.wins;
   row.scores = s.scoresSummed;
   row.states = Object.fromEntries(STATES.map((st) => [st, round1(pct(s.stateTicks[st], s.steerTicks))]));
@@ -177,6 +186,8 @@ function printResult(result) {
   for (const r of rows) {
     console.log(
       `${r.id}: stuckLive ${r.stuckLive}, stuckFrozen ${r.stuckFrozen}, aiP99 ${r.aiP99} ms, ` +
+        `dthExp ${r.dthExp} over ${r.deathExposureCount}, pathFailures ${r.pathFailures}, ` +
+        `pathBudgetTicks ${r.pathBudgetTicks}, ` +
         `wins A ${r.wins.A} / B ${r.wins.B} / DRAW ${r.wins.DRAW}` +
         `${r.wins.other > 0 ? ` / other ${r.wins.other}` : ''}, scores summed ${r.scores}`,
     );
@@ -210,7 +221,8 @@ function compare(aPath, bPath) {
   const a = JSON.parse(fs.readFileSync(aPath, 'utf8'));
   const b = JSON.parse(fs.readFileSync(bPath, 'utf8'));
   console.log(`A: ${aPath} (seed ${a.seed})\nB: ${bPath} (seed ${b.seed})`);
-  const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'slides', 'deathsSidearm', 'scores']);
+  const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'slides', 'deathsSidearm', 'scores',
+    'dthExp', 'deathExposureCount', 'pathFailures', 'pathBudgetTicks', 'aiP99']);
   for (const cb of b.cells) {
     const ca = a.cells.find((c) => c.row.id === cb.row.id);
     if (ca === undefined) continue;

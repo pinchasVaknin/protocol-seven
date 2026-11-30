@@ -622,3 +622,27 @@ describe('what the slide press needs from the body (bot AI plan, S5b)', () => {
     expect(bot.sliding).toBe(true);
   });
 });
+
+describe('what a bot asks of its routes (bot AI plan, S5c-C)', () => {
+  it('pays for open ground on the five routes that expect to be shot at', () => {
+    const { bot } = spawned();
+    for (const state of ['FLANK', 'SEEK_COVER', 'PUSH', 'OBJECTIVE', 'INVESTIGATE'] as const) {
+      bot.brain.state = state;
+      expect(bot.caution, state).toBe(2);
+    }
+    for (const state of ['IDLE', 'PATROL', 'ENGAGE', 'SUPPRESS', 'RELOAD', 'DEAD'] as const) {
+      bot.brain.state = state;
+      expect(bot.caution, state).toBe(0);
+    }
+  });
+
+  it('avoids the ground everyone walks only while flanking', () => {
+    const { bot } = spawned();
+    bot.brain.state = 'FLANK';
+    expect(bot.avoidTraffic).toBe(1);
+    for (const state of ['SEEK_COVER', 'OBJECTIVE', 'INVESTIGATE', 'PUSH', 'PATROL', 'ENGAGE'] as const) {
+      bot.brain.state = state;
+      expect(bot.avoidTraffic, state).toBe(0);
+    }
+  });
+});

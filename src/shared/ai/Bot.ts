@@ -64,6 +64,17 @@ export interface BotDeps {
 const PRIMARY_SLOT = 0;
 const SIDEARM_SLOT = 1;
 
+/**
+ * What a bot's routes pay for exposure and for traffic, where they pay at all (S5c-C).
+ *
+ * At two, a fully exposed cell costs three times its own length, so a route through cover is
+ * taken while it is less than about three times as long as the open line through — and a
+ * detour longer than that is refused, which is what keeps a cautious bot from walking the
+ * long way round the map to avoid one doorway.
+ */
+const ROUTE_CAUTION = 2;
+const ROUTE_AVOID_TRAFFIC = 1;
+
 const evBotState = { entityId: 0, from: 'IDLE' as BotState, to: 'IDLE' as BotState, tier: 'REGULAR' as BotTier };
 //#endregion
 
@@ -277,6 +288,36 @@ export class Bot implements Combatant, PathClient {
   onPathReady(found: boolean): void {
     this.path.cursor = 0;
     if (!found) this.brain.onPathFailed();
+  }
+
+  /**
+   * What open ground costs this bot's next route (S5c-C).
+   *
+   * A bot that is flanking, running to cover, pushing, taking an objective or walking to a
+   * noise is going somewhere it expects to be shot at on the way, and those are the routes
+   * worth paying for. Patrol is not: men who hugged the walls of an empty map with nobody
+   * shooting at them would read as broken, not as careful.
+   */
+  get caution(): number {
+    const state = this.state;
+    const exposed =
+      state === 'FLANK' ||
+      state === 'SEEK_COVER' ||
+      state === 'PUSH' ||
+      state === 'OBJECTIVE' ||
+      state === 'INVESTIGATE';
+    return exposed ? ROUTE_CAUTION : 0;
+  }
+
+  /**
+   * Ground the rest of the map walks through, avoided while flanking only (S5c-C).
+   *
+   * The point of a flank is to arrive from somewhere nobody is looking, and the busiest cells
+   * of a map are exactly where everybody is looking. Everywhere else, walking the common route
+   * is simply the fastest way there.
+   */
+  get avoidTraffic(): number {
+    return this.state === 'FLANK' ? ROUTE_AVOID_TRAFFIC : 0;
   }
 
   // -- state the brain reads ------------------------------------------------

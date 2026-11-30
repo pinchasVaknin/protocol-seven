@@ -904,11 +904,24 @@ export class BotDirector extends Disposable {
     const victim = this.byId.get(p.targetId);
     if (victim === undefined) return;
     // Before `onKilled`, which overwrites the state the tally files the death under.
-    this.tally.noteDeath(victim, this.bots);
+    this.tally.noteDeath(victim, this.bots, this.exposureAt(victim));
     const source = this.combatant(p.sourceId);
     const dx = source === undefined ? 0 : victim.px - source.px;
     const dz = source === undefined ? 1 : victim.pz - source.pz;
     victim.onKilled(dx, dz, RESPAWN_SECONDS);
+  }
+
+  /**
+   * How exposed the ground a bot is standing on is, or -1 when nothing can say (S5c-C).
+   *
+   * The tally files the figure only when it has one, so a match played with the analysis off
+   * reports no exposure rather than a floor of zeroes that would read as perfect cover.
+   */
+  private exposureAt(bot: Bot): number {
+    const analysis = this.analysis;
+    if (analysis === null || !analysis.ready) return -1;
+    const cell = this.nav.cellAtY(bot.px, bot.py, bot.pz);
+    return cell < 0 ? -1 : (analysis.exposure[cell] ?? -1);
   }
 
   /**
@@ -944,6 +957,8 @@ export class BotDirector extends Disposable {
     const analysis = this.analysis;
     if (analysis === null || analysis.ready || this.tick < ANALYSIS_WARMUP_TICKS) return;
     analysis.step(ANALYSIS_BUDGET);
+    // The tick it finishes, and only then, routes start paying for open ground (S5c-C).
+    if (analysis.ready) this.pathfinder.setCosts(analysis.exposure, analysis.traffic);
   }
 
   /**

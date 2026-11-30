@@ -321,6 +321,8 @@ function reportTactics(
     ...report.tactics,
     aiP99: report.ai.p99Ms,
     aiMean: report.ai.meanMs,
+    pathFailures: report.astar.failed,
+    pathBudgetTicks: report.astar.budgetExhaustedTicks,
     ticks: match.tickCount,
     winner,
   });

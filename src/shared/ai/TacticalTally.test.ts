@@ -294,6 +294,19 @@ describe('TacticalTally', () => {
     expect(s.deaths).toBe(2);
   });
 
+  it('sums the exposure where bots died, and only where it was priced (S5c-C)', () => {
+    const t = new TacticalTally();
+    t.noteDeath(victim({ id: 1 }, 'ENGAGE'), [], 0.8);
+    t.noteDeath(victim({ id: 2 }, 'ENGAGE'), [], 0.2);
+    // No analysis to ask: counted as a death, and in neither half of the mean.
+    t.noteDeath(victim({ id: 3 }, 'ENGAGE'), []);
+    t.noteDeath(victim({ id: 4 }, 'ENGAGE'), [], -1);
+    const s = t.summary();
+    expect(s.deaths).toBe(4);
+    expect(s.deathExposureCount).toBe(2);
+    expect(s.deathExposureSum).toBeCloseTo(1, 10);
+  });
+
   it('reset puts everything back to zero', () => {
     const t = new TacticalTally();
     t.noteRejected();
@@ -302,7 +315,7 @@ describe('TacticalTally', () => {
     t.noteSlide();
     t.noteStuck(false, 'FLANK');
     t.noteTick('FLANK', true);
-    t.noteDeath(victim({ id: 1 }, 'ENGAGE'), []);
+    t.noteDeath(victim({ id: 1 }, 'ENGAGE'), [], 0.5);
     t.sampleTeams([bot({ id: 1 }), bot({ id: 2, x: 1 })], []);
     t.reset();
     expect(t.summary()).toEqual(new TacticalTally().summary());

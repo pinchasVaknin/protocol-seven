@@ -40,6 +40,16 @@ export interface PathClient {
   /** Entity id, for the debug read-out and for de-duplicating queued requests. */
   readonly pathClientId: number;
   readonly path: Path;
+  /**
+   * What open ground costs this client's route, per unit of exposure (S5c-C).
+   *
+   * Absent is 0, and 0 is the search as it was before the stage, bit for bit: the multiplier
+   * is exactly 1 and the arithmetic is untouched. The cinematic's route planner and the mode
+   * panel are path clients too, and neither wants an opinion about cover.
+   */
+  readonly caution?: number;
+  /** The same for ground the rest of the map walks through (S5c-C). Absent is 0. */
+  readonly avoidTraffic?: number;
   /** Called on the tick the search finished, before the bot's next steering tick. */
   onPathReady(found: boolean): void;
 }
@@ -68,6 +78,19 @@ const CLIMB_COST_METRES = 3.5;
 
 /** How many outstanding requests are held. One per bot plus slack. */
 const QUEUE_CAPACITY = 32;
+
+/**
+ * How much more exposed a straightened line may be than the cells it replaces (S5c-C).
+ *
+ * String pulling is what makes a bot walk rather than follow a grid, and it is also what can
+ * undo the detour `caution` just paid for: the search went round the open middle and the
+ * straight line goes back through it. A little slack, because a route that hugged the wall for
+ * one cell should not pin the whole leg to the staircase.
+ */
+const SHORTCUT_EXPOSURE_RATIO = 1.15;
+
+/** Metres between exposure samples along a candidate shortcut (S5c-C). */
+const SHORTCUT_SAMPLE_METRES = 1;
 //#endregion
 
 // ========================================= CLASS Path ========================================= \\
@@ -161,6 +184,18 @@ export class Pathfinder {
 
   private readonly queue: QueuedRequest[] = [];
   private queueCount = 0;
+
+  /**
+   * Per-cell exposure and traffic from map analysis, 0..1 (S5c-C).
+   *
+   * Null until `setCosts`, and null is flat ground: every multiplier is 1, so a map nobody
+   * analysed searches exactly as it did before the stage however cautious the client is.
+   */
+  private exposure: Float32Array | null = null;
+  private traffic: Float32Array | null = null;
+  /** The active search's weights, latched in `beginNext` so one route is costed one way. */
+  private caution = 0;
+  private avoidTraffic = 0;
 
   private state: SearchState = SearchState.Idle;
   private activeClient: PathClient | null = null;
@@ -261,6 +296,18 @@ export class Pathfinder {
     }
   }
 
+  /**
+   * Hand the search the two fields map analysis measured, or null to forget them (S5c-C).
+   *
+   * Held by reference rather than copied: the analysis owns the arrays, fills them once and
+   * then never writes them again, and a copy per map would be two more allocations for
+   * nothing.
+   */
+  setCosts(exposure: Float32Array | null, traffic: Float32Array | null): void {
+    this.exposure = exposure;
+    this.traffic = traffic;
+  }
+
   resetCounters(): void {
     this.worstNodesPerTick = 0;
     this.budgetExhaustedTicks = 0;
@@ -320,6 +367,10 @@ export class Pathfinder {
     this.activeClient = client;
     this.activeStart = start;
     this.activeGoal = goal;
+    // Latched for the whole search: a bot that changes state halfway through would otherwise
+    // get a route whose first half avoided the open ground its second half walks across.
+    this.caution = client.caution ?? 0;
+    this.avoidTraffic = client.avoidTraffic ?? 0;
     this.expansionsThisSearch = 0;
     this.stampCounter++;
     this.heapCount = 0;
@@ -386,7 +437,7 @@ export class Pathfinder {
     // against a detour in the same units — which is what makes a bot walk round to the
     // gantry stair when it is close and haul itself up a container when it is not.
     const climb = grid.isClimb(current, d) ? CLIMB_COST_METRES : 0;
-    const cost = dir.cost * grid.cellSize + rise * 1.5 + climb;
+    const cost = dir.cost * grid.cellSize * this.terrainMultiplier(next) + rise * 1.5 + climb;
     const tentative = gHere + cost;
     if (this.nodeState[next] === 1 && tentative >= (this.gScore[next] ?? Infinity)) return;
 
@@ -452,18 +503,20 @@ export class Pathfinder {
    * is the difference between "the AI moves" and "the AI walks somewhere".
    */
   private smooth(path: Path, rawCount: number): void {
-    const grid = this.grid;
     path.clear();
     if (rawCount === 0) return;
 
     let anchor = this.rawPath[0] ?? 0;
+    let anchorAt = 0;
     let probe = 1;
     let lastGood = anchor;
+    let lastGoodAt = 0;
 
     while (probe < rawCount && path.count < MAX_WAYPOINTS - 1) {
       const candidate = this.rawPath[probe] ?? anchor;
-      if (grid.lineWalkable(anchor, candidate, this.stepHeight, this.maxDrop)) {
+      if (this.canStraighten(anchor, candidate, anchorAt, probe)) {
         lastGood = candidate;
+        lastGoodAt = probe;
         probe++;
         continue;
       }
@@ -471,10 +524,12 @@ export class Pathfinder {
       if (lastGood === anchor) {
         // Adjacent cell not line-reachable (a diagonal squeeze); take it directly.
         lastGood = candidate;
+        lastGoodAt = probe;
         probe++;
       }
       this.pushWaypoint(path, lastGood);
       anchor = lastGood;
+      anchorAt = lastGoodAt;
     }
 
     const goal = this.rawPath[rawCount - 1] ?? anchor;
@@ -489,6 +544,67 @@ export class Pathfinder {
     path.y[i] = grid.heightAt(cell);
     path.z[i] = grid.centerZ(grid.indexOfZ(cell));
     path.count++;
+  }
+
+  /**
+   * What the ground at `cell` multiplies a step by: 1 under cover, more in the open (S5c-C).
+   *
+   * Never below 1, and that is the whole reason this is a multiplier rather than a discount:
+   * every edge still costs at least its own length, so the octile heuristic stays admissible
+   * and A* keeps the guarantee that it cannot be talked out of a route it has already proved.
+   */
+  private terrainMultiplier(cell: number): number {
+    let extra = 0;
+    const exposure = this.exposure;
+    if (this.caution > 0 && exposure !== null) extra += this.caution * (exposure[cell] ?? 0);
+    const traffic = this.traffic;
+    if (this.avoidTraffic > 0 && traffic !== null) extra += this.avoidTraffic * (traffic[cell] ?? 0);
+    return 1 + extra;
+  }
+
+  /**
+   * Whether the smoother may replace the raw cells `fromAt..toAt` with one straight line.
+   *
+   * Walkable is the old question and still the first one. The second only exists for a
+   * cautious client: a shortcut that is markedly more exposed than the cells it replaces is
+   * the search's own detour being thrown away, so it is refused and the corner becomes a
+   * waypoint. A sample that lands off the mesh counts as fully exposed — it is not somewhere
+   * cover can be claimed.
+   */
+  private canStraighten(from: number, to: number, fromAt: number, toAt: number): boolean {
+    if (!this.grid.lineWalkable(from, to, this.stepHeight, this.maxDrop)) return false;
+    if (this.caution <= 0 || this.exposure === null) return true;
+    return this.lineExposure(from, to) <= SHORTCUT_EXPOSURE_RATIO * this.rawExposure(fromAt, toAt);
+  }
+
+  /** Mean exposure of the raw cells `fromAt..toAt`: the route a shortcut would replace. */
+  private rawExposure(fromAt: number, toAt: number): number {
+    const exposure = this.exposure;
+    if (exposure === null || toAt < fromAt) return 0;
+    let total = 0;
+    for (let i = fromAt; i <= toAt; i++) total += exposure[this.rawPath[i] ?? 0] ?? 0;
+    return total / (toAt - fromAt + 1);
+  }
+
+  /** Mean exposure along the straight line between two cells, one sample per metre. */
+  private lineExposure(from: number, to: number): number {
+    const grid = this.grid;
+    const exposure = this.exposure;
+    if (exposure === null) return 0;
+    const x0 = grid.centerX(grid.indexOfX(from));
+    const z0 = grid.centerZ(grid.indexOfZ(from));
+    const y0 = grid.heightAt(from);
+    const dx = grid.centerX(grid.indexOfX(to)) - x0;
+    const dz = grid.centerZ(grid.indexOfZ(to)) - z0;
+    const dy = grid.heightAt(to) - y0;
+    const steps = Math.max(1, Math.round(Math.hypot(dx, dz) / SHORTCUT_SAMPLE_METRES));
+    let total = 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cell = grid.cellAtY(x0 + dx * t, y0 + dy * t, z0 + dz * t);
+      total += cell < 0 ? 1 : (exposure[cell] ?? 0);
+    }
+    return total / (steps + 1);
   }
 
   /** Octile distance, scaled to metres. Admissible for 8-connected movement. */

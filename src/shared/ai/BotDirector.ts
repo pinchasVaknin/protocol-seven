@@ -45,6 +45,7 @@ import { CoverIndex } from './Cover';
 import type { ObjectiveProvider } from './ObjectiveIntent';
 import { BOT_TIERS, type PerceptionConfig, type TierTable } from './DifficultyTiers';
 import { NoiseKind, Perception } from './Perception';
+import { SquadCoordinator } from './SquadCoordinator';
 import { MapAnalysis } from './MapAnalysis';
 import { Pathfinder } from './Pathing';
 import { dealTiers, seatToVacate } from './RosterDeal';
@@ -234,6 +235,16 @@ const NAV_CELL = 0.5;
 
 /** Spacing of sampled patrol destinations, metres. */
 /**
+ * Which tick of each 30 a team's squad coordinator runs on (S6).
+ *
+ * Two different ticks so the two teams never think in the same tick, and neither lands on a
+ * tick where the analysis is doing its own work.
+ */
+const SQUAD_PERIOD = 30;
+const SQUAD_TICK_A = 7;
+const SQUAD_TICK_B = 22;
+
+/**
  * Rays of map analysis per tick (S5c-A), and so one route search per tick.
  *
  * Counts, never milliseconds: the same work on a fast machine and a slow one.
@@ -383,6 +394,8 @@ export class BotDirector extends Disposable {
 
   readonly nav: NavGrid;
   readonly perception: Perception;
+  /** The squad's mind (S6). It decides; for now nothing acts on what it decides. */
+  readonly squad: SquadCoordinator;
   readonly pathfinder: Pathfinder;
   readonly cover: CoverIndex;
   readonly spawns: SpawnSelector;
@@ -435,6 +448,7 @@ export class BotDirector extends Disposable {
       deps.perceptionConfig,
     );
     this.scheduler = new AiScheduler(deps.scheduler);
+    this.squad = this.makeSquad();
 
     this.analysis =
       deps.analyse === false
@@ -487,6 +501,11 @@ export class BotDirector extends Disposable {
     this.ffa = on;
     this.perception.freeForAll = on;
     this.spawns.freeForAll = on;
+  }
+
+  /** The sim tick the director last simulated, for read-outs that count down to one (S6). */
+  get tickIndex(): number {
+    return this.tick;
   }
 
   get botCount(): number {
@@ -565,6 +584,7 @@ export class BotDirector extends Disposable {
     this.byId.delete(bot.entityId);
     this.deps.damage.unregister(bot.entityId);
     this.cover.release(bot.entityId);
+    this.squad.release(bot.entityId);
     return bot;
   }
 
@@ -578,6 +598,7 @@ export class BotDirector extends Disposable {
     this.roster.length = 0;
     this.roster.push(this.deps.player);
     this.cover.releaseAll();
+    this.squad.reset();
     this.perception.noise.reset();
   }
 
@@ -632,6 +653,7 @@ export class BotDirector extends Disposable {
       bot.advance(tick, nowMs, bots, this.inputFrozen);
     }
 
+    this.stepSquad(tick);
     this.tallyTick(tick);
     scheduler.runPathBudget(this.pathfinder);
     this.stepAnalysis();
@@ -783,6 +805,8 @@ export class BotDirector extends Disposable {
       return;
     }
     bot.spawn(this.choice.x, this.choice.y + 0.05, this.choice.z, this.choice.yaw);
+    // A bot that comes back is a bot with no orders: whatever it was told, that fight is over.
+    this.squad.release(bot.entityId);
     this.respawnPolicy?.noted(bot.entityId);
     evBotSpawn.entityId = bot.entityId;
     evBotSpawn.team = bot.team;
@@ -905,6 +929,7 @@ export class BotDirector extends Disposable {
     if (victim === undefined) return;
     // Before `onKilled`, which overwrites the state the tally files the death under.
     this.tally.noteDeath(victim, this.bots, this.exposureAt(victim));
+    this.squad.release(p.targetId);
     const source = this.combatant(p.sourceId);
     const dx = source === undefined ? 0 : victim.px - source.px;
     const dz = source === undefined ? 1 : victim.pz - source.pz;
@@ -944,6 +969,33 @@ export class BotDirector extends Disposable {
       if (dx * dx + dz * dz <= r2) count++;
     }
     return count;
+  }
+
+  /**
+   * The squad's mind, handed the three things it may read and nothing else (S6).
+   *
+   * Built here rather than inline in the constructor for the same reason `makeBrainDeps` is:
+   * what a layer is allowed to see is worth stating in one place.
+   */
+  private makeSquad(): SquadCoordinator {
+    return new SquadCoordinator({
+      nav: this.nav,
+      perception: this.perception,
+      tally: this.tally,
+    });
+  }
+
+  /**
+   * One team's squad orders, on its own tick of every thirty (S6).
+   *
+   * Inside the timed block, because the coordinator's rays are an AI cost like any other. Free
+   * for all has no squad to coordinate: every other man is an enemy, so there is no "us".
+   */
+  private stepSquad(tick: number): void {
+    if (this.ffa) return;
+    const phase = tick % SQUAD_PERIOD;
+    if (phase === SQUAD_TICK_A) this.squad.update(tick, 'A', this.bots);
+    else if (phase === SQUAD_TICK_B) this.squad.update(tick, 'B', this.bots);
   }
 
   /**

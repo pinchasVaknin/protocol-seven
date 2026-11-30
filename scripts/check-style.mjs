@@ -582,7 +582,12 @@ const FINISHED = {
     'src/client/MatchStreakLedger.ts',
     'src/client/MatchSurfaces.ts',
   ],
-  M20: ['src/shared/ai/TacticalTally.ts', 'src/shared/ai/Tactics.ts', 'src/shared/ai/MapAnalysis.ts'],
+  M20: [
+    'src/shared/ai/TacticalTally.ts',
+    'src/shared/ai/Tactics.ts',
+    'src/shared/ai/MapAnalysis.ts',
+    'src/shared/ai/SquadCoordinator.ts',
+  ],
 };
 
 // ---------------------------------------------------------------------------

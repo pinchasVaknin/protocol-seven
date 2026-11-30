@@ -75,6 +75,9 @@ export interface TacticalSummary {
   deathsSidearm: number;
   deathExposureSum: number;
   deathExposureCount: number;
+  squadOrders: number;
+  squadFailures: number;
+  squadRays: number;
 }
 //#endregion
 
@@ -170,6 +173,17 @@ export class TacticalTally {
    */
   deathExposureSum = 0;
   deathExposureCount = 0;
+  /** Orders the squad coordinator issued, both halves of a manoeuvre counted (S6). */
+  squadOrders = 0;
+  /** Contacts it gave up on: a BASE was there and no flank position could be found (S6). */
+  squadFailures = 0;
+  /**
+   * The most rays any single `update` spent, against its cap of 40 (S6).
+   *
+   * The worst rather than the total, because the cap is per call: a sum over ten matches says
+   * nothing about whether one decision can spike a tick.
+   */
+  squadRays = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -213,6 +227,18 @@ export class TacticalTally {
   /** A body began a slide (S5b). Counted once per slide, not per tick of one. */
   noteSlide(): void {
     this.slides++;
+  }
+
+  noteSquadOrder(): void {
+    this.squadOrders++;
+  }
+
+  noteSquadFailure(): void {
+    this.squadFailures++;
+  }
+
+  noteSquadRays(rays: number): void {
+    if (rays > this.squadRays) this.squadRays = rays;
   }
 
   /** One `transition` the legal table refused. */
@@ -317,6 +343,9 @@ export class TacticalTally {
     this.deathsSidearm = 0;
     this.deathExposureSum = 0;
     this.deathExposureCount = 0;
+    this.squadOrders = 0;
+    this.squadFailures = 0;
+    this.squadRays = 0;
     this.stateTicks.fill(0);
     this.stuckByState.fill(0);
   }
@@ -364,6 +393,9 @@ export class TacticalTally {
       deathsSidearm: this.deathsSidearm,
       deathExposureSum: this.deathExposureSum,
       deathExposureCount: this.deathExposureCount,
+      squadOrders: this.squadOrders,
+      squadFailures: this.squadFailures,
+      squadRays: this.squadRays,
     };
   }
   //#endregion

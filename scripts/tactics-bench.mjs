@@ -45,7 +45,7 @@ const SUMMED = [
   'firstBursts', 'ticks',
   // Counters later stages add; absent in S0 and then simply zero.
   'holds', 'holdTimeouts', 'slides', 'deathsSidearm',
-  'deathExposureSum', 'deathExposureCount',
+  'deathExposureSum', 'deathExposureCount', 'squadOrders', 'squadFailures',
   // The pathfinder's own two, which `match.tactics` carries beside the tally's (S5c-C).
   'pathFailures', 'pathBudgetTicks',
 ];
@@ -152,6 +152,10 @@ function summarise(cell, tactics, ends) {
   row.dthExp =
     s.deathExposureCount > 0 ? Math.round((10000 * s.deathExposureSum) / s.deathExposureCount) / 10000 : 0;
   row.deathExposureCount = s.deathExposureCount;
+  // The squad's rays are a worst-per-update, so the worst match wins rather than the sum (S6).
+  row.squadRays = tactics.reduce((n, t) => Math.max(n, t.squadRays ?? 0), 0);
+  row.squadOrders = s.squadOrders;
+  row.squadFailures = s.squadFailures;
   row.pathFailures = s.pathFailures;
   row.pathBudgetTicks = s.pathBudgetTicks;
   row.wins = s.wins;
@@ -187,6 +191,7 @@ function printResult(result) {
     console.log(
       `${r.id}: stuckLive ${r.stuckLive}, stuckFrozen ${r.stuckFrozen}, aiP99 ${r.aiP99} ms, ` +
         `dthExp ${r.dthExp} over ${r.deathExposureCount}, pathFailures ${r.pathFailures}, ` +
+        `squadOrders ${r.squadOrders}, squadFailures ${r.squadFailures}, squadRays ${r.squadRays}, ` +
         `pathBudgetTicks ${r.pathBudgetTicks}, ` +
         `wins A ${r.wins.A} / B ${r.wins.B} / DRAW ${r.wins.DRAW}` +
         `${r.wins.other > 0 ? ` / other ${r.wins.other}` : ''}, scores summed ${r.scores}`,
@@ -222,7 +227,8 @@ function compare(aPath, bPath) {
   const b = JSON.parse(fs.readFileSync(bPath, 'utf8'));
   console.log(`A: ${aPath} (seed ${a.seed})\nB: ${bPath} (seed ${b.seed})`);
   const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'slides', 'deathsSidearm', 'scores',
-    'dthExp', 'deathExposureCount', 'pathFailures', 'pathBudgetTicks', 'aiP99']);
+    'dthExp', 'deathExposureCount', 'pathFailures', 'pathBudgetTicks', 'aiP99',
+    'squadOrders', 'squadFailures', 'squadRays']);
   for (const cb of b.cells) {
     const ca = a.cells.find((c) => c.row.id === cb.row.id);
     if (ca === undefined) continue;

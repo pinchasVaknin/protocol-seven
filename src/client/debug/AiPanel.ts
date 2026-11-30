@@ -8,6 +8,7 @@ import {
   type SchedulerConfig,
 } from '../../shared/ai/AiScheduler';
 import type { BotDirector } from '../../shared/ai/BotDirector';
+import { DT } from '../../shared/core/Loop';
 import { viewport } from '../ui/Viewport';
 import {
   BOT_TIERS,
@@ -51,6 +52,8 @@ export class AiPanel {
   private readonly fBots = field();
   /** M7 (S7): which flag, tag or site each bot is currently pursuing. */
   private readonly fObjective = field();
+  /** Bot AI plan S6: the squad order the selected bot is under, if any. */
+  private readonly fSquad = field();
   private readonly fAiMs = field();
   private readonly fAiPct = field();
   private readonly fWork = field();
@@ -151,6 +154,7 @@ export class AiPanel {
     const ai = this.overlay.section('AI · budget', left);
     bind(ai, 'Bots', this.fBots);
     bind(ai, 'Objective intent', this.fObjective);
+    bind(ai, 'Squad order', this.fSquad);
     bind(ai, 'AI last / mean', this.fAiMs);
     bind(ai, 'AI p50 / p99 / worst', this.fAiPct);
     bind(ai, 'Runs (per/tac/path)', this.fWork);
@@ -248,6 +252,21 @@ export class AiPanel {
    * it asks the mode — so this is the answer the bot acted on rather than a re-derivation that
    * could disagree with it.
    */
+  /**
+   * Bot AI plan S6: what the selected bot has been told to do, and for how much longer.
+   *
+   * Nothing acts on these orders yet, which is exactly why they are worth a row: a plan you
+   * can read beside the bot's state is a plan you can judge before it moves anybody.
+   */
+  private squadOrder(): string {
+    const bot = this.director.bots[this.selected];
+    if (bot === undefined) return 'none';
+    const order = this.director.squad.orderFor(bot.entityId);
+    if (order === null) return 'none';
+    const seconds = Math.max(0, (order.untilTick - this.director.tickIndex) * DT);
+    return `${order.role} on ${order.targetId} · ${seconds.toFixed(1)} s left`;
+  }
+
   private objectiveIntent(): string {
     const counts = new Map<string, number>();
     for (const bot of this.director.bots) {
@@ -279,6 +298,7 @@ export class AiPanel {
 
     set(this.fBots, `${alive} alive / ${d.botCount}`);
     set(this.fObjective, this.objectiveIntent());
+    set(this.fSquad, this.squadOrder());
     set(this.fAiMs, `${s.lastMs.toFixed(2)} / ${s.meanMs.toFixed(3)} ms`);
     set(this.fAiPct, `${s.p50Ms.toFixed(2)} / ${s.p99Ms.toFixed(2)} / ${s.worstMs.toFixed(2)} ms`);
     set(this.fWork, `${s.perceptionRuns} / ${s.tacticalRuns} / ${s.pathRuns}`);

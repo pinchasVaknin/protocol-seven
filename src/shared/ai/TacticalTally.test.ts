@@ -307,6 +307,19 @@ describe('TacticalTally', () => {
     expect(s.deathExposureSum).toBeCloseTo(1, 10);
   });
 
+  it('keeps the worst ray count a squad update spent, not the last (S6)', () => {
+    const t = new TacticalTally();
+    t.noteSquadOrder();
+    t.noteSquadOrder();
+    t.noteSquadFailure();
+    t.noteSquadRays(31);
+    t.noteSquadRays(12);
+    const s = t.summary();
+    expect(s.squadOrders).toBe(2);
+    expect(s.squadFailures).toBe(1);
+    expect(s.squadRays, 'the ceiling is per update, so the worst one is the number').toBe(31);
+  });
+
   it('reset puts everything back to zero', () => {
     const t = new TacticalTally();
     t.noteRejected();
@@ -315,6 +328,9 @@ describe('TacticalTally', () => {
     t.noteSlide();
     t.noteStuck(false, 'FLANK');
     t.noteTick('FLANK', true);
+    t.noteSquadOrder();
+    t.noteSquadFailure();
+    t.noteSquadRays(9);
     t.noteDeath(victim({ id: 1 }, 'ENGAGE'), [], 0.5);
     t.sampleTeams([bot({ id: 1 }), bot({ id: 2, x: 1 })], []);
     t.reset();

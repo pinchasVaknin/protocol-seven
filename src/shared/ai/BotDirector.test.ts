@@ -1,4 +1,4 @@
-import type { BotTier } from '../core/Vocabulary';
+import type { BotTeam, BotTier } from '../core/Vocabulary';
 import { describe, expect, it } from 'vitest';
 import { installClock } from '../core/Clock';
 import { EV, createGameBus, type GameBus } from '../core/Events';
@@ -980,5 +980,88 @@ describe('the routes that pay for what the analysis found (bot AI plan, S5c-C)',
     const tactics = director.report().tactics;
     expect(tactics.deaths).toBe(1);
     expect(tactics.deathExposureCount).toBe(0);
+  });
+});
+
+describe('the squad coordinator the director owns (bot AI plan, S6)', () => {
+  /** Record which team was thought about on which tick, without changing what happens. */
+  function watchSquad(director: BotDirector): Array<[number, string]> {
+    const calls: Array<[number, string]> = [];
+    const real = director.squad.update.bind(director.squad);
+    Object.assign(director.squad, {
+      update: (tick: number, team: BotTeam, members: Parameters<typeof real>[2]) => {
+        calls.push([tick, team]);
+        real(tick, team, members);
+      },
+    });
+    return calls;
+  }
+
+  function killed(bus: GameBus, targetId: number, sourceId: number): void {
+    bus.emit(EV.EntityKilled, { targetId, sourceId, weaponId: 'ar_carbine', zone: 'torso', killerHealth: 80 });
+  }
+
+  /** Two bots of one team believing in the same enemy: one with eyes on him, one free. */
+  function manoeuvre(director: BotDirector): { base: Bot; flanker: Bot } {
+    const side = director.bots.filter((b) => b.team === 'A');
+    const base = side[0];
+    const flanker = side[1];
+    if (base === undefined || flanker === undefined) throw new Error('populate gave no team A');
+    for (const bot of [base, flanker]) {
+      bot.blackboard.noteSighting(99, base.px + 6, base.py + 1.6, base.pz + 6, base.py, 8, 0);
+    }
+    base.blackboard.hasLos = true;
+    flanker.blackboard.hasLos = false;
+    director.squad.update(7, 'A', director.bots);
+    return { base, flanker };
+  }
+
+  it('thinks for one team on tick 7 of every thirty and for the other on tick 22', () => {
+    const { director } = populated(2, 2);
+    const calls = watchSquad(director);
+    for (let tick = 1; tick <= 60; tick++) director.simulate(tick, tick * 16);
+    expect(calls).toEqual([
+      [7, 'A'],
+      [22, 'B'],
+      [37, 'A'],
+      [52, 'B'],
+    ]);
+  });
+
+  it('thinks for nobody in free-for-all, where there is no us', () => {
+    const { director } = populated(2, 2);
+    director.freeForAll = true;
+    const calls = watchSquad(director);
+    for (let tick = 1; tick <= 60; tick++) director.simulate(tick, tick * 16);
+    expect(calls).toEqual([]);
+  });
+
+  it('takes a dead bot off its order and leaves the survivor on its own', () => {
+    const { director, bus } = populated(2, 2);
+    const { base, flanker } = manoeuvre(director);
+    const ordered = [base, flanker].filter((b) => director.squad.orderFor(b.entityId) !== null);
+    expect(ordered.length, 'the fixture has to produce a manoeuvre').toBe(2);
+
+    killed(bus, base.entityId, flanker.entityId);
+    expect(director.squad.orderFor(base.entityId)).toBeNull();
+    expect(director.squad.orderFor(flanker.entityId), 'the survivor keeps its own order').not.toBeNull();
+  });
+
+  it('takes a bot off its order when it leaves the roster', () => {
+    const { director } = populated(2, 2);
+    const { flanker } = manoeuvre(director);
+    expect(director.squad.orderFor(flanker.entityId)).not.toBeNull();
+    let removed = director.removeOne('A');
+    while (removed !== null && removed.entityId !== flanker.entityId) removed = director.removeOne('A');
+    expect(removed?.entityId).toBe(flanker.entityId);
+    expect(director.squad.orderFor(flanker.entityId)).toBeNull();
+  });
+
+  it('forgets every order when the roster is cleared', () => {
+    const { director } = populated(2, 2);
+    const { base, flanker } = manoeuvre(director);
+    const ids = [base.entityId, flanker.entityId];
+    director.clear();
+    expect(ids.map((id) => director.squad.orderFor(id))).toEqual([null, null]);
   });
 });

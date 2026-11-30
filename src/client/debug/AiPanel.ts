@@ -54,6 +54,8 @@ export class AiPanel {
   private readonly fObjective = field();
   /** Bot AI plan S6: the squad order the selected bot is under, if any. */
   private readonly fSquad = field();
+  /** Bot AI plan S6b: messages in flight, and how well the selected bot talks. */
+  private readonly fCallouts = field();
   private readonly fAiMs = field();
   private readonly fAiPct = field();
   private readonly fWork = field();
@@ -155,6 +157,7 @@ export class AiPanel {
     bind(ai, 'Bots', this.fBots);
     bind(ai, 'Objective intent', this.fObjective);
     bind(ai, 'Squad order', this.fSquad);
+    bind(ai, 'Callouts', this.fCallouts);
     bind(ai, 'AI last / mean', this.fAiMs);
     bind(ai, 'AI p50 / p99 / worst', this.fAiPct);
     bind(ai, 'Runs (per/tac/path)', this.fWork);
@@ -267,6 +270,21 @@ export class AiPanel {
     return `${order.role} on ${order.targetId} · ${seconds.toFixed(1)} s left`;
   }
 
+  /**
+   * Bot AI plan S6b: what is in flight, and what the selected bot sounds like.
+   *
+   * The tier figures are the interesting half: they say how late this particular man calls and
+   * how far out he puts you, which is the thing you are listening for in a playtest.
+   */
+  private callouts(): string {
+    const inFlight = `${this.director.callouts.pending} in flight`;
+    const bot = this.director.bots[this.selected];
+    if (bot === undefined) return inFlight;
+    const seconds = this.director.callouts.delayFor(bot.tierName) * DT;
+    const error = this.director.callouts.errorFor(bot.tierName);
+    return `${inFlight} · ${bot.tierName} speaks in ${seconds.toFixed(1)}s, ±${error.toFixed(1)}m`;
+  }
+
   private objectiveIntent(): string {
     const counts = new Map<string, number>();
     for (const bot of this.director.bots) {
@@ -299,6 +317,7 @@ export class AiPanel {
     set(this.fBots, `${alive} alive / ${d.botCount}`);
     set(this.fObjective, this.objectiveIntent());
     set(this.fSquad, this.squadOrder());
+    set(this.fCallouts, this.callouts());
     set(this.fAiMs, `${s.lastMs.toFixed(2)} / ${s.meanMs.toFixed(3)} ms`);
     set(this.fAiPct, `${s.p50Ms.toFixed(2)} / ${s.p99Ms.toFixed(2)} / ${s.worstMs.toFixed(2)} ms`);
     set(this.fWork, `${s.perceptionRuns} / ${s.tacticalRuns} / ${s.pathRuns}`);

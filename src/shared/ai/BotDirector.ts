@@ -44,6 +44,7 @@ import type { Combatant } from './Combatant';
 import { CoverIndex } from './Cover';
 import type { ObjectiveProvider } from './ObjectiveIntent';
 import { BOT_TIERS, type PerceptionConfig, type TierTable } from './DifficultyTiers';
+import { Callouts } from './Callouts';
 import { NoiseKind, Perception } from './Perception';
 import { SquadCoordinator } from './SquadCoordinator';
 import { MapAnalysis } from './MapAnalysis';
@@ -396,6 +397,8 @@ export class BotDirector extends Disposable {
   readonly perception: Perception;
   /** The squad's mind (S6). It decides; for now nothing acts on what it decides. */
   readonly squad: SquadCoordinator;
+  /** What the bots tell each other, late and not quite right (S6b). */
+  readonly callouts: Callouts;
   readonly pathfinder: Pathfinder;
   readonly cover: CoverIndex;
   readonly spawns: SpawnSelector;
@@ -449,18 +452,9 @@ export class BotDirector extends Disposable {
     );
     this.scheduler = new AiScheduler(deps.scheduler);
     this.squad = this.makeSquad();
+    this.callouts = new Callouts({ seed: deps.seed, tally: this.tally });
 
-    this.analysis =
-      deps.analyse === false
-        ? null
-        : new MapAnalysis(
-            this.nav,
-            this.perception,
-            patrolCells,
-            (nav) => new Pathfinder(nav, deps.movement.stepHeight, deps.movement.groundSnapDist),
-            deps.seed,
-            this.cover,
-          );
+    this.analysis = this.makeAnalysis(patrolCells);
     this.brainDeps = this.makeBrainDeps(patrolCells);
 
     this.roster.push(deps.player);
@@ -599,6 +593,7 @@ export class BotDirector extends Disposable {
     this.roster.push(this.deps.player);
     this.cover.releaseAll();
     this.squad.reset();
+    this.callouts.reset();
     this.perception.noise.reset();
   }
 
@@ -635,6 +630,10 @@ export class BotDirector extends Disposable {
     const bots = this.bots;
     const scheduler = this.scheduler;
     scheduler.beginTick(tick, bots.length);
+
+    // Before the brains read their blackboards, so a message that has arrived is news this
+     // tick rather than next one (S6b). Free for all has nobody to tell.
+    if (!this.ffa) this.callouts.step(tick, bots);
 
     const interval = scheduler.perceptionInterval;
     for (let i = 0; i < bots.length; i++) {
@@ -969,6 +968,25 @@ export class BotDirector extends Disposable {
       if (dx * dx + dz * dz <= r2) count++;
     }
     return count;
+  }
+
+  /**
+   * The map analysis, or null in a match nobody looks at (S5c-A).
+   *
+   * Its own `Pathfinder` comes from a factory rather than the director's: the 300 route searches
+   * it runs must not queue behind the bots' own, and must not be costed like theirs either.
+   */
+  private makeAnalysis(patrolCells: Int32Array): MapAnalysis | null {
+    const deps = this.deps;
+    if (deps.analyse === false) return null;
+    return new MapAnalysis(
+      this.nav,
+      this.perception,
+      patrolCells,
+      (nav) => new Pathfinder(nav, deps.movement.stepHeight, deps.movement.groundSnapDist),
+      deps.seed,
+      this.cover,
+    );
   }
 
   /**

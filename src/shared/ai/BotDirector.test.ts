@@ -1065,3 +1065,56 @@ describe('the squad coordinator the director owns (bot AI plan, S6)', () => {
     expect(ids.map((id) => director.squad.orderFor(id))).toEqual([null, null]);
   });
 });
+
+describe('the callouts the director drives (bot AI plan, S6b)', () => {
+  /** Record what the callout layer was handed each tick, without changing what it does. */
+  function watchCallouts(director: BotDirector): Array<readonly unknown[]> {
+    const seen: Array<readonly unknown[]> = [];
+    const real = director.callouts.step.bind(director.callouts);
+    Object.assign(director.callouts, {
+      step: (tick: number, bots: Parameters<typeof real>[1]) => {
+        seen.push(bots);
+        real(tick, bots);
+      },
+    });
+    return seen;
+  }
+
+  it('drives it every tick, and hands it the bots alone', () => {
+    const { director } = populated(2, 2);
+    const seen = watchCallouts(director);
+    for (let tick = 1; tick <= 10; tick++) director.simulate(tick, tick * 16);
+    expect(seen.length).toBe(10);
+    // The human is on the roster and is not a bot: there is no path by which a callout could
+    // reach the player, and this is what says so.
+    expect(seen[0]).toBe(director.bots);
+    expect(director.bots.length).toBe(4);
+    expect(director.roster.length, 'the player is on the roster').toBe(5);
+    expect(
+      director.bots.some((b) => b.entityId === 0),
+      'and is not among the bots a callout can reach',
+    ).toBe(false);
+  });
+
+  it('says nothing at all in free-for-all', () => {
+    const { director } = populated(2, 2);
+    director.freeForAll = true;
+    const seen = watchCallouts(director);
+    for (let tick = 1; tick <= 10; tick++) director.simulate(tick, tick * 16);
+    expect(seen.length).toBe(0);
+  });
+
+  it('throws away what is in flight when the roster is cleared', () => {
+    const { director } = populated(2, 2);
+    const talkers = director.bots.filter((b) => b.team === 'A');
+    for (const bot of talkers) {
+      bot.blackboard.noteSighting(99, bot.px + 5, bot.py + 1.6, bot.pz + 5, bot.py, 7, 0);
+      bot.blackboard.hasLos = true;
+      bot.blackboard.losHeld = 1;
+    }
+    director.callouts.step(15, director.bots);
+    expect(director.callouts.pending).toBeGreaterThan(0);
+    director.clear();
+    expect(director.callouts.pending).toBe(0);
+  });
+});

@@ -78,6 +78,10 @@ export interface TacticalSummary {
   squadOrders: number;
   squadFailures: number;
   squadRays: number;
+  calloutsSent: number;
+  calloutsLost: number;
+  calloutsDropped: number;
+  calloutsUsed: number;
 }
 //#endregion
 
@@ -184,6 +188,17 @@ export class TacticalTally {
    * nothing about whether one decision can spike a tick.
    */
   squadRays = 0;
+  /**
+   * Callouts sent, lost in the post, dropped for want of a slot, and acted on (S6b).
+   *
+   * `used` is the one worth watching: the prototype found only about a tenth of what gets said
+   * is still worth anything by the time it arrives, because the listener has usually found
+   * somebody of his own meanwhile. A high number here would mean the delay is too short.
+   */
+  calloutsSent = 0;
+  calloutsLost = 0;
+  calloutsDropped = 0;
+  calloutsUsed = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -239,6 +254,22 @@ export class TacticalTally {
 
   noteSquadRays(rays: number): void {
     if (rays > this.squadRays) this.squadRays = rays;
+  }
+
+  noteCalloutSent(): void {
+    this.calloutsSent++;
+  }
+
+  noteCalloutLost(): void {
+    this.calloutsLost++;
+  }
+
+  noteCalloutDropped(): void {
+    this.calloutsDropped++;
+  }
+
+  noteCalloutUsed(): void {
+    this.calloutsUsed++;
   }
 
   /** One `transition` the legal table refused. */
@@ -310,6 +341,24 @@ export class TacticalTally {
     this.sampleSide('B', bots, roster);
   }
 
+  /**
+   * The callout counters, split out of `summary` to keep that function inside R9's line limit.
+   *
+   * A second object per report, which costs nothing where it is called: the report is built a
+   * few times a match, never in a tick path.
+   */
+  private talkSummary(): Pick<
+    TacticalSummary,
+    'calloutsSent' | 'calloutsLost' | 'calloutsDropped' | 'calloutsUsed'
+  > {
+    return {
+      calloutsSent: this.calloutsSent,
+      calloutsLost: this.calloutsLost,
+      calloutsDropped: this.calloutsDropped,
+      calloutsUsed: this.calloutsUsed,
+    };
+  }
+
   reset(): void {
     this.decisions = 0;
     this.rejected = 0;
@@ -346,6 +395,10 @@ export class TacticalTally {
     this.squadOrders = 0;
     this.squadFailures = 0;
     this.squadRays = 0;
+    this.calloutsSent = 0;
+    this.calloutsLost = 0;
+    this.calloutsDropped = 0;
+    this.calloutsUsed = 0;
     this.stateTicks.fill(0);
     this.stuckByState.fill(0);
   }
@@ -396,6 +449,7 @@ export class TacticalTally {
       squadOrders: this.squadOrders,
       squadFailures: this.squadFailures,
       squadRays: this.squadRays,
+      ...this.talkSummary(),
     };
   }
   //#endregion

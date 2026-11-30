@@ -587,6 +587,7 @@ const FINISHED = {
     'src/shared/ai/Tactics.ts',
     'src/shared/ai/MapAnalysis.ts',
     'src/shared/ai/SquadCoordinator.ts',
+    'src/shared/ai/Callouts.ts',
   ],
 };
 

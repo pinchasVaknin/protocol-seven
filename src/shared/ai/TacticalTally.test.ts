@@ -320,6 +320,18 @@ describe('TacticalTally', () => {
     expect(s.squadRays, 'the ceiling is per update, so the worst one is the number').toBe(31);
   });
 
+  it('counts what was said, lost, dropped and acted on (S6b)', () => {
+    const t = new TacticalTally();
+    t.noteCalloutSent();
+    t.noteCalloutSent();
+    t.noteCalloutSent();
+    t.noteCalloutLost();
+    t.noteCalloutDropped();
+    t.noteCalloutUsed();
+    const s = t.summary();
+    expect([s.calloutsSent, s.calloutsLost, s.calloutsDropped, s.calloutsUsed]).toEqual([3, 1, 1, 1]);
+  });
+
   it('reset puts everything back to zero', () => {
     const t = new TacticalTally();
     t.noteRejected();
@@ -331,6 +343,10 @@ describe('TacticalTally', () => {
     t.noteSquadOrder();
     t.noteSquadFailure();
     t.noteSquadRays(9);
+    t.noteCalloutSent();
+    t.noteCalloutLost();
+    t.noteCalloutDropped();
+    t.noteCalloutUsed();
     t.noteDeath(victim({ id: 1 }, 'ENGAGE'), [], 0.5);
     t.sampleTeams([bot({ id: 1 }), bot({ id: 2, x: 1 })], []);
     t.reset();

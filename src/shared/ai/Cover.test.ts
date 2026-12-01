@@ -317,6 +317,61 @@ describe('cover a bot can shoot from (bot AI plan, S5)', () => {
     expect(high.selectFiring(query(), perception)).toBe(-1);
   });
 
+  it('remembers which side of the cover had the line (S5 repair)', () => {
+    // A sight test that answers by x alone: only a lean to the left of the slot can see the
+    // threat. Written as a stand-in rather than as geometry because the question here is what
+    // the index *records*, and a hand-built arena answers both sides at once.
+    const index = new CoverIndex([point(16, 16, 0)], navGrid());
+    // The slot sits at the centre of the cell the point fell in, so the sides are measured
+    // from there rather than from the point as written.
+    const at = index.slots[0]?.x ?? 16;
+    const leftOnly = {
+      clearLine: (_ax: number, _ay: number, _az: number, bx: number) => bx < at - 0.5,
+    } as unknown as Perception;
+    expect(index.selectFiring(query(), leftOnly)).toBe(0);
+    expect(index.peekSide(0), 'the side that had the line, not the first one tried').toBe(-1);
+
+    // And the mirror image, so the recording is not simply a constant.
+    const mirror = new CoverIndex([point(16, 16, 0)], navGrid());
+    const rightOnly = {
+      clearLine: (_ax: number, _ay: number, _az: number, bx: number) => bx > at + 0.5,
+    } as unknown as Perception;
+    expect(mirror.selectFiring(query(), rightOnly)).toBe(0);
+    expect(mirror.peekSide(0)).toBe(1);
+  });
+
+  it('remembers no side when the way to see is over the top (S5 repair)', () => {
+    const perception = new Perception(
+      world([16, 0.55, 12, 1.2, 1.1, 0.6], [17, 1.5, 12, 1.2, 3, 0.6], [15, 1.5, 12, 1.6, 3, 0.6]),
+    );
+    const low = new CoverIndex([point(16, 16, 0, 'low')], navGrid());
+    expect(low.selectFiring(query(), perception)).toBe(0);
+    expect(low.peekSide(0), 'standing up is not a side to lean').toBe(0);
+    // And a slot nobody has asked about has no side either.
+    expect(new CoverIndex([point(16, 16, 0)], navGrid()).peekSide(0)).toBe(0);
+  });
+
+  it('forgets the side it recorded when the slot stops having one (S5 repair)', () => {
+    const index = new CoverIndex([point(16, 16, 0, 'low')], navGrid());
+    const at = index.slots[0]?.x ?? 16;
+    const leftOnly = {
+      clearLine: (_ax: number, _ay: number, _az: number, bx: number) => bx < at - 0.5,
+    } as unknown as Perception;
+    expect(index.selectFiring(query(), leftOnly)).toBe(0);
+    expect(index.peekSide(0)).toBe(-1);
+
+    // The threat moves, and now the only line is over the top of the low cover. The slot is
+    // still worth taking, and the side it used to have must not be left lying there.
+    // Clear only straight over the cover and only at standing eye height: a crouched torso
+    // behind it is still hidden, which is what makes it cover and a firing position at once.
+    const overTheTop = {
+      clearLine: (_ax: number, _ay: number, _az: number, bx: number, by: number) =>
+        Math.abs(bx - at) < 0.1 && by > 1.4,
+    } as unknown as Perception;
+    expect(index.selectFiring(query(), overTheTop)).toBe(0);
+    expect(index.peekSide(0), 'the stale side would send it round the wrong edge').toBe(0);
+  });
+
   it('refuses a slot that is too close to the threat to fight from', () => {
     // The wall is right beside the slot, so the lean-out sees past it at any range: the only
     // thing left to refuse the near case with is the six-metre floor.

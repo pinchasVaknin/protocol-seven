@@ -37,6 +37,17 @@ export interface CoverSlot {
   readonly cellIndex: number;
   /** Entity id of the bot that has claimed this slot, or -1. */
   occupantId: number;
+  /**
+   * Which way a bot in this slot has to lean to see the threat it was chosen against: +1, -1,
+   * or 0 for over the top of low cover and for a slot nobody has asked about.
+   *
+   * Written by `canPeekFrom`, which is to say by `selectFiring` — the one caller that asks
+   * whether a slot can be fought from. It is the answer to "which side", and before this
+   * repair the answer was thrown away: the slot was accepted because **a** side had a line and
+   * the bot then leaned whichever way it happened to be strafing, which on half the slots is
+   * the blind side of the cover.
+   */
+  peekSide: number;
 }
 
 /**
@@ -199,6 +210,7 @@ export class CoverIndex {
         height: p.height,
         cellIndex: cell,
         occupantId: -1,
+        peekSide: 0,
       });
     }
     this.rejected = rejected;
@@ -257,7 +269,7 @@ export class CoverIndex {
       const skirt = i < this.authoredCount ? AUTHORED_SKIRT : DERIVED_SKIRT;
       if (Math.hypot(slot.x - x, slot.z - z) < skirt) return false;
     }
-    this.slots.push({ x, y, z, facingYaw, height, cellIndex, occupantId: -1 });
+    this.slots.push({ x, y, z, facingYaw, height, cellIndex, occupantId: -1, peekSide: 0 });
     return true;
   }
 
@@ -385,6 +397,18 @@ export class CoverIndex {
     if (slot === undefined) return 0;
     return -simSin(slot.facingYaw) * side;
   }
+
+  /**
+   * The side this slot was last found to have a line on: +1, -1, or 0 for neither.
+   *
+   * Zero means "nobody asked, or the line was over the top", and the caller keeps whatever it
+   * was doing. It is a memory of the last `selectFiring`, not a fresh question: asking again
+   * would be a raycast per tick per bot in cover, and a remembered side that has gone stale is
+   * no worse than the arbitrary one this replaces.
+   */
+  peekSide(slotIndex: number): number {
+    return this.slots[slotIndex]?.peekSide ?? 0;
+  }
   //#endregion
 
   // ===================================== PRIVATE METHODS ====================================== \\
@@ -465,11 +489,15 @@ export class CoverIndex {
    */
   private canPeekFrom(slotIndex: number, slot: CoverSlot, perception: Perception): boolean {
     const eyeY = slot.y + PEEK_EYE;
+    slot.peekSide = 0;
     for (let s = 0; s < 2; s++) {
       const side = s === 0 ? 1 : -1;
       const px = slot.x + this.peekOffsetX(slotIndex, side) * PEEK_REACH;
       const pz = slot.z + this.peekOffsetZ(slotIndex, side) * PEEK_REACH;
-      if (perception.clearLine(this.threatX, this.threatY, this.threatZ, px, eyeY, pz)) return true;
+      if (perception.clearLine(this.threatX, this.threatY, this.threatZ, px, eyeY, pz)) {
+        slot.peekSide = side;
+        return true;
+      }
     }
     return slot.height === 'low' && perception.clearLine(this.threatX, this.threatY, this.threatZ, slot.x, eyeY, slot.z);
   }

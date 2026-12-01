@@ -401,6 +401,8 @@ export class BotBrain {
   private patrolCursor = 0;
   /** The squad order in force for this decision, read once at the top of `decide` (S7). */
   private order: SquadOrder | null = null;
+  /** The slot whose peek side has already been taken, so a blocked lean stays flipped. */
+  private peekSeededSlot = -1;
   /**
    * Nearest the bot has been to the cover slot it holds, so a stall is visible (S5c-B).
    *
@@ -488,6 +490,7 @@ export class BotBrain {
     this.goalCell = -1;
     this.coverSlot = -1;
     this.coverApproach = Infinity;
+    this.peekSeededSlot = -1;
     this.order = null;
     this.strafing = false;
     this.strafeTimer = 0;
@@ -1713,11 +1716,31 @@ export class BotBrain {
     }
   }
 
+  /**
+   * The peek cadence, and which way the lean starts.
+   *
+   * A peek begins on the side the slot was chosen for. `selectFiring` accepts a slot when
+   * **one** of its two sides has a line to the threat, and until this repair the bot then
+   * leaned whichever way it was strafing — so half the time it broke cover on the blind side,
+   * saw nothing, and went back in. The side the index remembers is the side that had the line;
+   * zero means it had none to give (cover looked over the top, or a slot `select` handed out
+   * without asking), and then the strafe side stands as before.
+   *
+   * Once per slot, not once per peek: when the recorded side turns out to be a step into a wall
+   * or off a catwalk, `addCoverWish` flips away from it, and seeding again every second would
+   * walk the bot back into the same wall for as long as it held the slot. Measured — it cost
+   * Domination a fifth more stuck bots before this line was here.
+   */
   private updatePeek(rate: number, duration: number): void {
     this.peekTimer -= DT;
     if (this.peekTimer > 0) return;
     this.peeking = !this.peeking;
     this.peekTimer = this.peeking ? duration : 1 / Math.max(rate, 0.05);
+    if (!this.peeking || this.peekSeededSlot === this.coverSlot) return;
+    const found = this.deps.cover.peekSide(this.coverSlot);
+    if (found === 0) return;
+    this.peekSeededSlot = this.coverSlot;
+    this.strafeSide = found;
   }
 
   /** Would a step of `STRAFE_PROBE` in this direction leave the navmesh? */

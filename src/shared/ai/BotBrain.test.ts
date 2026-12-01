@@ -2211,3 +2211,58 @@ describe('a bot holding the enemy for somebody else (bot AI plan, S7)', () => {
     expect(after, 'with no order, 3.5 s is stale').not.toBe('SUPPRESS');
   });
 });
+
+describe('which way a bot leans out of cover (S5 repair)', () => {
+  /** The lean state, private because nothing outside the brain steers a bot. */
+  function peek(r: Rig): { strafeSide: number; peeking: boolean; peekTimer: number } {
+    return r.bot.brain as unknown as { strafeSide: number; peeking: boolean; peekTimer: number };
+  }
+
+  it('starts the lean on the side the slot was chosen for, not the side it was strafing', () => {
+    for (const side of [1, -1] as const) {
+      const r = rig();
+      Object.assign(r.brain.cover, { peekSide: () => side });
+      r.bot.brain.coverSlot = 0;
+      const state = peek(r);
+      state.strafeSide = -side;
+      state.peeking = false;
+      state.peekTimer = 0;
+      // What `addCoverWish` does on the tick a peek begins, without the rest of the steering.
+      (r.bot.brain as unknown as { updatePeek(rate: number, duration: number): void }).updatePeek(2, 0.5);
+      expect(state.peeking, 'the cadence turned the peek on').toBe(true);
+      expect(state.strafeSide, `leaning ${side}`).toBe(side);
+    }
+  });
+
+  it('takes the side once per slot, so a lean into a wall stays flipped', () => {
+    const r = rig();
+    Object.assign(r.brain.cover, { peekSide: () => 1 });
+    r.bot.brain.coverSlot = 0;
+    const state = peek(r);
+    state.peeking = false;
+    state.peekTimer = 0;
+    const tick = (): void =>
+      (r.bot.brain as unknown as { updatePeek(rate: number, duration: number): void }).updatePeek(2, 0.5);
+    tick();
+    expect(state.strafeSide).toBe(1);
+
+    // `addCoverWish` flips away from a side it cannot step to. The next peek must not undo it.
+    state.strafeSide = -1;
+    state.peeking = false;
+    state.peekTimer = 0;
+    tick();
+    expect(state.strafeSide, 'seeded once, not every second').toBe(-1);
+  });
+
+  it('keeps strafing the way it was when the slot has no side to give', () => {
+    const r = rig();
+    Object.assign(r.brain.cover, { peekSide: () => 0 });
+    r.bot.brain.coverSlot = 0;
+    const state = peek(r);
+    state.strafeSide = -1;
+    state.peeking = false;
+    state.peekTimer = 0;
+    (r.bot.brain as unknown as { updatePeek(rate: number, duration: number): void }).updatePeek(2, 0.5);
+    expect(state.strafeSide).toBe(-1);
+  });
+});

@@ -105,6 +105,7 @@ export interface SquadDeps {
   };
   readonly tally: {
     noteSquadOrder(): void;
+    noteSquadManoeuvre(): void;
     noteSquadFailure(): void;
     noteSquadRays(rays: number): void;
   };
@@ -335,12 +336,16 @@ export class SquadCoordinator {
     // The draw that loses an order is the same draw that loses a shout, and it comes before
     // the two that move the cell, so the sequence depends on the roster and not on the map.
     if (flanker === null || this.deps.post.lost()) {
+      // Once per contact given up, not once per retry: the back-off expires every 60 ticks and
+      // the team thinks every 30, so counting here counted the waiting (the repairs).
+      if (!this.failedAt.has(targetId)) this.deps.tally.noteSquadFailure();
       this.failedAt.set(targetId, tick);
-      this.deps.tally.noteSquadFailure();
       return;
     }
     const heard = this.movedCell(base.tierName, cell, belief);
     const arrives = tick + this.deps.post.delayFor(base.tierName);
+    this.failedAt.delete(targetId);
+    this.deps.tally.noteSquadManoeuvre();
     this.issue(base, 'BASE', targetId, -1, tick, tick + BASE_TICKS);
     this.issue(flanker, 'FLANK', targetId, heard, arrives, tick + FLANK_TICKS);
   }

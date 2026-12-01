@@ -84,6 +84,7 @@ export interface TacticalSummary {
   calloutsUsed: number;
   squadArrived: number;
   squadArrivedSeeing: number;
+  squadManoeuvres: number;
 }
 //#endregion
 
@@ -181,7 +182,14 @@ export class TacticalTally {
   deathExposureCount = 0;
   /** Orders the squad coordinator issued, both halves of a manoeuvre counted (S6). */
   squadOrders = 0;
-  /** Contacts it gave up on: a BASE was there and no flank position could be found (S6). */
+  /**
+   * Contacts it gave up on, counted once each (S6, corrected in the repairs).
+   *
+   * The back-off is 60 ticks and a team thinks every 30, so an enemy nobody can be sent round
+   * was counted again every other update: 12,467 against 2,964 orders on Foundry, which reads
+   * as a layer that fails four times for every time it works. One per contact given up, and
+   * the record is cleared when the squad does manage to organise around that enemy.
+   */
   squadFailures = 0;
   /**
    * The most rays any single `update` spent, against its cap of 40 (S6).
@@ -209,6 +217,15 @@ export class TacticalTally {
    */
   squadArrived = 0;
   squadArrivedSeeing = 0;
+  /**
+   * Manoeuvres put together: one per enemy the squad organised around (S7 repair).
+   *
+   * `squadOrders` counts the halves — a BASE and a FLANK each — which is what it says and not
+   * what anybody wants to divide by. Against that denominator an arrival share cannot exceed
+   * 0.50 however well the squad works, and S7's acceptance line of 0.42 read as a failure when
+   * the manoeuvre was in fact completing about half the time. This is the number to divide by.
+   */
+  squadManoeuvres = 0;
 
   /** Bot-ticks per state, indexed like `TALLY_STATES`. */
   readonly stateTicks = new Float64Array(TALLY_STATES.length);
@@ -285,6 +302,10 @@ export class TacticalTally {
   noteSquadArrived(seeing: boolean): void {
     this.squadArrived++;
     if (seeing) this.squadArrivedSeeing++;
+  }
+
+  noteSquadManoeuvre(): void {
+    this.squadManoeuvres++;
   }
 
   /** One `transition` the legal table refused. */
@@ -371,6 +392,7 @@ export class TacticalTally {
     | 'calloutsUsed'
     | 'squadArrived'
     | 'squadArrivedSeeing'
+    | 'squadManoeuvres'
   > {
     return {
       calloutsSent: this.calloutsSent,
@@ -379,6 +401,7 @@ export class TacticalTally {
       calloutsUsed: this.calloutsUsed,
       squadArrived: this.squadArrived,
       squadArrivedSeeing: this.squadArrivedSeeing,
+      squadManoeuvres: this.squadManoeuvres,
     };
   }
 
@@ -424,6 +447,7 @@ export class TacticalTally {
     this.calloutsUsed = 0;
     this.squadArrived = 0;
     this.squadArrivedSeeing = 0;
+    this.squadManoeuvres = 0;
     this.stateTicks.fill(0);
     this.stuckByState.fill(0);
   }

@@ -47,7 +47,7 @@ const SUMMED = [
   'holds', 'holdTimeouts', 'slides', 'deathsSidearm',
   'deathExposureSum', 'deathExposureCount', 'squadOrders', 'squadFailures',
   'calloutsSent', 'calloutsLost', 'calloutsDropped', 'calloutsUsed',
-  'squadArrived', 'squadArrivedSeeing',
+  'squadArrived', 'squadArrivedSeeing', 'squadManoeuvres',
   // The pathfinder's own two, which `match.tactics` carries beside the tally's (S5c-C).
   'pathFailures', 'pathBudgetTicks',
 ];
@@ -163,8 +163,9 @@ function summarise(cell, tactics, ends) {
   row.squadOrders = s.squadOrders;
   row.squadArrived = s.squadArrived;
   row.squadArrivedSeeing = s.squadArrivedSeeing;
-  // The stage's own line: an order nobody ever completes is a manoeuvre on paper (S7).
-  row.squadArrivedShare = round1(100 * pct(s.squadArrived, s.squadOrders)) / 100;
+  // The stage's own line, divided by the manoeuvres rather than by their halves (S7 repair).
+  row.squadManoeuvres = s.squadManoeuvres;
+  row.squadArrivedShare = round1(100 * pct(s.squadArrived, s.squadManoeuvres)) / 100;
   row.squadFailures = s.squadFailures;
   row.pathFailures = s.pathFailures;
   row.pathBudgetTicks = s.pathBudgetTicks;
@@ -202,7 +203,8 @@ function printResult(result) {
       `${r.id}: stuckLive ${r.stuckLive}, stuckFrozen ${r.stuckFrozen}, aiP99 ${r.aiP99} ms, ` +
         `dthExp ${r.dthExp} over ${r.deathExposureCount}, pathFailures ${r.pathFailures}, ` +
         `squadOrders ${r.squadOrders}, squadFailures ${r.squadFailures}, squadRays ${r.squadRays}, ` +
-        `squadArrived ${r.squadArrived} (${r.squadArrivedShare} of orders, ${r.squadArrivedSeeing} seeing), ` +
+        `squadArrived ${r.squadArrived} of ${r.squadManoeuvres} manoeuvres (${r.squadArrivedShare}, ` +
+        `${r.squadArrivedSeeing} seeing), ` +
         `callouts ${r.calloutsUsed}/${r.calloutsSent} used, ${r.calloutsLost} lost, ${r.calloutsDropped} dropped, ` +
         `pathBudgetTicks ${r.pathBudgetTicks}, ` +
         `wins A ${r.wins.A} / B ${r.wins.B} / DRAW ${r.wins.DRAW}` +
@@ -240,7 +242,7 @@ function compare(aPath, bPath) {
   console.log(`A: ${aPath} (seed ${a.seed})\nB: ${bPath} (seed ${b.seed})`);
   const keys = [...COLUMNS, ...DEATH_COLUMNS].map((c) => c[0]).concat(['stuckLive', 'holds', 'holdTimeouts', 'slides', 'deathsSidearm', 'scores',
     'dthExp', 'deathExposureCount', 'pathFailures', 'pathBudgetTicks', 'aiP99',
-    'squadOrders', 'squadFailures', 'squadRays', 'squadArrived', 'squadArrivedSeeing', 'squadArrivedShare',
+    'squadOrders', 'squadFailures', 'squadRays', 'squadArrived', 'squadArrivedSeeing', 'squadArrivedShare', 'squadManoeuvres',
     'calloutsSent', 'calloutsLost', 'calloutsDropped', 'calloutsUsed']);
   for (const cb of b.cells) {
     const ca = a.cells.find((c) => c.row.id === cb.row.id);

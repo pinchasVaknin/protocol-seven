@@ -55,13 +55,13 @@ interface Rig {
   /** How the order travels: set these to make one late, wrong or lost (S7). */
   readonly post: { lost: boolean; delay: number; jitter: number };
   readonly nav: NavGrid;
-  readonly tally: { orders: number; failures: number; rays: number };
+  readonly tally: { orders: number; manoeuvres: number; failures: number; rays: number };
   readonly seen: { lines: number; clear: boolean };
 }
 
 function rig(clear = true, blocked?: (ax: number, ay: number, az: number) => boolean): Rig {
   const nav = flatGrid();
-  const tally = { orders: 0, failures: 0, rays: 0 };
+  const tally = { orders: 0, manoeuvres: 0, failures: 0, rays: 0 };
   const seen = { lines: 0, clear };
   const post = { lost: false, delay: 0, jitter: 0 };
   const deps: SquadDeps = {
@@ -83,6 +83,9 @@ function rig(clear = true, blocked?: (ax: number, ay: number, az: number) => boo
     tally: {
       noteSquadOrder(): void {
         tally.orders++;
+      },
+      noteSquadManoeuvre(): void {
+        tally.manoeuvres++;
       },
       noteSquadFailure(): void {
         tally.failures++;
@@ -434,13 +437,39 @@ describe('the cost of a squad decision (bot AI plan, S6)', () => {
 
   it('leaves a target it could not place alone for sixty ticks', () => {
     const r = rig();
-    const members = [member({ entityId: 1 })];
-    r.squad.update(100, 'A', members);
+    const lone = [member({ entityId: 1 })];
+    r.squad.update(100, 'A', lone);
     expect(r.tally.failures).toBe(1);
-    r.squad.update(130, 'A', members);
-    expect(r.tally.failures, 'still inside the back-off').toBe(1);
-    r.squad.update(161, 'A', members);
-    expect(r.tally.failures).toBe(2);
+
+    // A flanker turns up straight away, and the squad is still not asking about this man.
+    const withMate = [
+      ...lone,
+      member({ entityId: 2, px: 24, pz: 38, blackboard: { hasLos: false } as Belief }),
+    ];
+    r.squad.update(130, 'A', withMate);
+    expect(r.tally.manoeuvres, 'still inside the back-off').toBe(0);
+    r.squad.update(161, 'A', withMate);
+    expect(r.tally.manoeuvres, 'and past it, the manoeuvre is put together').toBe(1);
+  });
+
+  it('counts a contact it gave up on once, not once per retry (the repairs)', () => {
+    const r = rig();
+    const lone = [member({ entityId: 1 })];
+    // Four updates, three of them past a back-off that has expired: one contact given up.
+    for (const tick of [100, 161, 222, 283]) r.squad.update(tick, 'A', lone);
+    expect(r.tally.failures).toBe(1);
+
+    // Organised at last, and then lost again: that is a second contact given up.
+    const withMate = [
+      ...lone,
+      member({ entityId: 2, px: 24, pz: 38, blackboard: { hasLos: false } as Belief }),
+    ];
+    r.squad.update(344, 'A', withMate);
+    expect(r.tally.manoeuvres).toBe(1);
+    r.squad.release(1);
+    r.squad.release(2);
+    r.squad.update(405, 'A', lone);
+    expect(r.tally.failures, 'the record was cleared when it worked').toBe(2);
   });
 
   it('rewrites the order records rather than replacing them (R5)', () => {

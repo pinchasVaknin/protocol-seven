@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { BotTeam } from '../shared/core/Vocabulary';
 import { installClock } from '../shared/core/Clock';
 import { DT } from '../shared/core/Loop';
@@ -7,7 +8,12 @@ import { installServerLogging, metric, type LogFormat } from './log';
 import { ServerLoop } from './Loop';
 import { ServerMatch, type ServerMatchResult } from './Match';
 import { auditModeBriefs, MAPS } from '../shared/modes/ModeRegistry';
-import { BOT_TIERS, isBotDifficulty, type BotDifficulty } from '../shared/ai/DifficultyTiers';
+import {
+  BOT_TIERS,
+  isBotDifficulty,
+  TIER_CONFIG_KEYS,
+  type BotDifficulty,
+} from '../shared/ai/DifficultyTiers';
 import { auditRosterDeal } from '../shared/ai/RosterDeal';
 import { auditReplicatedScore } from '../shared/debug/ReplicatedScoreAudit';
 import { auditAccuracy } from '../shared/debug/AccuracyAudit';
@@ -78,6 +84,14 @@ interface Args {
    */
   botWeapon: string;
   /**
+   * A JSON tier table to measure instead of the shipped one (bot AI plan, S10).
+   *
+   * The offline tuner writes a candidate to a file and points the harness at it, which is how
+   * a hundred candidates can be measured without a hundred rebuilds. Empty is the shipped
+   * table, and that is what every other caller — the oracles included — passes.
+   */
+  tiersFile: string;
+  /**
    * Print one extra `match.tactics` line per match (bot AI plan, S0). Off by default and a
    * separate line rather than a field of `match.end`: the oracles read `match.end` and do not
    * pass the flag, and the line carries a wall-clock figure that differs on every run.
@@ -94,6 +108,7 @@ function parseArgs(argv: readonly string[]): Args {
     bots: 10,
     tier: 'MIX',
     tierSweep: false,
+    tiersFile: '',
     seed: 1,
     matches: 1,
     minutes: 0,
@@ -138,6 +153,9 @@ function parseArgs(argv: readonly string[]): Args {
         args.tier = raw;
         break;
       }
+      case '--tiers':
+        args.tiersFile = next();
+        break;
       case '--tier-sweep':
         args.tierSweep = true;
         break;
@@ -342,7 +360,56 @@ function locomotionSummary(report: ReturnType<ServerMatch['report']>): Record<st
   };
 }
 
+/**
+ * The candidate tier table, read once and validated against the shipped shape (S10).
+ *
+ * Every tier and every key has to be there, and every value has to be a finite number: a
+ * typo in a tuner's output would otherwise reach `createBot` as `undefined` and produce bots
+ * with no config at all, which is the failure `--tier` already has a comment about.
+ */
+let overrideTiers: Record<string, Record<string, number>> | null = null;
+
+function readTiersFile(path: string): Record<string, Record<string, number>> {
+  if (overrideTiers !== null) return overrideTiers;
+  const parsed: unknown = JSON.parse(fs.readFileSync(path, 'utf8'));
+  if (typeof parsed !== 'object' || parsed === null) throw new Error(`--tiers ${path}: not an object`);
+  const table = parsed as Record<string, Record<string, number>>;
+  for (const tier of BOT_TIERS) {
+    const row = table[tier];
+    if (row === undefined) throw new Error(`--tiers ${path}: missing ${tier}`);
+    for (const key of TIER_CONFIG_KEYS) {
+      const value = row[key];
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new Error(`--tiers ${path}: ${tier}.${key} is not a finite number`);
+      }
+    }
+  }
+  overrideTiers = table;
+  return table;
+}
+
+function applyTiers(args: Args, match: ServerMatch): void {
+  if (args.tiersFile === '') return;
+  const table = readTiersFile(args.tiersFile);
+  for (const tier of BOT_TIERS) {
+    const row = table[tier];
+    const into = match.tiers[tier] as unknown as Record<string, number>;
+    if (row === undefined) continue;
+    for (const key of TIER_CONFIG_KEYS) {
+      const value = row[key];
+      const was = into[key];
+      into[key] = value ?? was ?? 0;
+    }
+  }
+}
+
 function newMatch(args: Args, index: number): ServerMatch {
+  const match = buildMatch(args, index);
+  applyTiers(args, match);
+  return match;
+}
+
+function buildMatch(args: Args, index: number): ServerMatch {
   return new ServerMatch({
     mapId: args.map,
     modeId: args.mode,

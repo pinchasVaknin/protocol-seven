@@ -25,7 +25,10 @@ export default defineConfig({
   // decorator exists; wrong to leave out once one does, because vitest uses Vite's transform.
   oxc: { decorator: { legacy: true } },
   test: {
-    include: ['src/**/*.test.ts'],
+    // `scripts/` holds the measuring tools, and the offline tuner's pure parts — its
+    // perturbation, its score and the table it prints — are the kind of thing that has to be
+    // gated rather than trusted (bot AI plan, S10).
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
     environment: 'node',
     globals: false,
     /**

@@ -15,12 +15,13 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 // ---------------------------------------------------------------------------------------------
 // Cells and columns
 // ---------------------------------------------------------------------------------------------
 
-const CELLS = [
+export const CELLS = [
   { id: 'foundry TDM', map: 'mp_foundry', mode: 'TDM', bots: 10 },
   { id: 'dunes TDM', map: 'mp_dunes', mode: 'TDM', bots: 10 },
   { id: 'depot TDM', map: 'mp_depot', mode: 'TDM', bots: 10 },
@@ -99,11 +100,13 @@ function parseLines(text) {
   return out;
 }
 
-function runCell(cell, seed, matches) {
+export function runCell(cell, seed, matches, tiersFile = '') {
   const args = [
     'dist-server/main.js', '--seed', String(seed), '--map', cell.map, '--mode', cell.mode,
     '--bots', String(cell.bots), '--matches', String(matches), '--asap', '--json', '--tactics',
   ];
+  // A candidate tier table from the offline tuner, or nothing at all (S10).
+  if (tiersFile !== '') args.push('--tiers', tiersFile);
   const r = spawnSync('node', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`${cell.id}: main.js exited ${r.status}\n${r.stderr}`);
   const lines = parseLines(r.stdout);
@@ -115,7 +118,7 @@ function runCell(cell, seed, matches) {
   return summarise(cell, tactics, ends);
 }
 
-function summarise(cell, tactics, ends) {
+export function summarise(cell, tactics, ends) {
   const s = {
     matches: tactics.length,
     stateTicks: {},
@@ -269,15 +272,27 @@ function compare(aPath, bPath) {
 
 // ---------------------------------------------------------------------------------------------
 
-const [cmd, ...rest] = process.argv.slice(2);
-const flag = (name, fallback) => {
-  const i = rest.indexOf(name);
-  return i >= 0 ? Number.parseInt(rest[i + 1], 10) : fallback;
-};
+/**
+ * The CLI runs only when this file *is* the program (S10).
+ *
+ * The offline tuner imports `CELLS`, `runCell` and `summarise` rather than re-parsing the
+ * harness's output beside this file: one place knows what a `match.tactics` line means. Without
+ * this guard an import would print the usage and exit 2 before the importer ran a line.
+ */
+const asProgram =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
-if (cmd === 'run' && rest[0] !== undefined) run(rest[0], flag('--seed', 1000), flag('--matches', 10));
-else if (cmd === 'compare' && rest.length >= 2) compare(rest[0], rest[1]);
-else {
-  console.error('usage: tactics-bench.mjs run <out.json> [--seed N] [--matches N] | compare <a.json> <b.json>');
-  process.exit(2);
+if (asProgram) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const flag = (name, fallback) => {
+    const i = rest.indexOf(name);
+    return i >= 0 ? Number.parseInt(rest[i + 1], 10) : fallback;
+  };
+
+  if (cmd === 'run' && rest[0] !== undefined) run(rest[0], flag('--seed', 1000), flag('--matches', 10));
+  else if (cmd === 'compare' && rest.length >= 2) compare(rest[0], rest[1]);
+  else {
+    console.error('usage: tactics-bench.mjs run <out.json> [--seed N] [--matches N] | compare <a.json> <b.json>');
+    process.exit(2);
+  }
 }

@@ -21,12 +21,33 @@ export interface MaterialProfile {
   /** Metres of world space per texture repeat. */
   readonly worldScale: number;
   readonly texture: THREE.Texture;
+  /**
+   * The tangent-space normal map derived from `texture`, or null for a material whose detail
+   * is paint rather than relief.
+   *
+   * Null is not an optimisation, it is a statement: hazard chevrons and the accent stripe are
+   * painted onto a flat surface, and giving them relief would light them as ridges that are
+   * not there.
+   */
+  readonly normal: THREE.Texture | null;
+  /** How deep the relief was cut, in the units `heightToNormal` takes. Zero means none. */
+  readonly bump: number;
 }
 
-/** What a material is: one painter, and how far a tile of it stretches. */
+/** What a material is: one painter, how far a tile of it stretches, and how deep it is cut. */
 interface MaterialRecipe {
   readonly paint: (ctx: CanvasRenderingContext2D, rng: Rng, base: number) => void;
   readonly worldScale: number;
+  /**
+   * Relief depth, fed to `heightToNormal` as the gradient's multiplier.
+   *
+   * It is in the table rather than a constant because the painters disagree about what their
+   * luminance *means*. A dark line in `brick` is a mortar course that really is recessed, and
+   * a dark band in `hazard` is paint on flat steel. The derivation cannot tell the two apart,
+   * so the author does: 0 for a surface whose pattern is pigment, higher the deeper the real
+   * groove. Tuned by eye against the game, not computed.
+   */
+  readonly bump: number;
 }
 //#endregion
 
@@ -43,27 +64,29 @@ const TEX_SIZE = 256;
  * and this table may read them at module load.
  */
 const RECIPES = {
-  concrete: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.13), worldScale: 2 },
-  concreteDark: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.16), worldScale: 2 },
-  floor: { paint: paintFloor, worldScale: 2 },
-  metal: { paint: paintMetal, worldScale: 1 },
-  hazard: { paint: paintHazard, worldScale: 1 },
-  accent: { paint: paintAccent, worldScale: 1 },
-  rubber: { paint: paintRubber, worldScale: 1 },
+  concrete: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.13), worldScale: 2, bump: 0.6 },
+  concreteDark: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.16), worldScale: 2, bump: 0.6 },
+  floor: { paint: paintFloor, worldScale: 2, bump: 0.5 },
+  metal: { paint: paintMetal, worldScale: 1, bump: 0.35 },
+  // Chevrons are paint on flat steel.
+  hazard: { paint: paintHazard, worldScale: 1, bump: 0 },
+  // A painted stripe, and nothing more.
+  accent: { paint: paintAccent, worldScale: 1, bump: 0 },
+  rubber: { paint: paintRubber, worldScale: 1, bump: 0.5 },
   // 2 m per repeat gives four courses of brick a metre, which reads at running speed.
-  brick: { paint: paintBrick, worldScale: 2 },
-  rust: { paint: paintRust, worldScale: 2.4 },
-  grate: { paint: paintGrate, worldScale: 1 },
+  brick: { paint: paintBrick, worldScale: 2, bump: 1.1 },
+  rust: { paint: paintRust, worldScale: 2.4, bump: 0.7 },
+  grate: { paint: paintGrate, worldScale: 1, bump: 1 },
 
   // ---- M8 -------------------------------------------------------------
   // 3 m per repeat: a desert street is a big flat surface and a 1 m tile on it
   // reads as a chequerboard the moment you sprint down the lane.
-  sand: { paint: paintSand, worldScale: 3 },
-  plaster: { paint: paintPlaster, worldScale: 2.4 },
-  clayTile: { paint: paintClayTile, worldScale: 1.4 },
-  wood: { paint: paintWood, worldScale: 1.6 },
-  asphalt: { paint: paintAsphalt, worldScale: 3 },
-  paintedSteel: { paint: paintPaintedSteel, worldScale: 2.4 },
+  sand: { paint: paintSand, worldScale: 3, bump: 0.45 },
+  plaster: { paint: paintPlaster, worldScale: 2.4, bump: 0.4 },
+  clayTile: { paint: paintClayTile, worldScale: 1.4, bump: 0.9 },
+  wood: { paint: paintWood, worldScale: 1.6, bump: 0.7 },
+  asphalt: { paint: paintAsphalt, worldScale: 3, bump: 0.55 },
+  paintedSteel: { paint: paintPaintedSteel, worldScale: 2.4, bump: 0.3 },
 } satisfies Record<MaterialKey, MaterialRecipe>;
 //#endregion
 
@@ -98,7 +121,10 @@ export class ProceduralTextures {
   }
 
   dispose(): void {
-    for (const profile of this.cache.values()) profile.texture.dispose();
+    for (const profile of this.cache.values()) {
+      profile.texture.dispose();
+      profile.normal?.dispose();
+    }
     this.cache.clear();
   }
   //#endregion
@@ -113,7 +139,12 @@ export class ProceduralTextures {
     const recipe = RECIPES[key];
     recipe.paint(ctx, rng, materialBaseColor(key));
 
-    return { worldScale: recipe.worldScale, texture: this.makeTexture(ctx.canvas) };
+    return {
+      worldScale: recipe.worldScale,
+      bump: recipe.bump,
+      texture: this.makeTexture(ctx.canvas),
+      normal: recipe.bump > 0 ? this.makeNormal(ctx.canvas, recipe.bump) : null,
+    };
   }
 
   /** The tiling, mipmapped, sRGB wrapper every painted tile ends up in. */
@@ -132,7 +163,88 @@ export class ProceduralTextures {
     texture.needsUpdate = true;
     return texture;
   }
+
+  /**
+   * The relief of a painted tile, as a second tile beside it.
+   *
+   * The colour canvas is *copied onto this one* and read back here rather than read where it
+   * was painted. That is deliberate: the painters are pinned by a command log in the test, and
+   * a `getImageData` added to their canvas would change every one of those sixteen checksums
+   * while changing nothing about what the surface looks like.
+   */
+  private makeNormal(colour: HTMLCanvasElement, bump: number): THREE.Texture {
+    const ctx = paintedTile(TEX_SIZE, 'normal maps');
+    ctx.drawImage(colour, 0, 0);
+    const img = ctx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    const relief = new Uint8ClampedArray(img.data.length);
+    heightToNormal(img.data, relief, TEX_SIZE, bump);
+    img.data.set(relief);
+    ctx.putImageData(img, 0, 0);
+
+    const texture = tiledTexture(ctx.canvas, this.maxAnisotropy);
+    // A normal is a direction, not a colour. An sRGB transfer on the way in would bend every
+    // one of them toward the surface and read as relief that flattens as it gets steeper.
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    return texture;
+  }
   //#endregion
+}
+//#endregion
+
+// ===================================== EXPORTED FUNCTIONS ===================================== \\
+//#region Exported Functions
+/**
+ * A tangent-space normal map from the luminance of a painted tile.
+ *
+ * The tile is read as a height field — bright is proud, dark is recessed — which is true of
+ * every painter here that has real relief to describe, because each one draws its grooves by
+ * darkening them: the mortar in `brick`, the grid in `floor`, the slots in `grate`. A painter
+ * whose pattern is pigment rather than depth says so with `bump: 0` and never reaches this.
+ *
+ * **Why the y gradient is not negated and the x one is.** A surface normal from a height field
+ * is `(-dh/du, -dh/dv, 1)`. `u` runs with the canvas's x, so that term is negated as written.
+ * `v` does not: `CanvasTexture` uploads with `flipY`, so the canvas's first row is the top of
+ * the texture and `v` decreases as canvas y increases. `dh/dv` is therefore `-dh/dy`, and the
+ * two negatives leave the y term positive.
+ *
+ * Sampling wraps on both axes. The colour tiles are seamless by construction — `blotches`
+ * redraws across all four edges to keep them that way — and a normal map that did not wrap
+ * would put a lit crease along every tile boundary of every wall in the game.
+ *
+ * `src` and `out` are separate buffers because the pass reads each texel's neighbours; in
+ * place, the first row written would corrupt the second row's gradient.
+ */
+export function heightToNormal(
+  src: Uint8ClampedArray,
+  out: Uint8ClampedArray,
+  size: number,
+  bump: number,
+): void {
+  const height = (x: number, y: number): number => {
+    const p = (((y + size) % size) * size + ((x + size) % size)) * 4;
+    // Rec. 709 luminance, normalised. The painters work in grey, so the weights rarely matter;
+    // they matter for `hazard`-like saturated paint, which is exactly what `bump: 0` excludes.
+    return (0.2126 * (src[p] ?? 0) + 0.7152 * (src[p + 1] ?? 0) + 0.0722 * (src[p + 2] ?? 0)) / 255;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = height(x + 1, y) - height(x - 1, y);
+      const dy = height(x, y + 1) - height(x, y - 1);
+      const nx = -dx * bump;
+      const ny = dy * bump;
+      const inv = 1 / Math.hypot(nx, ny, 1);
+      const p = (y * size + x) * 4;
+      out[p] = nx * inv * 127.5 + 127.5;
+      out[p + 1] = ny * inv * 127.5 + 127.5;
+      out[p + 2] = inv * 127.5 + 127.5;
+      out[p + 3] = 255;
+    }
+  }
 }
 //#endregion
 

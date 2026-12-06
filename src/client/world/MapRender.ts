@@ -558,6 +558,17 @@ function makeMaterial(textures: ProceduralTextures, key: MaterialKey): THREE.Mat
     const trim = TRIM_MATERIALS.has(key);
     return new THREE.MeshLambertMaterial({
         map: profile.texture,
+        /**
+         * The relief half of the same procedural material, or null where the material's
+         * pattern is paint rather than depth.
+         *
+         * Lambert takes a normal map even with no BRDF behind it: the map bends the diffuse
+         * term, and the diffuse term is the whole lighting model here. So a brick wall gets
+         * its mortar courses lit as grooves without any of the cost the comment below is
+         * about, and without a byte of download — the map is derived at boot from the colour
+         * tile that was already being painted.
+         */
+        normalMap: profile.normal,
         vertexColors: true,
         // Lambert keeps the frame budget honest on integrated graphics; the surface
         // interest comes from the procedural maps and the baked AO, not from a BRDF.

@@ -42,8 +42,17 @@ vi.mock('../engine/Renderer', async (importOriginal) => {
  */
 
 const textures = {
-  get: (): { worldScale: number; texture: null } => ({ worldScale: 2, texture: null }),
+  get: (): { worldScale: number; texture: null; normal: null; bump: number } => ({
+    worldScale: 2,
+    texture: null,
+    normal: null,
+    bump: 0,
+  }),
 } as unknown as ProceduralTextures;
+
+/** The same fake, for the one case that needs a material which claims to have relief. */
+const texturesWithRelief = (normal: THREE.Texture): ProceduralTextures =>
+  ({ get: () => ({ worldScale: 2, texture: null, normal, bump: 0.6 }) }) as unknown as ProceduralTextures;
 
 function drain(def: MapDef, quality: Parameters<typeof loadMap>[2] = 'medium'): {
   map: LoadedMap;
@@ -292,6 +301,19 @@ describe('brush meshes', () => {
     expect(material.type).toBe('MeshLambertMaterial');
     expect(material.vertexColors).toBe(true);
     expect(material.dithering).toBe(true);
+  });
+
+  it('hangs the relief map on the material, so a wall is lit with its grooves', () => {
+    const normal = new THREE.Texture();
+    const map = loadMap(findMap('mp_foundry').def, texturesWithRelief(normal), 'medium');
+    const mesh = map.root.children.find((child) => child.name === 'brushes:concrete') as THREE.Mesh;
+    expect((mesh.material as THREE.MeshLambertMaterial).normalMap).toBe(normal);
+  });
+
+  it('leaves the normal map off a material whose pattern is paint', () => {
+    const map = loadMap(findMap('mp_foundry').def, textures, 'medium');
+    const mesh = map.root.children.find((child) => child.name === 'brushes:hazard') as THREE.Mesh;
+    expect((mesh.material as THREE.MeshLambertMaterial).normalMap).toBeNull();
   });
 
   it('pulls only the decorative materials toward the camera in depth', () => {

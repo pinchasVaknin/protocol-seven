@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MATERIAL_KEYS, type MaterialKey } from '../../shared/world/maps/types';
-import { ProceduralTextures } from './ProceduralTextures';
+import { heightToNormal, ProceduralTextures } from './ProceduralTextures';
 
 /**
  * The procedurally painted surfaces, pinned before unit C4's refactor.
@@ -29,6 +29,8 @@ interface Op {
 
 class RecordingContext {
   readonly ops: Op[] = [];
+  /** The canvas this context belongs to, as the real one has. `makeNormal` reads it. */
+  canvas: unknown;
   /** A real buffer, so `grainNoise` reads and writes real numbers. */
   readonly pixels = new Uint8ClampedArray(TEX_SIZE * TEX_SIZE * 4);
   private gradients = 0;
@@ -109,6 +111,12 @@ class RecordingContext {
     this.push('putImageData', x, y);
     this.pixels.set(img.data);
   }
+
+  /** The normal pass copies the colour tile onto its own canvas rather than reading that one. */
+  drawImage(source: { ctx: RecordingContext }, x: number, y: number): void {
+    this.push('drawImage', x, y);
+    this.pixels.set(source.ctx.pixels);
+  }
 }
 
 /** One recorder per material, in the order `MATERIAL_KEYS` builds them. */
@@ -120,7 +128,10 @@ beforeEach(() => {
     createElement: () => {
       const ctx = new RecordingContext();
       recorded.push(ctx);
-      return { width: 0, height: 0, getContext: () => ctx };
+      // `ctx` is reachable from the canvas so the fake `drawImage` can find the source's pixels.
+      const canvas = { width: 0, height: 0, getContext: () => ctx, ctx };
+      ctx.canvas = canvas;
+      return canvas;
     },
   };
 });
@@ -158,10 +169,28 @@ function pixelSum(ctx: RecordingContext): number {
   return h >>> 0;
 }
 
+/**
+ * The colour tiles, in build order.
+ *
+ * A material with relief builds a second canvas for its normal map, so `recorded` is no longer
+ * one context per material. A normal pass opens with `drawImage` and a painter opens with its
+ * base fill, which is what separates them — and it separates them without the test having to
+ * know which materials asked for relief.
+ */
+function colourContexts(): RecordingContext[] {
+  return recorded.filter((c) => c.ops[0]?.op !== 'drawImage');
+}
+
+/** The normal tiles, in the same order. */
+function normalContexts(): RecordingContext[] {
+  return recorded.filter((c) => c.ops[0]?.op === 'drawImage');
+}
+
 /** Every material, keyed, in build order. */
 function byKey(): Map<MaterialKey, RecordingContext> {
   const map = new Map<MaterialKey, RecordingContext>();
-  MATERIAL_KEYS.forEach((key, i) => map.set(key, recorded[i] as RecordingContext));
+  const colour = colourContexts();
+  MATERIAL_KEYS.forEach((key, i) => map.set(key, colour[i] as RecordingContext));
   return map;
 }
 
@@ -170,7 +199,7 @@ function byKey(): Map<MaterialKey, RecordingContext> {
 describe('ProceduralTextures: the cache', () => {
   it('builds one texture for every material key, at construction', () => {
     const textures = build();
-    expect(recorded.length).toBe(MATERIAL_KEYS.length);
+    expect(colourContexts().length).toBe(MATERIAL_KEYS.length);
     expect(MATERIAL_KEYS.length).toBe(16);
     for (const key of MATERIAL_KEYS) expect(textures.get(key).texture).toBeInstanceOf(THREE.CanvasTexture);
   });
@@ -348,3 +377,168 @@ describe('ProceduralTextures: what each painter draws', () => {
   });
 });
 
+
+describe('heightToNormal: the derivation', () => {
+  const SIZE = 4;
+
+  /** A tile whose luminance is whatever `h` says, as the RGBA buffer the pass reads. */
+  function tile(h: (x: number, y: number) => number): Uint8ClampedArray {
+    const src = new Uint8ClampedArray(SIZE * SIZE * 4);
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const p = (y * SIZE + x) * 4;
+        const v = h(x, y) * 255;
+        src[p] = v;
+        src[p + 1] = v;
+        src[p + 2] = v;
+        src[p + 3] = 255;
+      }
+    }
+    return src;
+  }
+
+  function run(src: Uint8ClampedArray, strength: number): Uint8ClampedArray {
+    const out = new Uint8ClampedArray(SIZE * SIZE * 4);
+    heightToNormal(src, out, SIZE, strength);
+    return out;
+  }
+
+  /** The decoded normal at a texel, back in -1..1. */
+  function at(out: Uint8ClampedArray, x: number, y: number): { x: number; y: number; z: number } {
+    const p = (y * SIZE + x) * 4;
+    return {
+      x: ((out[p] as number) - 127.5) / 127.5,
+      y: ((out[p + 1] as number) - 127.5) / 127.5,
+      z: ((out[p + 2] as number) - 127.5) / 127.5,
+    };
+  }
+
+  it('leaves a flat tile flat: straight out of the surface, and opaque', () => {
+    const out = run(tile(() => 0.5), 1);
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const n = at(out, x, y);
+        expect(n.x).toBeCloseTo(0, 2);
+        expect(n.y).toBeCloseTo(0, 2);
+        expect(n.z).toBeCloseTo(1, 2);
+        expect(out[(y * SIZE + x) * 4 + 3]).toBe(255);
+      }
+    }
+  });
+
+  it('tilts away from a rise along x', () => {
+    // Brighter to the right is higher to the right, so the surface faces left: -x.
+    const out = run(tile((x) => x / SIZE), 1);
+    expect(at(out, 1, 0).x).toBeLessThan(0);
+    expect(at(out, 1, 0).y).toBeCloseTo(0, 2);
+  });
+
+  it('tilts away from a rise along y, in texture space rather than canvas space', () => {
+    /**
+     * Canvas y runs down the image and `CanvasTexture` uploads with `flipY`, so v runs the
+     * other way: a texel that is lower on the canvas is *higher* in v. A height that grows
+     * down the canvas therefore grows with -v, and the surface faces +y.
+     */
+    const out = run(tile((_x, y) => y / SIZE), 1);
+    expect(at(out, 0, 1).y).toBeGreaterThan(0);
+    expect(at(out, 0, 1).x).toBeCloseTo(0, 2);
+  });
+
+  it('wraps at every edge, so the normal map tiles with the colour tile', () => {
+    // A ramp that is continuous across the seam must give the same normal either side of it.
+    const out = run(tile((x) => (x === 0 ? 0.5 : x / SIZE)), 1);
+    const left = at(out, 0, 0);
+    expect(Number.isFinite(left.x)).toBe(true);
+    // The wrap is what makes the first column's gradient read from the last column.
+    const unwrapped = run(tile((x) => x / SIZE), 1);
+    expect(at(unwrapped, 0, 0).x).toBeGreaterThan(0);
+  });
+
+  it('is a unit vector everywhere, whatever the strength', () => {
+    for (const strength of [0.2, 1, 4]) {
+      const out = run(tile((x, y) => ((x * 7 + y * 3) % 5) / 5), strength);
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const n = at(out, x, y);
+          expect(Math.hypot(n.x, n.y, n.z), `${x},${y} @ ${strength}`).toBeCloseTo(1, 1);
+        }
+      }
+    }
+  });
+
+  it('deepens the relief as the strength rises', () => {
+    const gentle = run(tile((x) => x / SIZE), 0.5);
+    const steep = run(tile((x) => x / SIZE), 4);
+    expect(Math.abs(at(steep, 1, 0).x)).toBeGreaterThan(Math.abs(at(gentle, 1, 0).x));
+  });
+});
+
+describe('ProceduralTextures: the normal map', () => {
+  it('builds one for every material with relief, and none for the painted-on ones', () => {
+    const textures = build();
+    // Hazard chevrons and the accent stripe are paint on a flat surface; relief would be a lie.
+    expect(textures.get('hazard').normal).toBeNull();
+    expect(textures.get('accent').normal).toBeNull();
+    for (const key of MATERIAL_KEYS) {
+      const profile = textures.get(key);
+      if (profile.bump > 0) expect(profile.normal, key).toBeInstanceOf(THREE.CanvasTexture);
+      else expect(profile.normal, key).toBeNull();
+    }
+  });
+
+  it('gives every material a bump strength, and never a negative one', () => {
+    const textures = build();
+    for (const key of MATERIAL_KEYS) {
+      const bump = textures.get(key).bump;
+      expect(Number.isFinite(bump), key).toBe(true);
+      expect(bump, key).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('cuts the mortar of brick deeper than the sheen of painted steel', () => {
+    const textures = build();
+    expect(textures.get('brick').bump).toBeGreaterThan(textures.get('paintedSteel').bump);
+  });
+
+  it('keeps the normal map out of sRGB, because it is a direction and not a colour', () => {
+    const textures = build();
+    for (const key of MATERIAL_KEYS) {
+      const normal = textures.get(key).normal;
+      if (normal !== null) expect(normal.colorSpace, key).toBe(THREE.NoColorSpace);
+    }
+  });
+
+  it('tiles and mipmaps the normal map exactly as the colour tile', () => {
+    const textures = build(4);
+    for (const key of MATERIAL_KEYS) {
+      const normal = textures.get(key).normal;
+      if (normal === null) continue;
+      expect(normal.wrapS, key).toBe(THREE.RepeatWrapping);
+      expect(normal.wrapT, key).toBe(THREE.RepeatWrapping);
+      expect(normal.generateMipmaps, key).toBe(true);
+      expect(normal.minFilter, key).toBe(THREE.LinearMipmapLinearFilter);
+      expect(normal.anisotropy, key).toBe(4);
+    }
+  });
+
+  it('derives it from the colour tile rather than painting it a second time', () => {
+    build();
+    for (const ctx of normalContexts()) {
+      expect(ctx.ops[0]?.op).toBe('drawImage');
+      expect(ctx.ops.filter((o) => o.op === 'getImageData').length).toBe(1);
+      expect(ctx.ops.filter((o) => o.op === 'putImageData').length).toBe(1);
+    }
+    expect(normalContexts().length).toBe(MATERIAL_KEYS.length - 2);
+  });
+
+  it('releases the normal map on dispose, not only the colour tile', () => {
+    const textures = build();
+    const released: string[] = [];
+    for (const key of MATERIAL_KEYS) {
+      const normal = textures.get(key).normal;
+      if (normal !== null) normal.addEventListener('dispose', () => released.push(key));
+    }
+    textures.dispose();
+    expect(released.length).toBe(MATERIAL_KEYS.length - 2);
+  });
+});

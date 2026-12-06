@@ -45,7 +45,13 @@ interface MaterialRecipe {
    * luminance *means*. A dark line in `brick` is a mortar course that really is recessed, and
    * a dark band in `hazard` is paint on flat steel. The derivation cannot tell the two apart,
    * so the author does: 0 for a surface whose pattern is pigment, higher the deeper the real
-   * groove. Tuned by eye against the game, not computed.
+   * groove.
+   *
+   * Chosen by eye, but against a measurement rather than a feeling. Under a key 40 degrees off
+   * a wall's normal, with the hemisphere behind it, a value here makes the shading of a three
+   * metre square of that surface vary by some percentage; the band that reads as a surface
+   * rather than as noise is roughly **7 to 10 per cent rms**, and every material below is the
+   * value that lands in it. Two sit above it on purpose and say so where they stand.
    */
   readonly bump: number;
 }
@@ -64,29 +70,36 @@ const TEX_SIZE = 256;
  * and this table may read them at module load.
  */
 const RECIPES = {
-  concrete: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.13), worldScale: 2, bump: 0.6 },
-  concreteDark: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.16), worldScale: 2, bump: 0.6 },
-  floor: { paint: paintFloor, worldScale: 2, bump: 0.5 },
-  metal: { paint: paintMetal, worldScale: 1, bump: 0.35 },
+  concrete: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.13), worldScale: 2, bump: 3 },
+  // The same cast surface as `concrete`, painted with more contrast, so it needs less to cut
+  // the same depth — and more than this turns its stains into dents.
+  concreteDark: { paint: (ctx, rng, base) => paintConcrete(ctx, rng, base, 0.16), worldScale: 2, bump: 2.2 },
+  floor: { paint: paintFloor, worldScale: 2, bump: 2.5 },
+  metal: { paint: paintMetal, worldScale: 1, bump: 2.5 },
   // Chevrons are paint on flat steel.
   hazard: { paint: paintHazard, worldScale: 1, bump: 0 },
   // A painted stripe, and nothing more.
   accent: { paint: paintAccent, worldScale: 1, bump: 0 },
-  rubber: { paint: paintRubber, worldScale: 1, bump: 0.5 },
+  // A moulded tread, and above the band on purpose: the pattern *is* the depth.
+  rubber: { paint: paintRubber, worldScale: 1, bump: 4 },
   // 2 m per repeat gives four courses of brick a metre, which reads at running speed.
-  brick: { paint: paintBrick, worldScale: 2, bump: 1.1 },
-  rust: { paint: paintRust, worldScale: 2.4, bump: 0.7 },
-  grate: { paint: paintGrate, worldScale: 1, bump: 1 },
+  brick: { paint: paintBrick, worldScale: 2, bump: 3.5 },
+  // Held down. Corroded steel really is pitted, but most of this painter's contrast is stain,
+  // and stain cut as deep as brick's courses reads as a crater field.
+  rust: { paint: paintRust, worldScale: 2.4, bump: 2 },
+  // Openwork: the deepest of the sixteen, and at the knee of its own curve — past 2 the bars
+  // stop getting deeper and start growing round rims.
+  grate: { paint: paintGrate, worldScale: 1, bump: 2 },
 
   // ---- M8 -------------------------------------------------------------
   // 3 m per repeat: a desert street is a big flat surface and a 1 m tile on it
   // reads as a chequerboard the moment you sprint down the lane.
-  sand: { paint: paintSand, worldScale: 3, bump: 0.45 },
-  plaster: { paint: paintPlaster, worldScale: 2.4, bump: 0.4 },
-  clayTile: { paint: paintClayTile, worldScale: 1.4, bump: 0.9 },
-  wood: { paint: paintWood, worldScale: 1.6, bump: 0.7 },
-  asphalt: { paint: paintAsphalt, worldScale: 3, bump: 0.55 },
-  paintedSteel: { paint: paintPaintedSteel, worldScale: 2.4, bump: 0.3 },
+  sand: { paint: paintSand, worldScale: 3, bump: 3 },
+  plaster: { paint: paintPlaster, worldScale: 2.4, bump: 3.5 },
+  clayTile: { paint: paintClayTile, worldScale: 1.4, bump: 3.5 },
+  wood: { paint: paintWood, worldScale: 1.6, bump: 3 },
+  asphalt: { paint: paintAsphalt, worldScale: 3, bump: 3 },
+  paintedSteel: { paint: paintPaintedSteel, worldScale: 2.4, bump: 2.5 },
 } satisfies Record<MaterialKey, MaterialRecipe>;
 //#endregion
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CHEAT_CODE_MAX } from '../../shared/cheats/Cheats';
 import { defaultSettings } from '../../shared/meta/SaveData';
-import { DEFAULT_MODE_ID } from '../../shared/modes/ModeRegistry';
+import { DEFAULT_MODE_ID, MAPS } from '../../shared/modes/ModeRegistry';
 import { Profile } from '../meta/Profile';
 import { Menus, type MenuSelection } from './Menus';
 import { FakeElement, installFakeDom, type FakeDom } from './testing/dom';
@@ -483,7 +483,7 @@ describe('the testbed rule', () => {
     it('forces the Shooting Range when the greybox is picked', () => {
         const r = rig();
         r.menus.show('PLAY');
-        click(findAll(r.layer, 'ps-card')[3]!);
+        click(findAll(r.layer, 'ps-card')[MAPS.length - 1]!);
         expect(r.selection.mapId).toBe('mp_testbed');
         expect(r.selection.modeId).toBe('RANGE');
         expect(summary(r)).toEqual(['TESTBED', 'SHOOTING RANGE', '\u2014']);
@@ -494,7 +494,7 @@ describe('the testbed rule', () => {
         r.menus.show('PLAY');
         click(findAll(r.layer, 'ps-opt')[2]!);
         expect(r.selection.modeId).toBe('KC');
-        click(findAll(r.layer, 'ps-card')[3]!);
+        click(findAll(r.layer, 'ps-card')[MAPS.length - 1]!);
         expect(r.selection.modeId).toBe('RANGE');
         click(findAll(r.layer, 'ps-card')[0]!);
         expect(r.selection.modeId).toBe('KC');

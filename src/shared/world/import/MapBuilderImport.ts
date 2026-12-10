@@ -75,6 +75,13 @@ type Json = Record<string, unknown>;
 //#region Constants
 export const BUILDER_SCHEMA = 'protocol-seven-map-v2';
 
+/**
+ * Where the studio's model files are served from in the game. The studio serves its own folder
+ * at `/models/`, which the game already uses for weapons, props and bots; a map's models live
+ * under their own prefix so the two can never collide.
+ */
+export const STUDIO_MODEL_ROOT = '/models/studio';
+
 /** The studio author's own four materials and the game materials that carry their pictures. */
 export const STUDIO_MATERIAL_MAP: Readonly<Record<string, MaterialKey>> = {
   u_qurk6l: 'grass',
@@ -355,7 +362,7 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
           noFile++;
           return;
         }
-        out.models.push({ url, position, rotationDeg: rot, scale });
+        out.models.push({ url: gameModelUrl(url), position, rotationDeg: rot, scale });
         return;
       }
       case 'spawn_alpha':
@@ -393,6 +400,11 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
   const ids = out.objectives.map((o) => o.id);
   if (new Set(ids).size !== ids.length) errors.push(`two objectives share a label (${ids.join(', ')}); give each flag and bomb site its own.`);
   return out;
+}
+
+/** `/models/props/x.glb` in the studio is `/models/studio/props/x.glb` in the game. */
+export function gameModelUrl(studioUrl: string): string {
+  return studioUrl.startsWith('/models/') ? STUDIO_MODEL_ROOT + studioUrl.slice('/models'.length) : studioUrl;
 }
 
 function round3(n: number): number {

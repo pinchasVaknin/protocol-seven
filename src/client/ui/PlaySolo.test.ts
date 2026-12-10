@@ -259,14 +259,14 @@ describe('the maps strip', () => {
     it('marks the chosen card, and only it', () => {
         const r = paint('mp_depot');
         const cards = findAll(r.root, 'ps-card');
-        expect(cards.map((c) => c.classList.contains('is-on'))).toEqual([false, false, true, false]);
-        expect(cards.map((c) => c.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false']);
+        expect(cards.map((c) => c.classList.contains('is-on'))).toEqual(MAPS.map((m) => m.id === 'mp_depot'));
+        expect(cards.map((c) => c.getAttribute('aria-selected'))).toEqual(MAPS.map((m) => String(m.id === 'mp_depot')));
     });
 
     it('badges the greybox card and no other', () => {
         const r = paint();
         const cards = findAll(r.root, 'ps-card');
-        expect(cards.map((c) => c.classList.contains('ps-card--testbed'))).toEqual([false, false, false, true]);
+        expect(cards.map((c) => c.classList.contains('ps-card--testbed'))).toEqual(MAPS.map((m) => m.testbed));
         expect(findAll(r.root, 'ps-card__badge')).toHaveLength(1);
     });
 
@@ -284,7 +284,7 @@ describe('the maps strip', () => {
 
     it('offers the greybox from the strip as well as from the plate', () => {
         const r = paint();
-        click(findAll(r.root, 'ps-card')[3]!);
+        click(findAll(r.root, 'ps-card')[MAPS.indexOf(TESTBED)]!);
         expect(r.calls.maps).toEqual([TESTBED.id]);
         expect(r.calls.launches).toEqual([]);
     });

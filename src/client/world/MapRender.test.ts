@@ -130,6 +130,7 @@ describe('loadMap', () => {
         "mp_foundry draws=38 tris=84104 chunks=39 children=43",
         "mp_dunes draws=32 tris=102320 chunks=33 children=35",
         "mp_depot draws=42 tris=150856 chunks=43 children=51",
+        "mp_map1 draws=14 tris=92456 chunks=15 children=17",
         "mp_testbed draws=17 tris=34504 chunks=18 children=20",
       ]
     `);
@@ -196,6 +197,7 @@ describe('buildMapChunked progress', () => {
         "mp_foundry :: brushes:concreteDark brushes:floor brushes:brick brushes:concrete brushes:grate brushes:rust brushes:hazard brushes:accent prop:container:0 prop:container:1 prop:container:2 prop:container:3 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:machine:0 prop:machine:1 prop:machine:2 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:girder:0 prop:girder:1 prop:girder:2 prop:barrier:0 prop:barrier:1 prop:ladle:0 prop:ladle:1 prop:ladle:2 prop:ladle:3 prop:lightBox:0 prop:lightBox:1 lights sky",
         "mp_dunes :: brushes:sand brushes:plaster brushes:clayTile brushes:wood brushes:accent prop:sandbags:0 prop:sandbags:1 prop:sandbags:2 prop:palm:0 prop:palm:1 prop:palm:2 prop:palm:3 prop:palm:4 prop:stall:0 prop:stall:1 prop:stall:2 prop:stall:3 prop:stall:4 prop:crate:0 prop:crate:1 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:well:0 prop:well:1 prop:well:2 prop:well:3 prop:well:4 prop:well:5 prop:well:6 lights sky",
         "mp_depot :: brushes:asphalt brushes:concreteDark brushes:paintedSteel brushes:metal brushes:concrete brushes:hazard brushes:grate brushes:accent prop:forklift:0 prop:forklift:1 prop:forklift:2 prop:forklift:3 prop:forklift:4 prop:pallets:0 prop:pallets:1 prop:pallets:2 prop:pallets:3 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:girder:0 prop:girder:1 prop:girder:2 prop:containerBlue:0 prop:containerBlue:1 prop:containerBlue:2 prop:containerBlue:3 prop:containerBlue:4 prop:lightMast:0 prop:lightMast:1 prop:lightMast:2 prop:lightMast:3 prop:lightMast:4 lights sky",
+        "mp_map1 :: brushes:dirt brushes:pavers brushes:ashlar brushes:grass brushes:metal brushes:hazard brushes:accent brushes:clayTile brushes:wood brushes:rust brushes:concreteDark brushes:concrete brushes:sand lights sky",
         "mp_testbed :: brushes:floor brushes:concrete brushes:hazard brushes:accent brushes:concreteDark brushes:metal prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:barrier:0 prop:barrier:1 prop:pillar:0 prop:pillar:1 prop:lightBox:0 prop:lightBox:1 lights sky",
       ]
     `);

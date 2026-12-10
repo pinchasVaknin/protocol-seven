@@ -35,6 +35,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import * as THREE from 'three';
+import { MapModels } from './world/MapModels';
 import { MODELLED_PROP_SHAPES, PropModels, STATION_SHAPE } from './world/PropModels';
 import type { SchedulerConfig } from '../shared/ai/AiScheduler';
 import type { BotDifficulty, PerceptionConfig, TierTable } from '../shared/ai/DifficultyTiers';
@@ -276,6 +277,8 @@ export class MatchWorld {
    * boxes that are still what a player walks into.
    */
   private readonly propModels = new PropModels();
+  /** The scenery an imported map places from model files, drawn as instances. */
+  private readonly mapModels = new MapModels();
 
   /** The connection, or null in single-player (M10). */
   readonly net: NetSession | null;
@@ -309,6 +312,7 @@ export class MatchWorld {
 
     this.particulate = this.createParticulate(map);
     this.preloadStationModel(map);
+    if ((map.def.models?.length ?? 0) > 0) void this.mapModels.load(map.root, map.def);
     map.collision.configure(deps.movementConfig.maxSlopeDeg, deps.movementConfig.collisionSkin);
 
     const player = this.createPlayer(deps, map);
@@ -448,6 +452,7 @@ export class MatchWorld {
 
     this.deps.scene.remove(this.map.root);
     this.propModels.dispose();
+    this.mapModels.dispose();
     this.particulate?.dispose();
     this.map.dispose();
 

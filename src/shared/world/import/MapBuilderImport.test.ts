@@ -112,7 +112,7 @@ describe('importBuilderMap', () => {
   it('prefers the baked model and warns about placeholders', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));
-    expect(r.def.models?.map((m) => m.url)).toEqual(['/models/props/plants/Tree.glb', '/models/baked/x.glb']);
+    expect(r.def.models?.map((m) => m.url)).toEqual(['/models/studio/props/plants/Tree.glb', '/models/studio/baked/x.glb']);
     expect(r.report.warnings.join(' ')).toMatch(/1 objects of type "container_blue"/);
   });
 

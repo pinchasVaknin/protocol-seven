@@ -26,9 +26,9 @@ const OUT_DIR = path.join(ROOT, 'public/maps');
 function registered() {
   const dir = path.join(ROOT, 'src/shared/world/maps');
   const out = [];
-  for (const file of ['foundry.ts', 'dunes.ts', 'depot.ts', 'greybox.ts']) {
+  for (const file of ['foundry.ts', 'dunes.ts', 'depot.ts', 'studio/map1.ts', 'greybox.ts']) {
     const source = readFileSync(path.join(dir, file), 'utf8');
-    const m = /^\s*id: '([a-z_]+)',/m.exec(source);
+    const m = /^\s*id: '([a-z_0-9]+)',/m.exec(source) ?? /id: '([a-z_0-9]+)' }\)/.exec(source);
     if (m !== null) out.push(m[1]);
   }
   return out;

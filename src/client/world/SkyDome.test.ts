@@ -231,6 +231,7 @@ describe('SkyDome over the shipped maps', () => {
         "mp_foundry 272b33 0f1730 falloff=0.85 sun=-0.3813,0.8228,-0.4214 disc=1.25 skyline=1 profile=512",
         "mp_dunes c9ae83 5f8fc4 falloff=0.62 sun=-0.2004,0.9416,-0.2705 disc=1.5 skyline=1 profile=512",
         "mp_depot 2c3444 0d1424 falloff=1.45 sun=0.2998,0.8794,0.3698 disc=0.9 skyline=1 profile=512",
+        "mp_map1 c9ae83 5f8fc4 falloff=0.62 sun=-0.2004,0.9416,-0.2705 disc=1.5 skyline=0 profile=none",
         "mp_testbed 1b2028 2c3d5c falloff=1 sun=-0.4197,0.7995,-0.4297 disc=1.1 skyline=0 profile=none",
       ]
     `);

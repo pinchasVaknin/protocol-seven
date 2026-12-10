@@ -18,6 +18,7 @@ import type { MapDef } from '../world/maps/types';
 import { DEPOT_MAP } from '../world/maps/depot';
 import { DUNES_MAP } from '../world/maps/dunes';
 import { FOUNDRY_MAP } from '../world/maps/foundry';
+import { MAP1 } from '../world/maps/studio/map1';
 import { GREYBOX_MAP } from '../world/maps/greybox';
 import { ScoreSystem } from '../combat/ScoreSystem';
 import { createGameBus } from '../core/Events';
@@ -264,6 +265,19 @@ export const MAPS: readonly MapEntry[] = [
     def: DEPOT_MAP,
     teamSize: 5,
     tierMix: ['HARDENED', 'REGULAR', 'VETERAN', 'REGULAR', 'HARDENED', 'RECRUIT', 'REGULAR', 'VETERAN'],
+    targetRange: false,
+    testbed: false,
+  },
+  {
+    id: MAP1.id,
+    name: MAP1.name,
+    blurb: 'Walled town · fountain square · three flags',
+    tagline: 'WALLED TOWN // FOUNTAIN SQUARE',
+    tags: ['MIXED RANGE', 'MEDIUM SIZE', 'DENSE COVER'],
+    picture: '/maps/mp_map1.jpg',
+    def: MAP1,
+    teamSize: 5,
+    tierMix: ['REGULAR', 'HARDENED', 'RECRUIT', 'REGULAR', 'VETERAN', 'HARDENED', 'REGULAR', 'RECRUIT'],
     targetRange: false,
     testbed: false,
   },

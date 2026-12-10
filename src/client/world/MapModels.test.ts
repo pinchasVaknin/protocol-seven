@@ -1,0 +1,101 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import type { ModelDef } from '../../shared/world/maps/types';
+import { buildInstances, groupByUrl, normaliseScene, placementMatrix, templateOf } from './MapModels';
+
+/**
+ * The studio's arithmetic, held here so a model placed in the game lands where it was placed in
+ * the editor. The studio's own functions are the reference: `normalizeLoadedModel` and the
+ * wrapper's position, ZXY rotation and scale.
+ */
+
+function placement(over: Partial<ModelDef> = {}): ModelDef {
+  return {
+    url: '/models/studio/a.glb',
+    position: { x: 0, y: 0, z: 0 },
+    rotationDeg: { x: 0, y: 0, z: 0 },
+    scale: { x: 1, y: 1, z: 1 },
+    ...over,
+  };
+}
+
+function boxScene(w: number, h: number, d: number, at: [number, number, number] = [0, 0, 0]): THREE.Group {
+  const scene = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x336699 }));
+  mesh.position.set(...at);
+  scene.add(mesh);
+  return scene;
+}
+
+describe('normaliseScene', () => {
+  it('stands the model on y = 0, centred on its footprint, leaving a normal size alone', () => {
+    const scene = boxScene(2, 3, 4, [10, 7, -5]);
+    normaliseScene(scene);
+    const box = new THREE.Box3().setFromObject(scene);
+    expect(box.min.y).toBeCloseTo(0, 6);
+    expect((box.min.x + box.max.x) / 2).toBeCloseTo(0, 6);
+    expect((box.min.z + box.max.z) / 2).toBeCloseTo(0, 6);
+    expect(box.max.y - box.min.y).toBeCloseTo(3, 6);
+  });
+
+  it('brings a giant and a speck to four metres on the longest side', () => {
+    const giant = boxScene(60, 2, 2);
+    normaliseScene(giant);
+    expect(new THREE.Box3().setFromObject(giant).getSize(new THREE.Vector3()).x).toBeCloseTo(4, 6);
+
+    const speck = boxScene(0.1, 0.05, 0.05);
+    normaliseScene(speck);
+    expect(new THREE.Box3().setFromObject(speck).getSize(new THREE.Vector3()).x).toBeCloseTo(4, 6);
+  });
+});
+
+describe('placementMatrix', () => {
+  it('scales, then turns in the game order, then moves', () => {
+    const m = placementMatrix(placement({ position: { x: 5, y: 1, z: -2 }, rotationDeg: { x: 0, y: 90, z: 0 }, scale: { x: 2, y: 2, z: 2 } }));
+    // A point one metre along local +x, scaled to two, turned a quarter about Y (x -> -z), then moved.
+    const p = new THREE.Vector3(1, 0, 0).applyMatrix4(m);
+    expect(p.x).toBeCloseTo(5, 6);
+    expect(p.y).toBeCloseTo(1, 6);
+    expect(p.z).toBeCloseTo(-4, 6);
+  });
+
+  it('composes pitch and yaw in Z X Y order, as the studio does', () => {
+    const m = placementMatrix(placement({ rotationDeg: { x: 30, y: 45, z: 10 } }));
+    const expected = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(30), THREE.MathUtils.degToRad(45), THREE.MathUtils.degToRad(10), 'ZXY'));
+    for (let i = 0; i < 16; i++) expect(m.elements[i]).toBeCloseTo(expected.elements[i] as number, 6);
+  });
+});
+
+describe('instancing', () => {
+  it('groups placements by file, keeping their order', () => {
+    const groups = groupByUrl([placement({ url: 'a' }), placement({ url: 'b' }), placement({ url: 'a', position: { x: 1, y: 0, z: 0 } })]);
+    expect([...groups.keys()]).toEqual(['a', 'b']);
+    expect(groups.get('a')).toHaveLength(2);
+  });
+
+  it('draws every placement of a file as one instanced mesh', () => {
+    const template = templateOf(boxScene(1, 1, 1));
+    const meshes = buildInstances(template, [placement(), placement({ position: { x: 3, y: 0, z: 0 } }), placement({ position: { x: 6, y: 0, z: 0 } })]);
+    expect(meshes).toHaveLength(1);
+    expect(meshes[0]?.count).toBe(3);
+  });
+
+  it('puts an instance where the placement says, with the model standing on its own floor', () => {
+    const template = templateOf(boxScene(2, 2, 2, [0, 5, 0]));
+    const [mesh] = buildInstances(template, [placement({ position: { x: 10, y: 1, z: 4 } })]);
+    const m = new THREE.Matrix4();
+    mesh?.getMatrixAt(0, m);
+    // The box's centre sits 1 m up on its normalised floor, so in the world it is 1 + 1 high.
+    const centre = new THREE.Vector3(0, 0, 0).applyMatrix4(m);
+    expect(centre.x).toBeCloseTo(10, 6);
+    expect(centre.y).toBeCloseTo(2, 6);
+    expect(centre.z).toBeCloseTo(4, 6);
+  });
+
+  it('turns a PBR material into the game\'s Lambert and keeps its colour', () => {
+    const template = templateOf(boxScene(1, 1, 1));
+    const material = template.meshes[0]?.material as THREE.MeshLambertMaterial;
+    expect(material.isMeshLambertMaterial).toBe(true);
+    expect(material.color.getHex()).toBe(0x336699);
+  });
+});

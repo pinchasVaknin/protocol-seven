@@ -101,6 +101,8 @@ export class CollisionWorld {
   private skin = 0.005;
 
   private readonly candidates = new Int32Array(CANDIDATE_CAP);
+  /** True only inside `moveProjectile`: see-through boxes are skipped. */
+  private projectileMode = false;
   private readonly contact = makeContact();
   private readonly best = makeContact();
 
@@ -191,6 +193,29 @@ export class CollisionWorld {
       out.y += sy;
       out.z += sz;
       this.resolve(out, radius, height);
+    }
+  }
+
+  /**
+   * `moveCapsule` for a thrown object: the same sweep, except that boxes only a walker feels
+   * (windows) are not in the way. A grenade lobbed through a window is the point.
+   */
+  moveProjectile(
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    radius: number,
+    height: number,
+    out: MoveOutput,
+  ): void {
+    this.projectileMode = true;
+    try {
+      this.moveCapsule(x, y, z, dx, dy, dz, radius, height, out);
+    } finally {
+      this.projectileMode = false;
     }
   }
 
@@ -308,6 +333,19 @@ export class CollisionWorld {
     const pad = radius + this.skin + 0.01;
     this.hash.beginQuery();
     this.broadphaseTests++;
+    const n = this.queryCandidates(x, y, z, pad, height);
+    if (!this.projectileMode) return n;
+    // A thrown object goes through a window, which a walker does not.
+    let kept = 0;
+    for (let k = 0; k < n; k++) {
+      const idx = this.candidates[k] ?? -1;
+      if (idx >= 0 && this.colliders.seeThrough[idx] === 1) continue;
+      this.candidates[kept++] = idx;
+    }
+    return kept;
+  }
+
+  private queryCandidates(x: number, y: number, z: number, pad: number, height: number): number {
     return this.hash.queryAabb(
       x - pad,
       y - this.skin - 0.01,

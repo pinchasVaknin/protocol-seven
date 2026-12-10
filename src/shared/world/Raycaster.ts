@@ -197,6 +197,8 @@ export class Raycaster {
       const idx = hash.itemAt(k);
       // `claim` de-duplicates colliders that straddle several cells.
       if (idx < 0 || !hash.claim(idx)) continue;
+      // A window: stops a walker, not a round, a look or anything else that travels as a ray.
+      if (this.colliders.seeThrough[idx] === 1) continue;
       this.tests++;
       const hit = rayBox(
         this.colliders,

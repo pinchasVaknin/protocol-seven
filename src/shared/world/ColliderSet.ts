@@ -31,6 +31,8 @@ export class ColliderSet {
   readonly aabb: Float32Array;
   readonly axisAligned: Uint8Array;
   readonly material: Uint8Array;
+  /** 1 for a box only a walker feels: rays and thrown objects go through (a window). */
+  readonly seeThrough: Uint8Array;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -43,6 +45,7 @@ export class ColliderSet {
     this.aabb = new Float32Array(capacity * 6);
     this.axisAligned = new Uint8Array(capacity);
     this.material = new Uint8Array(capacity);
+    this.seeThrough = new Uint8Array(capacity);
   }
   //#endregion
 
@@ -59,6 +62,7 @@ export class ColliderSet {
     rotationX: number,
     rotationZ: number,
     material: MaterialKey,
+    seeThrough = false,
   ): number {
     if (this.count >= this.capacity) {
       throw new Error(`ColliderSet full at ${this.capacity}; raise the capacity in MapLoader.`);
@@ -80,6 +84,7 @@ export class ColliderSet {
     const aligned = rotationY === 0 && rotationX === 0 && rotationZ === 0;
     this.axisAligned[i] = aligned ? 1 : 0;
     this.material[i] = materialIndex(material);
+    this.seeThrough[i] = seeThrough ? 1 : 0;
 
     writeBasis(rotationY, rotationX, rotationZ, this.basis, b9);
     const x0 = this.basis[b9] ?? 0;

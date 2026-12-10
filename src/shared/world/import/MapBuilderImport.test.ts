@@ -95,6 +95,22 @@ describe('importBuilderMap', () => {
     expect(r.def.brushes.slice(0, 4).map((b) => b.layer)).toEqual([undefined, undefined, 3, 8]);
   });
 
+  it('marks a hitbox that lets bullets and sight through as see-through, and only that', () => {
+    const raw = fixture();
+    (raw['hitboxes'] as Record<string, unknown>[]).push({
+      id: 'win', tag: 'wall', solid: true, bulletBlock: false, sightBlock: false, material: 'concrete',
+      boxes: [{ material: 'concrete', center: [9, 2, 9], size: [2, 1, 0.1], rotationDeg: [0, 0, 0] }],
+    }, {
+      id: 'half', tag: 'wall', solid: true, bulletBlock: false, sightBlock: true, material: 'concrete',
+      boxes: [{ material: 'concrete', center: [-9, 2, 9], size: [2, 1, 0.1], rotationDeg: [0, 0, 0] }],
+    });
+    const r = importBuilderMap(raw, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const hidden = r.def.brushes.filter((b) => b.hidden === true);
+    expect(hidden.filter((b) => b.seeThrough === true)).toHaveLength(1);
+    expect(hidden.find((b) => b.seeThrough === true)?.position.x).toBe(9);
+  });
+
   it('reads the game points straight from the file', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));

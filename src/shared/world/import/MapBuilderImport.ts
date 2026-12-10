@@ -303,6 +303,8 @@ function readHitboxes(raw: unknown, material: MaterialLookup, warnings: string[]
       return;
     }
     if (tag === 'door') doors++;
+    // A hitbox the studio lets bullets and sight through is a window: it stops a walker only.
+    const seeThrough = h['bulletBlock'] === false && h['sightBlock'] === false;
     const boxes = h['boxes'];
     if (!Array.isArray(boxes) || boxes.length === 0) {
       errors.push(`hitbox ${i} has no boxes.`);
@@ -319,13 +321,14 @@ function readHitboxes(raw: unknown, material: MaterialLookup, warnings: string[]
         continue;
       }
       if (mat === null) continue;
-      const key = [center.x, center.y, center.z, size.x, size.y, size.z, rot.x, rot.y, rot.z].map((n) => n.toFixed(3)).join('|');
+      const key = `${seeThrough ? 's' : 'w'}|` + [center.x, center.y, center.z, size.x, size.y, size.z, rot.x, rot.y, rot.z].map((n) => n.toFixed(3)).join('|');
       if (seen.has(key)) {
         duplicates++;
         continue;
       }
       seen.add(key);
       const brush: Brush = { position: center, size, rotationY: rot.y * DEG, material: mat, hidden: true, shadows: false };
+      if (seeThrough) brush.seeThrough = true;
       if (rot.x !== 0) brush.rotationX = rot.x * DEG;
       if (rot.z !== 0) brush.rotationZ = rot.z * DEG;
       out.push(brush);

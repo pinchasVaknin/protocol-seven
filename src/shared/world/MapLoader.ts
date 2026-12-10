@@ -118,6 +118,7 @@ function addBrushColliders(colliders: ColliderSet, def: MapDef): void {
       brush.rotationX ?? 0,
       brush.rotationZ ?? 0,
       brush.material,
+      brush.seeThrough === true,
     );
   }
 }

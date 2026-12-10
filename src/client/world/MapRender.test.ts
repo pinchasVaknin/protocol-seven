@@ -130,7 +130,7 @@ describe('loadMap', () => {
         "mp_foundry draws=38 tris=84104 chunks=39 children=43",
         "mp_dunes draws=32 tris=102320 chunks=33 children=35",
         "mp_depot draws=42 tris=150856 chunks=43 children=51",
-        "mp_map1 draws=26 tris=92456 chunks=27 children=29",
+        "mp_map1 draws=26 tris=92440 chunks=27 children=29",
         "mp_testbed draws=17 tris=34504 chunks=18 children=20",
       ]
     `);

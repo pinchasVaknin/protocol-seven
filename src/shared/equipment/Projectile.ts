@@ -307,7 +307,7 @@ export class ProjectilePool {
     const speedIn = Math.hypot(p.vx, p.vy, p.vz);
 
     // The sphere is a capsule of height 2r; `moveCapsule` takes feet, so subtract r.
-    world.moveCapsule(p.x, p.y - r, p.z, p.vx * DT, p.vy * DT, p.vz * DT, r, r * 2, this.move);
+    world.moveProjectile(p.x, p.y - r, p.z, p.vx * DT, p.vy * DT, p.vz * DT, r, r * 2, this.move);
     p.x = this.move.x;
     p.y = this.move.y + r;
     p.z = this.move.z;
@@ -403,7 +403,7 @@ export function previewTrajectory(
     dvy *= decay;
     dvz *= decay;
 
-    world.moveCapsule(cx, cy - r, cz, dvx * DT, dvy * DT, dvz * DT, r, r * 2, move);
+    world.moveProjectile(cx, cy - r, cz, dvx * DT, dvy * DT, dvz * DT, r, r * 2, move);
     cx = move.x;
     cy = move.y + r;
     cz = move.z;

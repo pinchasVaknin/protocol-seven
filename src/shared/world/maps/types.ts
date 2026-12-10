@@ -62,6 +62,14 @@ export interface Brush {
    * mesh, so nothing about collision, ambient occlusion or the navmesh changes.
    */
   layer?: number;
+  /**
+   * A box that stops a walker and nothing else (2026-12-10). Default false.
+   *
+   * A window: a player cannot climb through it, but a round, a line of sight and a thrown
+   * grenade all go through. The studio calls it a hitbox with bullets and sight not blocked.
+   * Only a `hidden` brush carries it — a drawn surface that bullets ignored would be a lie.
+   */
+  seeThrough?: boolean;
 }
 
 /**

@@ -31,6 +31,9 @@ import {
  *   is not drawn. Boxes that are identical to one already taken are dropped.
  * - `objects` of type `custom_model` become `models`, drawn from their file with no collision.
  * - the game points become spawns, objectives and supply points, from `radius` and `label`.
+ *   A spawn faces the middle of the map: the studio shows a spawn as a disc with no front, so
+ *   its rotation is never something the author chose, and a player born facing a wall is worse
+ *   than one born facing the fight.
  * - `environment` becomes the lights and the ambient block, exactly.
  */
 
@@ -143,7 +146,7 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     brushes: all,
     props: objects.props,
     models: objects.models,
-    spawns: objects.spawns,
+    spawns: objects.spawns.map((s) => ({ ...s, facingYaw: yawToward(s.position, navBounds) })),
     lights: environment.lights,
     ambient: environment.ambient,
     coverPoints: [],
@@ -196,6 +199,13 @@ function readTriple(v: unknown): Vec3Lit | null {
   const y = num(v[1]);
   const z = num(v[2]);
   return x === null || y === null || z === null ? null : { x, y, z };
+}
+
+/** The yaw that looks from `from` at the middle of the bounds. Forward at yaw is (-sin, -cos). */
+export function yawToward(from: { x: number; z: number }, bounds: MapDef['navBounds']): number {
+  const dx = (bounds.min.x + bounds.max.x) / 2 - from.x;
+  const dz = (bounds.min.z + bounds.max.z) / 2 - from.z;
+  return Math.atan2(-dx, -dz);
 }
 
 function readBox(v: unknown): MapDef['navBounds'] | null {

@@ -1,3 +1,4 @@
+import { simCos, simSin } from '../../core/SimMath';
 import { describe, expect, it } from 'vitest';
 import { importBuilderMap, BUILDER_SCHEMA } from './MapBuilderImport';
 import { loadMapCollision } from '../MapLoader';
@@ -87,7 +88,14 @@ describe('importBuilderMap', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));
     expect(r.def.spawns.map((s) => s.team)).toEqual(['A', 'B']);
-    expect(r.def.spawns[0]?.facingYaw).toBeCloseTo(Math.PI / 2, 6);
+    // Every spawn looks at the middle of the map, whatever rotation the studio wrote.
+    for (const s of r.def.spawns) {
+      const mid = { x: (r.def.navBounds.min.x + r.def.navBounds.max.x) / 2, z: (r.def.navBounds.min.z + r.def.navBounds.max.z) / 2 };
+      const toMid = Math.hypot(mid.x - s.position.x, mid.z - s.position.z);
+      if (toMid < 0.01) continue;
+      expect(-simSin(s.facingYaw)).toBeCloseTo((mid.x - s.position.x) / toMid, 6);
+      expect(-simCos(s.facingYaw)).toBeCloseTo((mid.z - s.position.z) / toMid, 6);
+    }
     expect(r.def.objectives.map((o) => `${o.kind}:${o.label}:${o.radius}`)).toEqual([
       'flag:A:4',
       'flag:B:4',

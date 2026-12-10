@@ -75,6 +75,12 @@ const MATERIAL_BASE_COLOR: Readonly<Record<MaterialKey, number>> = {
   asphalt: 0x474b53,
 
   paintedSteel: 0x2f4a4f,
+
+  // -- the studio's four: the average colour of their image tiles, as the studio records it --
+  grass: 0x4e6a2c,
+  dirt: 0x7b6348,
+  pavers: 0x6c665d,
+  ashlar: 0x8a8477,
 };
 //#endregion
 

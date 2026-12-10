@@ -341,6 +341,10 @@ vi.mock('./engine/ProceduralTextures', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     ProceduralTextures: class {
         readonly anisotropy = 4;
+        /** The four studio materials' pictures are a network fetch; nothing here needs them. */
+        loadImages(): Promise<void> {
+            return Promise.resolve();
+        }
         dispose(): void {}
     },
 }));

@@ -9,6 +9,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import * as THREE from 'three';
+import { logger } from '../../shared/core/Log';
 import { Rng } from '../../shared/core/Rng';
 import { paintedTile, tiledTexture } from './CanvasTile';
 import { MATERIAL_KEYS, type MaterialKey } from '../../shared/world/maps/types';
@@ -54,12 +55,16 @@ interface MaterialRecipe {
    * value that lands in it. Two sit above it on purpose and say so where they stand.
    */
   readonly bump: number;
+  /** Set on a material painted from image files: the file name it loads, without extension. */
+  readonly image?: string;
 }
 //#endregion
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
 const TEX_SIZE = 256;
+
+const log = logger('ProceduralTextures');
 
 /**
  * Every material, as a painter and a repeat length.
@@ -100,6 +105,12 @@ const RECIPES = {
   wood: { paint: paintWood, worldScale: 1.6, bump: 3 },
   asphalt: { paint: paintAsphalt, worldScale: 3, bump: 3 },
   paintedSteel: { paint: paintPaintedSteel, worldScale: 2.4, bump: 2.5 },
+  // The studio's four. Each starts as a flat tile of its base colour with a flat relief map, and
+  // `loadImages` swaps the author's pictures in; `bump` is 1 only so a relief map exists to swap.
+  grass: { paint: paintFlat, worldScale: 2, bump: 1, image: 'grass' },
+  dirt: { paint: paintFlat, worldScale: 3, bump: 1, image: 'dirt' },
+  pavers: { paint: paintFlat, worldScale: 1.5, bump: 1, image: 'pavers' },
+  ashlar: { paint: paintFlat, worldScale: 2.5, bump: 1, image: 'ashlar' },
 } satisfies Record<MaterialKey, MaterialRecipe>;
 //#endregion
 
@@ -131,6 +142,44 @@ export class ProceduralTextures {
     const found = this.cache.get(key);
     if (found === undefined) throw new Error(`No procedural material for "${key}"`);
     return found;
+  }
+
+  /**
+   * Swaps the author's pictures into the materials that have them.
+   *
+   * The only place a material costs a download, and it is eight small files for four materials.
+   * The textures already exist and are already on every material built from them, so nothing has
+   * to wait for this: each tile shows its base colour until its picture arrives, then updates in
+   * place. A file that fails to load leaves the base colour and says so once.
+   */
+  loadImages(baseUrl = '/materials/'): Promise<void> {
+    const loader = new THREE.ImageLoader();
+    const load = (url: string): Promise<HTMLImageElement | null> =>
+      new Promise((resolve) => {
+        loader.load(url, resolve, undefined, () => {
+          log.warn(`material image ${url} did not load; its base colour stays.`);
+          resolve(null);
+        });
+      });
+    const jobs: Promise<void>[] = [];
+    for (const key of MATERIAL_KEYS) {
+      const image = (RECIPES[key] as MaterialRecipe).image;
+      if (image === undefined) continue;
+      const profile = this.get(key);
+      jobs.push(
+        Promise.all([load(`${baseUrl}${image}.png`), load(`${baseUrl}${image}_n.png`)]).then(([colour, normal]) => {
+          if (colour !== null) {
+            profile.texture.image = colour;
+            profile.texture.needsUpdate = true;
+          }
+          if (normal !== null && profile.normal !== null) {
+            profile.normal.image = normal;
+            profile.normal.needsUpdate = true;
+          }
+        }),
+      );
+    }
+    return Promise.all(jobs).then(() => undefined);
   }
 
   dispose(): void {
@@ -210,6 +259,11 @@ export class ProceduralTextures {
 
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
 //#region Exported Functions
+/** True for a material painted from image files rather than by a painter. */
+export function isImageBacked(key: MaterialKey): boolean {
+  return (RECIPES[key] as MaterialRecipe).image !== undefined;
+}
+
 /**
  * A tangent-space normal map from the luminance of a painted tile.
  *
@@ -492,6 +546,11 @@ function paintGrate(ctx: CanvasRenderingContext2D, rng: Rng, base: number): void
  * bands at different frequencies and a slight angle keep the pattern from resolving
  * into stripes.
  */
+/** A flat tile of the base colour: what an image-backed material is until its picture loads. */
+function paintFlat(ctx: CanvasRenderingContext2D, _rng: Rng, base: number): void {
+  fill(ctx, base);
+}
+
 function paintSand(ctx: CanvasRenderingContext2D, rng: Rng, base: number): void {
   fill(ctx, base);
   blotches(ctx, rng, 20, 30, 96, 0.05);

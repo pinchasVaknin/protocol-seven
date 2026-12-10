@@ -366,6 +366,8 @@ export class Game {
     // The same fact for the DOM: the front end's 1920x1080 frame scales to this window (M15, A1).
     applyFrameScale(uiHost, viewport.width, viewport.height);
     this.textures = new ProceduralTextures(this.renderer.three);
+    // The studio's four materials are pictures, not painters; they fill in as the files arrive.
+    void this.textures.loadImages();
     this.backdrop = this.createBackdrop();
     // Warm one representative bundle while BOOT/MENU are visible. Other skins load only when
     // an actor receives them, so a match does not reserve the whole cosmetic catalogue on the

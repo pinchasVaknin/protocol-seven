@@ -32,12 +32,16 @@ describe('MATERIAL_KEYS', () => {
       'wood',
       'asphalt',
       'paintedSteel',
+      'grass',
+      'dirt',
+      'pavers',
+      'ashlar',
     ]);
   });
 
-  it('holds sixteen keys, none of them repeated', () => {
-    expect(MATERIAL_KEYS).toHaveLength(16);
-    expect(new Set(MATERIAL_KEYS).size).toBe(16);
+  it('holds twenty keys, none of them repeated', () => {
+    expect(MATERIAL_KEYS).toHaveLength(20);
+    expect(new Set(MATERIAL_KEYS).size).toBe(20);
   });
 
   it('keeps the first ten in their pre-M8 positions, which is what append-only means', () => {

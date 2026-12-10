@@ -45,6 +45,33 @@ export interface Brush {
   shadows?: boolean;
   /** Metres per texture repeat, overriding the material default. */
   uvScale?: number;
+  /**
+   * A box that collides and is **not drawn** (2026-12-10). Default false.
+   *
+   * The same idea as `PropPart.hidden`, for a brush: an imported map draws its scenery from
+   * models and holds it up with hitbox boxes, and those boxes are the silhouette, not the
+   * picture. Setting it on a non-solid brush would be a box that does neither, and the
+   * importer never writes that.
+   */
+  hidden?: boolean;
+}
+
+/**
+ * A model drawn from a file at a placement, with no collision of its own (2026-12-10).
+ *
+ * What a map built in the studio uses for scenery: a fence module, a tree, a house. The shape
+ * that stops a player is a set of `hidden` brushes beside it, so a placement here is purely a
+ * picture. Placements of the same `url` are instanced by the renderer.
+ *
+ * `rotationDeg` is Euler XYZ degrees in the studio's order (the game's basis order, Z X Y),
+ * `scale` is per axis. Both are exactly what the studio wrote.
+ */
+export interface ModelDef {
+  /** Served path of the GLB, e.g. `/models/props/plants/Tree_Cypress_Mid.glb`. */
+  url: string;
+  position: Vec3Lit;
+  rotationDeg: Vec3Lit;
+  scale: Vec3Lit;
 }
 
 /** One box of an authored prop shape, in the prop's local space. */
@@ -285,6 +312,12 @@ export interface ObjectiveDef {
   radius: number;
   /** One or two characters, drawn on the minimap and the objective debug panel. */
   label: string;
+  /**
+   * Metres the flag's pole and banner are drawn above `position`, which stays on the ground.
+   * The capture circle and the occupancy test use `position`; only the picture is lifted, for a
+   * flag that stands on something (a fountain) while the fight is around it. Absent means 0.
+   */
+  markerHeight?: number;
 }
 
 /**
@@ -353,6 +386,8 @@ export interface MapDef {
   name: string;
   brushes: Brush[];
   props: PropDef[];
+  /** Scenery drawn from model files; see `ModelDef`. Absent means none. */
+  models?: readonly ModelDef[];
   spawns: SpawnZone[];
   lights: LightDef[];
   ambient: AmbientDef;
@@ -450,6 +485,13 @@ export const MATERIAL_KEYS = [
   'wood',
   'asphalt',
   'paintedSteel',
+  // The studio's four (2026-12-10): ground and masonry for the first map built there. Unlike the
+  // sixteen above, these are painted from image files (`public/materials/<key>.png` and
+  // `<key>_n.png`), so that a map looks in the game as it did when it was authored.
+  'grass',
+  'dirt',
+  'pavers',
+  'ashlar',
 ] as const;
 //#endregion
 

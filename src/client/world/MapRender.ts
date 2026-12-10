@@ -292,6 +292,8 @@ function groupBrushesByMaterial(def: MapDef, textures: ProceduralTextures): Map<
     const byMaterial = new Map<MaterialKey, BoxSpec[]>();
     const basisScratch = new Float32Array(9);
     for (const brush of def.brushes) {
+        // A hidden brush is a collider the picture does not include (imported maps).
+        if (brush.hidden === true) continue;
         const basis = new Float32Array(9);
         writeBasis(brush.rotationY, brush.rotationX ?? 0, brush.rotationZ ?? 0, basisScratch);
         basis.set(basisScratch);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MATERIAL_KEYS, type MaterialKey } from '../../shared/world/maps/types';
 import { surfaceOf } from '../../shared/world/maps/materials';
 import { materialBaseColor } from '../../shared/world/maps/albedo';
-import { ProceduralTextures } from '../engine/ProceduralTextures';
+import { isImageBacked, ProceduralTextures } from '../engine/ProceduralTextures';
 
 /**
  * The material tiles page: the sixteen procedural surfaces, as files.
@@ -33,7 +33,7 @@ const renderer = new THREE.WebGLRenderer({ canvas });
 const textures = new ProceduralTextures(renderer);
 
 const note = document.createElement('div');
-note.textContent = `${MATERIAL_KEYS.length} materials painted. Driven by scripts/export-material-tiles.mjs.`;
+note.textContent = `${MATERIAL_KEYS.filter((key) => !isImageBacked(key)).length} materials painted. Driven by scripts/export-material-tiles.mjs.`;
 note.style.padding = '12px';
 document.body.appendChild(note);
 
@@ -76,4 +76,6 @@ declare global {
   }
 }
 
-window.__materialTiles = { keys: MATERIAL_KEYS, tile };
+// The studio's own four are pictures it already has; exporting their flat placeholders would hand
+// it a worse copy of each under the same names.
+window.__materialTiles = { keys: MATERIAL_KEYS.filter((key) => !isImageBacked(key)), tile };

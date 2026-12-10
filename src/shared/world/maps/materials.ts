@@ -247,6 +247,61 @@ const SURFACES: Readonly<Record<MaterialKey, MaterialSurface>> = {
    * not cover, and a player crossing an open street on Dunes is genuinely harder to hear
    * than one crossing Foundry's steel floor.
    */
+  // The studio's four. Chosen by what each is made of, against the sixteen above: turf and packed
+  // earth stop less than concrete and sound softer (grass the most so, like sand), paving is
+  // concrete in a different pattern, and cut stone is a little dearer than poured concrete.
+  grass: {
+    penetrationDensity: 0.38,
+    impactColor: 0x7d8a52,
+    impactSpark: 0.0,
+    decalStrength: 0.4,
+    decalRadius: 0.05,
+    impactFreq: 560,
+    impactQ: 0.5,
+    impactDecay: 0.06,
+    stepFreq: 640,
+    stepQ: 0.55,
+    stepLevel: 0.5,
+  },
+  dirt: {
+    penetrationDensity: 0.55,
+    impactColor: 0x9a8062,
+    impactSpark: 0.0,
+    decalStrength: 0.5,
+    decalRadius: 0.048,
+    impactFreq: 760,
+    impactQ: 0.6,
+    impactDecay: 0.07,
+    stepFreq: 820,
+    stepQ: 0.65,
+    stepLevel: 0.62,
+  },
+  pavers: {
+    penetrationDensity: 1.0,
+    impactColor: 0xb0aa9c,
+    impactSpark: 0.0,
+    decalStrength: 0.8,
+    decalRadius: 0.04,
+    impactFreq: 1700,
+    impactQ: 1.1,
+    impactDecay: 0.1,
+    stepFreq: 1450,
+    stepQ: 0.9,
+    stepLevel: 1.0,
+  },
+  ashlar: {
+    penetrationDensity: 1.2,
+    impactColor: 0xa39d8f,
+    impactSpark: 0.0,
+    decalStrength: 0.72,
+    decalRadius: 0.041,
+    impactFreq: 1500,
+    impactQ: 1.2,
+    impactDecay: 0.11,
+    stepFreq: 1350,
+    stepQ: 0.9,
+    stepLevel: 1.0,
+  },
   sand: {
     penetrationDensity: 0.42,
     impactColor: 0xd8bd90,

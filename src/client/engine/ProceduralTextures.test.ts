@@ -22,6 +22,10 @@ import { heightToNormal, ProceduralTextures } from './ProceduralTextures';
 
 const TEX_SIZE = 256;
 
+/** The studio's four, painted from image files. They have no painter to pin, so the pins skip them. */
+const IMAGE_BACKED: readonly string[] = ['grass', 'dirt', 'pavers', 'ashlar'];
+const isPainted = (key: string): boolean => !IMAGE_BACKED.includes(key);
+
 interface Op {
   readonly op: string;
   readonly args: readonly unknown[];
@@ -200,7 +204,7 @@ describe('ProceduralTextures: the cache', () => {
   it('builds one texture for every material key, at construction', () => {
     const textures = build();
     expect(colourContexts().length).toBe(MATERIAL_KEYS.length);
-    expect(MATERIAL_KEYS.length).toBe(16);
+    expect(MATERIAL_KEYS.length).toBe(20);
     for (const key of MATERIAL_KEYS) expect(textures.get(key).texture).toBeInstanceOf(THREE.CanvasTexture);
   });
 
@@ -265,6 +269,10 @@ describe('ProceduralTextures: the world scale of each material', () => {
       wood: 1.6,
       asphalt: 3,
       paintedSteel: 2.4,
+      grass: 2,
+      dirt: 3,
+      pavers: 1.5,
+      ashlar: 2.5,
     });
   });
 
@@ -281,7 +289,7 @@ describe('ProceduralTextures: what each painter draws', () => {
   it('issues the same command sequence for every material', () => {
     build();
     const sums: Record<string, number> = {};
-    for (const [key, ctx] of byKey()) sums[key] = commandSum(ctx);
+    for (const [key, ctx] of byKey()) if (isPainted(key)) sums[key] = commandSum(ctx);
     expect(sums).toEqual({
       concrete: 1557248668,
       concreteDark: 1688359592,
@@ -305,7 +313,7 @@ describe('ProceduralTextures: what each painter draws', () => {
   it('leaves the same value noise in the pixels for every material', () => {
     build();
     const sums: Record<string, number> = {};
-    for (const [key, ctx] of byKey()) sums[key] = pixelSum(ctx);
+    for (const [key, ctx] of byKey()) if (isPainted(key)) sums[key] = pixelSum(ctx);
     expect(sums).toEqual({
       concrete: 3332657458,
       concreteDark: 4145139013,
@@ -371,8 +379,18 @@ describe('ProceduralTextures: what each painter draws', () => {
   it('runs the value noise exactly once per material', () => {
     build();
     for (const [key, ctx] of byKey()) {
+      if (!isPainted(key)) continue;
       expect(ctx.ops.filter((o) => o.op === 'getImageData').length, key).toBe(1);
       expect(ctx.ops.filter((o) => o.op === 'putImageData').length, key).toBe(1);
+    }
+  });
+
+  it('starts an image-backed material as a flat tile with a relief slot to fill', () => {
+    const textures = build();
+    for (const key of IMAGE_BACKED) {
+      const profile = textures.get(key as MaterialKey);
+      expect(profile.texture, key).toBeInstanceOf(THREE.CanvasTexture);
+      expect(profile.normal, key).not.toBeNull();
     }
   });
 });

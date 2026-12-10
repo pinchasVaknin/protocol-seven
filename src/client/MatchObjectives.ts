@@ -384,12 +384,19 @@ export class MatchObjectives extends Disposable {
     });
     this.disposables.push(bannerMat, ringMat, progressMat);
 
-    if (withPole) group.add(this.buildPole());
+    // A flag standing on something (an imported map's fountain) is drawn `markerHeight` above the
+    // rings, which stay on the floor: the circle is where you capture, the flag is what you see.
+    const lift = zone.def.markerHeight ?? 0;
+    if (withPole) {
+      const pole = this.buildPole();
+      pole.position.y += lift;
+      group.add(pole);
+    }
 
     const bannerGeo = new THREE.PlaneGeometry(0.95, 0.62);
     this.disposables.push(bannerGeo);
     const banner = new THREE.Mesh(bannerGeo, bannerMat);
-    banner.position.set(0.5, withPole ? POLE_HEIGHT - 0.55 : 1.6, 0);
+    banner.position.set(0.5, (withPole ? POLE_HEIGHT - 0.55 : 1.6) + lift, 0);
     group.add(banner);
 
     // 1 cm off the floor, never coplanar with it — the same rule M1 used for lane markers.

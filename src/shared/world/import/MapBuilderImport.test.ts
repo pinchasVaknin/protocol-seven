@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'vitest';
+import { importBuilderMap, BUILDER_SCHEMA } from './MapBuilderImport';
+import { loadMapCollision } from '../MapLoader';
+
+const ENVIRONMENT = {
+  fog: { color: '#c9ae83', near: 72, far: 210 },
+  hemisphere: { skyColor: '#d6e2f2', groundColor: '#b08c58', intensity: 1.5 },
+  sky: { zenith: '#5f8fc4', falloff: 0.62, disc: { color: '#fff6e0', sizeDeg: 2.2, glowDeg: 26, intensity: 1.5 } },
+  sun: { color: '#fff1d4', intensity: 3.1, direction: { x: 0.2, y: -0.94, z: 0.27 } },
+};
+
+function object(type: string, position: number[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id: `o_${type}`, name: type, type, position, rotationDeg: [0, 90, 0], scale: [1, 1, 1], hitboxIds: [], ...extra };
+}
+
+function fixture(): Record<string, unknown> {
+  return {
+    schema: BUILDER_SCHEMA,
+    mapId: 'map_1',
+    mapName: 'Test',
+    navBounds: { min: { x: -30, y: -4, z: -30 }, max: { x: 30, y: 12, z: 30 } },
+    environment: ENVIRONMENT,
+    brushes: [
+      { name: 'floor', position: { x: 0, y: -0.5, z: 0 }, size: { x: 58, y: 1, z: 58 }, rotationY: 0, material: 'concrete' },
+      { name: 'ramp', position: { x: 5, y: 1, z: 5 }, size: { x: 4, y: 0.3, z: 6 }, rotationY: 0.5, rotationX: 0.3, material: 'u_grass', solid: false },
+    ],
+    objects: [
+      object('spawn_alpha', [-20, 0, 0]),
+      object('spawn_bravo', [20, 0, 0]),
+      object('flag', [0, 0, -10], { radius: 4, label: 'A' }),
+      object('flag', [0, 0, 10], { radius: 4, label: 'B' }),
+      object('bomb_zone', [-10, 0, 10], { radius: 5, label: 'A' }),
+      object('bomb_zone', [10, 0, -10], { radius: 5, label: 'B' }),
+      object('supply_point', [-5, 0, 5], { radius: 2.5, label: '' }),
+      object('custom_model', [3, 0, 3], { modelUrl: '/models/props/plants/Tree.glb', scale: [2, 2, 2] }),
+      object('custom_model', [4, 0, 3], { modelUrl: '/models/x.glb', bakedUrl: '/models/baked/x.glb' }),
+      object('container_blue', [0, 0, 0]),
+    ],
+    hitboxes: [
+      { id: 'h1', tag: 'wall', solid: true, material: 'concrete', boxes: [{ material: 'concrete', center: [1, 1, 1], size: [2, 2, 2], rotationDeg: [0, 90, 0] }] },
+      { id: 'h2', tag: 'wall', solid: true, material: 'concrete', boxes: [{ material: 'concrete', center: [1, 1, 1], size: [2, 2, 2], rotationDeg: [0, 90, 0] }] },
+      { id: 'h3', tag: 'ramp', solid: true, material: 'concrete', boxes: [{ material: 'concrete', center: [8, 1, 1], size: [2, 0.3, 4], rotationDeg: [20, 0, 0] }] },
+      { id: 'h4', tag: 'trigger', solid: false, material: 'concrete', boxes: [{ material: 'concrete', center: [0, 1, 0], size: [1, 1, 1], rotationDeg: [0, 0, 0] }] },
+    ],
+  };
+}
+
+const OPTIONS = { id: 'mp_test', materialMap: { u_grass: 'sand' } as const };
+
+describe('importBuilderMap', () => {
+  it('imports a complete map and reports what it did', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.def.id).toBe('mp_test');
+    expect(r.def.name).toBe('Test');
+    expect(r.report.stats).toMatchObject({ spawnsA: 1, spawnsB: 1, flags: 2, bombsites: 2, supplyPoints: 1, models: 2, distinctModels: 2 });
+  });
+
+  it('maps the studio materials by default', () => {
+    const map = fixture();
+    (map['brushes'] as Record<string, unknown>[]).push({ position: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, rotationY: 0, material: 'u_qurk6l' });
+    const r = importBuilderMap(map, { id: 'mp_test', materialMap: { u_grass: 'sand' } });
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.brushes.some((b) => b.material === 'grass')).toBe(true);
+  });
+
+  it('maps the studio material and keeps a non-solid brush non-solid', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const ramp = r.def.brushes.find((b) => b.rotationX !== undefined && b.hidden !== true);
+    expect(ramp).toMatchObject({ material: 'sand', solid: false, rotationX: 0.3 });
+  });
+
+  it('turns each hitbox box into a hidden, colliding brush in radians and merges repeats', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const hidden = r.def.brushes.filter((b) => b.hidden === true);
+    expect(hidden).toHaveLength(2); // h1 + h3; h2 repeats h1, h4 is a trigger
+    expect(hidden[0]?.rotationY).toBeCloseTo(Math.PI / 2, 6);
+    expect(hidden[1]?.rotationX).toBeCloseTo((20 * Math.PI) / 180, 6);
+    expect(r.report.warnings.join(' ')).toMatch(/identical hitbox boxes were merged/);
+    expect(r.report.warnings.join(' ')).toMatch(/trigger hitboxes/);
+  });
+
+  it('reads the game points straight from the file', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.spawns.map((s) => s.team)).toEqual(['A', 'B']);
+    expect(r.def.spawns[0]?.facingYaw).toBeCloseTo(Math.PI / 2, 6);
+    expect(r.def.objectives.map((o) => `${o.kind}:${o.label}:${o.radius}`)).toEqual([
+      'flag:A:4',
+      'flag:B:4',
+      'bombsite:A:5',
+      'bombsite:B:5',
+    ]);
+    expect(r.def.supply).toEqual([{ id: 'supply_1', position: { x: -5, y: 0, z: 5 }, rotationY: Math.PI / 2, radius: 2.5 }]);
+    expect(r.def.props.map((p) => p.shape)).toEqual(['ammoCrate']);
+  });
+
+  it('puts the capture circle on the ground and lifts only the flag', () => {
+    const map = fixture();
+    (map['objects'] as Record<string, unknown>[]).push(object('flag', [0, 4.5, 0], { radius: 7.5, label: 'C', groundY: 0.2 }));
+    const r = importBuilderMap(map, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const c = r.def.objectives.find((o) => o.label === 'C');
+    expect(c?.position.y).toBe(0.2);
+    expect(c?.markerHeight).toBeCloseTo(4.3, 6);
+    expect(r.def.objectives.find((o) => o.label === 'A')?.markerHeight).toBeUndefined();
+  });
+
+  it('prefers the baked model and warns about placeholders', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.models?.map((m) => m.url)).toEqual(['/models/props/plants/Tree.glb', '/models/baked/x.glb']);
+    expect(r.report.warnings.join(' ')).toMatch(/1 objects of type "container_blue"/);
+  });
+
+  it('builds the lights and ambient from the environment, nothing invented', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.ambient).toMatchObject({ fogColor: 0xc9ae83, fogNear: 72, fogFar: 210, skyColor: 0xd6e2f2 });
+    expect(r.def.ambient.sky.zenith).toBe(0x5f8fc4);
+    const sun = r.def.lights.find((l) => l.kind === 'directional');
+    expect(sun).toMatchObject({ intensity: 3.1, castShadow: true, shadowExtent: 43 });
+  });
+
+  it('loads as collision through the ordinary map loader', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const loaded = loadMapCollision(r.def);
+    expect(loaded.stats.colliders).toBeGreaterThan(2);
+  });
+
+  it('lists every problem at once instead of the first', () => {
+    const bad = fixture();
+    delete bad['environment'];
+    bad['objects'] = [object('spawn_alpha', [0, 0, 0])];
+    const r = importBuilderMap(bad, { id: 'mp_test' });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    const all = r.errors.join('\n');
+    expect(all).toMatch(/material "u_grass" has no game material/);
+    expect(all).toMatch(/no Spawn Bravo/);
+    expect(all).toMatch(/no environment block/);
+  });
+
+  it('rejects the wrong schema and a bad id without throwing', () => {
+    expect(importBuilderMap({ schema: 'nope' }, OPTIONS).ok).toBe(false);
+    expect(importBuilderMap(fixture(), { id: 'Bad Id' }).ok).toBe(false);
+    expect(importBuilderMap(null, OPTIONS).ok).toBe(false);
+  });
+});

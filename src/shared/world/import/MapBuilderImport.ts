@@ -1,5 +1,6 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
+import { simCos, simSin } from '../../core/SimMath';
 import { addSupplyPoint } from '../maps/build';
 import {
   MATERIAL_KEYS,
@@ -201,6 +202,33 @@ function readTriple(v: unknown): Vec3Lit | null {
   return x === null || y === null || z === null ? null : { x, y, z };
 }
 
+/**
+ * The studio's rotation, as the three angles the game's colliders want (radians in, radians out).
+ *
+ * The studio composes a box's rotation as R = Rz·Rx·Ry (three.js order 'ZXY'). `writeBasis`, which
+ * the game's colliders and its mesher both use, builds R = Ry·Rx·Rz — its comment says the other
+ * order, and the two agree only when at most one angle is non-zero. A tilted stair is exactly the
+ * case where they do not: handed over unchanged it collided in a different pose from the one
+ * the author placed and saw. So the same rotation matrix is rebuilt in the studio's order and the
+ * angles that produce it in the game's order are read back off it.
+ */
+export function toGameRotation(rx: number, ry: number, rz: number): { x: number; y: number; z: number } {
+  if (rx === 0 && rz === 0) return { x: 0, y: ry, z: 0 };
+  const cx = simCos(rx), sx = simSin(rx), cy = simCos(ry), sy = simSin(ry), cz = simCos(rz), sz = simSin(rz);
+  // R = Rz * Rx * Ry, row-major.
+  const m11 = cz * cy - sz * sx * sy;
+  const m13 = cz * sy + sz * sx * cy;
+  const m21 = sz * cy + cz * sx * sy;
+  const m22 = cz * cx;
+  const m23 = sz * sy - cz * sx * cy;
+  const m31 = -cx * sy;
+  const m33 = cx * cy;
+  // Read R = Ry * Rx * Rz back off it (three.js 'YXZ').
+  const x = Math.asin(-Math.max(-1, Math.min(1, m23)));
+  if (Math.abs(m23) < 0.9999999) return { x, y: Math.atan2(m13, m33), z: Math.atan2(m21, m22) };
+  return { x, y: Math.atan2(-m31, m11), z: 0 };
+}
+
 /** The yaw that looks from `from` at the middle of the bounds. Forward at yaw is (-sin, -cos). */
 export function yawToward(from: { x: number; z: number }, bounds: MapDef['navBounds']): number {
   const dx = (bounds.min.x + bounds.max.x) / 2 - from.x;
@@ -259,11 +287,10 @@ function readBrushes(raw: unknown, material: MaterialLookup, errors: string[]): 
       return;
     }
     if (mat === null) return; // already counted by the resolver
-    const brush: Brush = { position, size, rotationY, material: mat };
-    const rx = num(b['rotationX']);
-    const rz = num(b['rotationZ']);
-    if (rx !== null && rx !== 0) brush.rotationX = rx;
-    if (rz !== null && rz !== 0) brush.rotationZ = rz;
+    const rotation = toGameRotation(num(b['rotationX']) ?? 0, rotationY, num(b['rotationZ']) ?? 0);
+    const brush: Brush = { position, size, rotationY: rotation.y, material: mat };
+    if (rotation.x !== 0) brush.rotationX = rotation.x;
+    if (rotation.z !== 0) brush.rotationZ = rotation.z;
     if (b['solid'] === false) brush.solid = false;
     if (b['shadows'] === false) brush.shadows = false;
     const layer = num(b['layer']);
@@ -327,10 +354,11 @@ function readHitboxes(raw: unknown, material: MaterialLookup, warnings: string[]
         continue;
       }
       seen.add(key);
-      const brush: Brush = { position: center, size, rotationY: rot.y * DEG, material: mat, hidden: true, shadows: false };
+      const rotation = toGameRotation(rot.x * DEG, rot.y * DEG, rot.z * DEG);
+      const brush: Brush = { position: center, size, rotationY: rotation.y, material: mat, hidden: true, shadows: false };
       if (seeThrough) brush.seeThrough = true;
-      if (rot.x !== 0) brush.rotationX = rot.x * DEG;
-      if (rot.z !== 0) brush.rotationZ = rot.z * DEG;
+      if (rotation.x !== 0) brush.rotationX = rotation.x;
+      if (rotation.z !== 0) brush.rotationZ = rotation.z;
       out.push(brush);
     }
   });

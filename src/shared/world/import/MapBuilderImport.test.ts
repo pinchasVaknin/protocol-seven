@@ -1,6 +1,7 @@
 import { simCos, simSin } from '../../core/SimMath';
 import { describe, expect, it } from 'vitest';
-import { importBuilderMap, BUILDER_SCHEMA } from './MapBuilderImport';
+import { importBuilderMap, toGameRotation, BUILDER_SCHEMA } from './MapBuilderImport';
+import { writeBasis } from '../ColliderSet';
 import { loadMapCollision } from '../MapLoader';
 
 const ENVIRONMENT = {
@@ -70,7 +71,7 @@ describe('importBuilderMap', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));
     const ramp = r.def.brushes.find((b) => b.rotationX !== undefined && b.hidden !== true);
-    expect(ramp).toMatchObject({ material: 'sand', solid: false, rotationX: 0.3 });
+    expect(ramp).toMatchObject({ material: 'sand', solid: false });
   });
 
   it('turns each hitbox box into a hidden, colliding brush in radians and merges repeats', () => {
@@ -184,5 +185,34 @@ describe('importBuilderMap', () => {
     expect(importBuilderMap({ schema: 'nope' }, OPTIONS).ok).toBe(false);
     expect(importBuilderMap(fixture(), { id: 'Bad Id' }).ok).toBe(false);
     expect(importBuilderMap(null, OPTIONS).ok).toBe(false);
+  });
+});
+
+describe('toGameRotation', () => {
+  /** The studio's matrix, R = Rz * Rx * Ry, column-major axes: what the author sees. */
+  function studioAxes(rx: number, ry: number, rz: number): number[] {
+    const cx = simCos(rx), sx = simSin(rx), cy = simCos(ry), sy = simSin(ry), cz = simCos(rz), sz = simSin(rz);
+    const m = [
+      [cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy],
+      [sz * cy + cz * sx * sy, cz * cx, sz * sy - cz * sx * cy],
+      [-cx * sy, sx, cx * cy],
+    ];
+    return [m[0]![0]!, m[1]![0]!, m[2]![0]!, m[0]![1]!, m[1]![1]!, m[2]![1]!, m[0]![2]!, m[1]![2]!, m[2]![2]!];
+  }
+
+  it('gives the game collider the same pose the studio shows, for tilted and turned boxes', () => {
+    const deg = Math.PI / 180;
+    // A stair slab turned and rolled and pitched, a cottage ramp, a pitched box turned half round.
+    for (const [x, y, z] of [[-24, -39, 26], [33, -143, -22], [8, -77, 31], [-32, 180, 0], [90, 20, 10], [0, 0, 35]]) {
+      const g = toGameRotation(x! * deg, y! * deg, z! * deg);
+      const basis = new Float32Array(9);
+      writeBasis(g.y, g.x, g.z, basis);
+      const want = studioAxes(x! * deg, y! * deg, z! * deg);
+      for (let i = 0; i < 9; i++) expect(basis[i]).toBeCloseTo(want[i]!, 5);
+    }
+  });
+
+  it('leaves a rotation about one axis exactly as it was', () => {
+    expect(toGameRotation(0, 1.2, 0)).toEqual({ x: 0, y: 1.2, z: 0 });
   });
 });

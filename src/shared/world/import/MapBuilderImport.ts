@@ -266,6 +266,8 @@ function readBrushes(raw: unknown, material: MaterialLookup, errors: string[]): 
     if (rz !== null && rz !== 0) brush.rotationZ = rz;
     if (b['solid'] === false) brush.solid = false;
     if (b['shadows'] === false) brush.shadows = false;
+    const layer = num(b['layer']);
+    if (layer !== null && layer > 0) brush.layer = Math.min(8, Math.round(layer));
     const uv = num(b['uvScale']);
     if (uv !== null && uv > 0) brush.uvScale = uv;
     out.push(brush);

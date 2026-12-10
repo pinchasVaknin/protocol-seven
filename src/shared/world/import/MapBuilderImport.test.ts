@@ -84,6 +84,17 @@ describe('importBuilderMap', () => {
     expect(r.report.warnings.join(' ')).toMatch(/trigger hitboxes/);
   });
 
+  it('keeps a brush layer (the studio draw priority), clamped to 1-8', () => {
+    const raw = fixture();
+    (raw['brushes'] as Record<string, unknown>[]).push(
+      { name: 'path', position: { x: 0, y: 0, z: 0 }, size: { x: 2, y: 0.3, z: 2 }, rotationY: 0, material: 'concrete', layer: 3 },
+      { name: 'over', position: { x: 0, y: 0, z: 0 }, size: { x: 2, y: 0.3, z: 2 }, rotationY: 0, material: 'concrete', layer: 99 },
+    );
+    const r = importBuilderMap(raw, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.brushes.slice(0, 4).map((b) => b.layer)).toEqual([undefined, undefined, 3, 8]);
+  });
+
   it('reads the game points straight from the file', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));

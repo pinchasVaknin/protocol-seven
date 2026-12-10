@@ -288,8 +288,8 @@ function mapStats(build: MapBuild, loaded: LoadedCollision, t0: number): MapStat
  * producing one geometry. The alternative — one call over every brush — is a single
  * uninterruptible unit of work and is exactly the frame stall §6.5 forbids.
  */
-function groupBrushesByMaterial(def: MapDef, textures: ProceduralTextures): Map<MaterialKey, BoxSpec[]> {
-    const byMaterial = new Map<MaterialKey, BoxSpec[]>();
+function groupBrushesByMaterial(def: MapDef, textures: ProceduralTextures): Map<string, BrushGroup> {
+    const byMaterial = new Map<string, BrushGroup>();
     const basisScratch = new Float32Array(9);
     for (const brush of def.brushes) {
         // A hidden brush is a collider the picture does not include (imported maps).
@@ -308,27 +308,37 @@ function groupBrushesByMaterial(def: MapDef, textures: ProceduralTextures): Map<
             material: brush.material,
             uvScale: brush.uvScale ?? textures.get(brush.material).worldScale,
         };
-        const list = byMaterial.get(brush.material);
-        if (list === undefined) byMaterial.set(brush.material, [spec]);
-        else list.push(spec);
+        // A layer is a depth offset on the whole mesh, so each (material, layer) is its own mesh.
+        const layer = brush.layer ?? 0;
+        const id = layer > 0 ? `${brush.material}#${String(layer)}` : brush.material;
+        const group = byMaterial.get(id);
+        if (group === undefined) byMaterial.set(id, { material: brush.material, layer, specs: [spec] });
+        else group.specs.push(spec);
     }
     return byMaterial;
+}
+
+/** The brushes of one material at one layer: they are merged into one mesh. */
+interface BrushGroup {
+    readonly material: MaterialKey;
+    readonly layer: number;
+    readonly specs: BoxSpec[];
 }
 
 /** ---- 2. brush meshes, one chunk per material ---------------------------- */
 function* meshBrushes(
     build: MapBuild,
-    byMaterial: ReadonlyMap<MaterialKey, BoxSpec[]>,
+    byMaterial: ReadonlyMap<string, BrushGroup>,
     collision: CollisionWorld,
 ): Generator<MapBuildProgress, void> {
-    for (const [material, specs] of byMaterial) {
+    for (const [id, { layer, specs }] of byMaterial) {
         const aoStart = performance.now();
         const built = buildBoxGeometry(specs, collision, BRUSH_FACE_SPACING);
         build.aoMs += performance.now() - aoStart;
 
         for (const [key, geometry] of built) {
-            const mesh = new THREE.Mesh(geometry, makeMaterial(build.textures, key));
-            mesh.name = `brushes:${key}`;
+            const mesh = new THREE.Mesh(geometry, makeMaterial(build.textures, key, layer));
+            mesh.name = layer > 0 ? `brushes:${key}#${String(layer)}` : `brushes:${key}`;
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             mesh.matrixAutoUpdate = false;
@@ -337,7 +347,7 @@ function* meshBrushes(
         }
 
         build.done++;
-        yield { done: build.done, total: build.total, label: `brushes:${material}` };
+        yield { done: build.done, total: build.total, label: `brushes:${id}` };
     }
 }
 
@@ -555,7 +565,7 @@ function addSky(build: MapBuild, def: MapDef): void {
     build.triangles += sky.triangleCount;
 }
 
-function makeMaterial(textures: ProceduralTextures, key: MaterialKey): THREE.Material {
+function makeMaterial(textures: ProceduralTextures, key: MaterialKey, layer = 0): THREE.Material {
     const profile = textures.get(key);
     const trim = TRIM_MATERIALS.has(key);
     return new THREE.MeshLambertMaterial({
@@ -577,9 +587,10 @@ function makeMaterial(textures: ProceduralTextures, key: MaterialKey): THREE.Mat
         dithering: true,
         // Negative offset pulls the fragment toward the camera in depth without moving the
         // geometry, so nothing about collision, AO or the navmesh changes.
-        polygonOffset: trim,
-        polygonOffsetFactor: trim ? -2 : 0,
-        polygonOffsetUnits: trim ? -2 : 0,
+        // A layered brush stacks its own offset on the trim's, the studio's rule: higher wins.
+        polygonOffset: trim || layer > 0,
+        polygonOffsetFactor: (trim ? -2 : 0) - layer,
+        polygonOffsetUnits: (trim ? -2 : 0) - 4 * layer,
     });
 }
 //#endregion

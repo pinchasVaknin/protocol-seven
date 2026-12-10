@@ -54,6 +54,14 @@ export interface Brush {
    * importer never writes that.
    */
   hidden?: boolean;
+  /**
+   * Draw priority among surfaces that share a plane, 1 to 8 (2026-12-10). Default none.
+   *
+   * Two boxes whose faces lie in the same plane fight for the pixel and flicker. The studio
+   * settles it with a layer: the higher layer wins. Here it is a depth offset on the brush's
+   * mesh, so nothing about collision, ambient occlusion or the navmesh changes.
+   */
+  layer?: number;
 }
 
 /**

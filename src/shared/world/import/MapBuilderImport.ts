@@ -174,6 +174,13 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     // The author already said where cover is by tagging it. Throwing that away and leaving the
     // bots to rediscover it at runtime is how map 1 shipped with none (2026-12-12).
     coverPoints: deriveBoxCover(coverBoxes),
+    // A map drawn as architecture has ledges, and a bot that cannot mantle one is a bot that
+    // walks the ground floor. `navClimb` is opt-in because turning it on changed the graph the
+    // hand-built maps were tuned against; an imported map has no such history, so it asks for
+    // the links. On map 1 it takes the walkable cells above the ground floor from 539 to 1092
+    // and the authored cover the navmesh accepts from 154 to 178 (2026-12-12). `navLayers` is
+    // deliberately left alone: 2, 3 and 4 bake map 1 identically, so the cap is not what binds.
+    navClimb: true,
     objectives: objects.objectives,
     supply: objects.supply,
     navBounds,

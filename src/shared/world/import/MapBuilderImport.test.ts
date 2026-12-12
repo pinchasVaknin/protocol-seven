@@ -124,6 +124,14 @@ describe('importBuilderMap', () => {
     expect(latin.def.name).toBe('MAP 1');
   });
 
+  it('asks the navmesh bake for climb links, which a hand-built map has to opt into', () => {
+    const r = importBuilderMap(fixture(), OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.navClimb).toBe(true);
+    // The layer cap is left to the default on purpose: it is not what limits an imported map.
+    expect(r.def.navLayers).toBeUndefined();
+  });
+
   it('derives cover from the boxes the author tagged cover, and still walls them', () => {
     const raw = fixture();
     (raw['hitboxes'] as Record<string, unknown>[]).push({

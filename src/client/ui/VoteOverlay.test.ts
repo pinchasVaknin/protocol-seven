@@ -284,7 +284,7 @@ describe('the map ballot', () => {
         r.overlay.apply(info(MAP));
         expect(heading(r)).toBe('VOTE \u2014 MAP');
         expect(rows(r)).toHaveLength(MAP_BALLOT.length);
-        expect(names(r)).toEqual(['1  FOUNDRY', '2  DUNES', '3  DEPOT']);
+        expect(names(r)).toEqual(['1  FOUNDRY', '2  DUNES', '3  DEPOT', '4  MAP 1']);
     });
 
     it('keeps the decided mode on screen through it', () => {
@@ -311,7 +311,7 @@ describe('the map ballot', () => {
         r.overlay.apply(info());
         const first = rows(r)[0]!;
         r.overlay.apply(info(MAP));
-        expect(rows(r)).toHaveLength(3);
+        expect(rows(r)).toHaveLength(MAP_BALLOT.length);
         expect(rows(r)[0]).not.toBe(first);
     });
 });
@@ -585,9 +585,9 @@ describe('the number keys', () => {
 
     it('refuses a digit past the end of the ballot', () => {
         const r = rig();
-        r.overlay.apply(info({ phase: VotePhase.MAP_VOTE, tally: [0, 0, 0] }));
-        expect(r.overlay.handleDigit(3)).toBe(true);
-        expect(r.overlay.handleDigit(4)).toBe(false);
+        r.overlay.apply(info({ phase: VotePhase.MAP_VOTE, tally: MAP_BALLOT.map(() => 0) }));
+        expect(r.overlay.handleDigit(MAP_BALLOT.length)).toBe(true);
+        expect(r.overlay.handleDigit(MAP_BALLOT.length + 1)).toBe(false);
         expect(r.votes).toHaveLength(1);
     });
 

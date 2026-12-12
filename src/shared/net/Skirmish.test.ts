@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { cloneLoadout, defaultLoadouts, resolveLoadout, type LoadoutSlot } from '../meta/Loadouts';
+import { MAPS } from '../modes/ModeRegistry';
 import { decodeHeader, writeLoadout } from './Messages';
 import { MAX_CLIENT_FRAME_BYTES } from './Protocol';
 import {
   ballotOpened,
   InstanceState,
+  MAP_BALLOT,
   instanceStateName,
   isArenaInstance,
   OBJ_TEAM_A,
@@ -184,5 +186,23 @@ describe('the wire vocabulary', () => {
     expect(ballotOpened(VotePhase.MODE_VOTE, VotePhase.MODE_VOTE)).toBe(null);
     expect(ballotOpened(VotePhase.MAP_VOTE, VotePhase.ALLOCATING)).toBe(null);
     expect(ballotOpened(VotePhase.IDLE, VotePhase.PLAY)).toBe(null);
+  });
+});
+
+describe('the map ballot', () => {
+  it('offers only maps the registry can actually build', () => {
+    for (const id of MAP_BALLOT) {
+      expect(MAPS.map((m) => m.id)).toContain(id);
+    }
+  });
+
+  it('does not offer the greybox room, which is the arena the vote happens in', () => {
+    expect(MAP_BALLOT).not.toContain('mp_testbed');
+  });
+
+  it('offers every map that is meant to be played, map 1 included', () => {
+    expect(MAP_BALLOT).toContain('mp_map1');
+    // Appended, never inserted: index 2 still has to mean the map it meant on the wire before.
+    expect(MAP_BALLOT.slice(0, 3)).toEqual(['mp_foundry', 'mp_dunes', 'mp_depot']);
   });
 });

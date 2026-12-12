@@ -112,6 +112,18 @@ describe('importBuilderMap', () => {
     expect(hidden.find((b) => b.seeThrough === true)?.position.x).toBe(9);
   });
 
+  it("takes the Latin display name over the name the author typed", () => {
+    const raw = fixture();
+    raw['mapName'] = 'מפה 1';
+    const hebrew = importBuilderMap(raw, OPTIONS);
+    if (!hebrew.ok) throw new Error(hebrew.errors.join('\n'));
+    expect(hebrew.def.name).toBe('מפה 1');
+    raw['displayName'] = 'MAP 1';
+    const latin = importBuilderMap(raw, OPTIONS);
+    if (!latin.ok) throw new Error(latin.errors.join('\n'));
+    expect(latin.def.name).toBe('MAP 1');
+  });
+
   it('reads a ladder under either tag name, and makes a collider of neither', () => {
     const raw = fixture();
     (raw['hitboxes'] as Record<string, unknown>[]).push({

@@ -135,7 +135,12 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
   }
   if (!/^[a-z0-9_]+$/.test(options.id)) return failWith(errors, `map id "${options.id}" must be a-z, 0-9 and _.`);
 
-  const name = typeof raw['mapName'] === 'string' && raw['mapName'].trim() !== '' ? raw['mapName'].trim() : options.id;
+  // `mapName` is whatever language the author works in; `displayName` is the Latin name the
+  // menus set in capitals. Prefer it when the studio sends one, so a map stops needing a
+  // hand-written override here to be readable in the menu.
+  const display = typeof raw['displayName'] === 'string' ? raw['displayName'].trim() : '';
+  const authored = typeof raw['mapName'] === 'string' ? raw['mapName'].trim() : '';
+  const name = display !== '' ? display : authored !== '' ? authored : options.id;
   const navBounds = readBox(raw['navBounds']);
   if (navBounds === null) errors.push('navBounds is missing or malformed.');
 

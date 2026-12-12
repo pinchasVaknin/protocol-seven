@@ -332,8 +332,13 @@ export const VOTE_CYCLE_CONFIG: VoteCycleConfig = {
  */
 export const MODE_BALLOT: readonly GameModeId[] = ['TDM', 'DOM', 'KC', 'FFA', 'SND'];
 
-/** The three real maps. The greybox room is the arena you vote *from*, never a destination. */
-export const MAP_BALLOT: readonly string[] = ['mp_foundry', 'mp_dunes', 'mp_depot'];
+/**
+ * The real maps. The greybox room is the arena you vote *from*, never a destination.
+ *
+ * A new map joins at the end, never in the middle: the index is what travels on the wire, so
+ * inserting one would change what an index already in flight means.
+ */
+export const MAP_BALLOT: readonly string[] = ['mp_foundry', 'mp_dunes', 'mp_depot', 'mp_map1'];
 
 
 // -- objective state (M11 Gate B, §6.8) ---------------------------------------

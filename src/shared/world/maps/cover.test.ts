@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveCoverPoints, emitCoverPoint } from './cover';
+import { deriveBoxCover, deriveCoverPoints, emitCoverPoint, type CoverBoxLit } from './cover';
 import type { CoverPoint, PropDef } from './types';
 
 /**
@@ -132,6 +132,79 @@ describe('deriveCoverPoints', () => {
       expect(Number.isFinite(point.position.z)).toBe(true);
       expect(Number.isFinite(point.facingYaw)).toBe(true);
       expect(['low', 'high']).toContain(point.height);
+    }
+  });
+});
+
+/**
+ * Cover derived from a studio map's tagged boxes (map 1).
+ *
+ * Each rule here throws out boxes that are really on map 1, so each one has a test: 280 of its
+ * 729 cover boxes are too low to crouch behind, 64 have a face narrower than a body, and 66
+ * lean too far for the face to point at floor. The rise is read off the rotation and not off
+ * `size.y`, because 79 of them are turned on their side.
+ */
+describe('deriveBoxCover', () => {
+  function box(extra: Partial<CoverBoxLit> = {}): CoverBoxLit {
+    return { position: { x: 0, y: 0.5, z: 0 }, size: { x: 1, y: 1, z: 1 }, rotationY: 0, ...extra };
+  }
+
+  it('offers all four faces of a box a body fits behind', () => {
+    const points = deriveBoxCover([box()]);
+    expect(points).toHaveLength(4);
+    // Each one stands clear of the face it belongs to and looks back through the box.
+    for (const p of points) {
+      expect(Math.hypot(p.position.x, p.position.z)).toBeGreaterThan(0.5);
+      expect(p.height).toBe('low');
+    }
+  });
+
+  it('offers a wall its long sides only', () => {
+    const along = deriveBoxCover([box({ size: { x: 6, y: 1, z: 0.4 } })]);
+    expect(along).toHaveLength(2);
+    // The faces are the ones across the thin axis, so the points sit off it in Z.
+    for (const p of along) expect(Math.abs(p.position.z)).toBeGreaterThan(Math.abs(p.position.x));
+    const across = deriveBoxCover([box({ size: { x: 0.4, y: 1, z: 6 } })]);
+    expect(across).toHaveLength(2);
+    for (const p of across) expect(Math.abs(p.position.x)).toBeGreaterThan(Math.abs(p.position.z));
+  });
+
+  it('leaves out a box too low to crouch behind', () => {
+    expect(deriveBoxCover([box({ position: { x: 0, y: 0.25, z: 0 }, size: { x: 1, y: 0.5, z: 1 } })])).toEqual([]);
+  });
+
+  it('leaves out a face narrower than a body, which is concealment and not cover', () => {
+    // 0.4 m across both ways: a post. Nothing to stand behind, whatever its height.
+    expect(deriveBoxCover([box({ size: { x: 0.4, y: 1.8, z: 0.4 } })])).toEqual([]);
+  });
+
+  it('leaves out a box leaning too far for its face to point at floor', () => {
+    expect(deriveBoxCover([box({ rotationX: 0.6 })])).toEqual([]);
+    // A small lean is still cover: the navmesh has the last word on where a body fits.
+    expect(deriveBoxCover([box({ rotationX: 0.1 })])).toHaveLength(4);
+  });
+
+  it('reads the rise off the rotation, so a box on its side is measured upright', () => {
+    // 2.4 m along local Y, turned a quarter turn: 0.6 m tall in the world, and no cover.
+    const onSide = box({ position: { x: 0, y: 0.3, z: 0 }, size: { x: 1, y: 2.4, z: 0.6 }, rotationZ: Math.PI / 2 });
+    expect(deriveBoxCover([onSide])).toEqual([]);
+    // The same box standing up is high cover.
+    const upright = box({ position: { x: 0, y: 1.2, z: 0 }, size: { x: 1, y: 2.4, z: 0.6 } });
+    expect(deriveBoxCover([upright].map((b) => b))[0]?.height).toBe('high');
+  });
+
+  it('keeps two points on one wall from landing on the same spot', () => {
+    // Four segments of the same fence, every half metre. Spacing thins them out.
+    const run: CoverBoxLit[] = [0, 0.5, 1, 1.5].map((x) => box({ position: { x, y: 0.5, z: 0 }, size: { x: 2, y: 1, z: 0.3 } }));
+    const points = deriveBoxCover(run);
+    expect(points.length).toBeLessThan(run.length * 2);
+    for (let i = 0; i < points.length; i++) {
+      for (let j = i + 1; j < points.length; j++) {
+        const a = points[i]!.position;
+        const b = points[j]!.position;
+        if (Math.abs(a.y - b.y) > 1.6) continue;
+        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(1.2);
+      }
     }
   });
 });

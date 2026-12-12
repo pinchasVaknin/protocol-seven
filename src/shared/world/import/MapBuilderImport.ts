@@ -2,6 +2,7 @@
 //#region Imports
 import { simCos, simSin } from '../../core/SimMath';
 import { addSupplyPoint } from '../maps/build';
+import { deriveBoxCover, type CoverBoxLit } from '../maps/cover';
 import {
   MATERIAL_KEYS,
   type Brush,
@@ -56,6 +57,7 @@ export interface ImportStats {
   readonly hiddenBrushes: number;
   readonly models: number;
   readonly climbZones: number;
+  readonly coverPoints: number;
   readonly distinctModels: number;
   readonly spawnsA: number;
   readonly spawnsB: number;
@@ -113,6 +115,7 @@ const EMPTY_STATS: ImportStats = {
   hiddenBrushes: 0,
   models: 0,
   climbZones: 0,
+  coverPoints: 0,
   distinctModels: 0,
   spawnsA: 0,
   spawnsB: 0,
@@ -147,7 +150,8 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
   const lookup = materialResolver({ ...STUDIO_MATERIAL_MAP, ...options.materialMap }, errors);
   const brushes = readBrushes(raw['brushes'], lookup, errors);
   const climbZones: ClimbZone[] = [];
-  const hidden = readHitboxes(raw['hitboxes'], lookup, warnings, errors, climbZones);
+  const coverBoxes: CoverBoxLit[] = [];
+  const hidden = readHitboxes(raw['hitboxes'], lookup, warnings, errors, climbZones, coverBoxes);
   const objects = readObjects(raw['objects'], warnings, errors);
   const environment = readEnvironment(raw['environment'], navBounds, errors);
   lookup.report();
@@ -167,7 +171,9 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     spawns: objects.spawns.map((s) => ({ ...s, facingYaw: yawToward(s.position, navBounds) })),
     lights: environment.lights,
     ambient: environment.ambient,
-    coverPoints: [],
+    // The author already said where cover is by tagging it. Throwing that away and leaving the
+    // bots to rediscover it at runtime is how map 1 shipped with none (2026-12-12).
+    coverPoints: deriveBoxCover(coverBoxes),
     objectives: objects.objectives,
     supply: objects.supply,
     navBounds,
@@ -177,6 +183,7 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     hiddenBrushes: hidden.length,
     models: objects.models.length,
     climbZones: climbZones.length,
+    coverPoints: def.coverPoints.length,
     distinctModels: new Set(objects.models.map((m) => m.url)).size,
     spawnsA: objects.spawns.filter((s) => s.team === 'A').length,
     spawnsB: objects.spawns.filter((s) => s.team === 'B').length,
@@ -358,6 +365,7 @@ function readHitboxes(
   warnings: string[],
   errors: string[],
   climb: ClimbZone[],
+  cover: CoverBoxLit[],
 ): Brush[] {
   const out: Brush[] = [];
   if (!Array.isArray(raw)) return out;
@@ -411,6 +419,7 @@ function readHitboxes(
       if (seeThrough) brush.seeThrough = true;
       if (rotation.x !== 0) brush.rotationX = rotation.x;
       if (rotation.z !== 0) brush.rotationZ = rotation.z;
+      if (tag === 'cover') cover.push(brush);
       out.push(brush);
     }
   });

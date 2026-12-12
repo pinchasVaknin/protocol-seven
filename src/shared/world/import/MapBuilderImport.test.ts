@@ -124,6 +124,26 @@ describe('importBuilderMap', () => {
     expect(latin.def.name).toBe('MAP 1');
   });
 
+  it('derives cover from the boxes the author tagged cover, and still walls them', () => {
+    const raw = fixture();
+    (raw['hitboxes'] as Record<string, unknown>[]).push({
+      id: 'cov', tag: 'cover', solid: true, material: 'concrete',
+      boxes: [{ material: 'concrete', center: [14, 0.5, 0], size: [1.2, 1, 1.2], rotationDeg: [0, 0, 0] }],
+    });
+    const r = importBuilderMap(raw, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    // Four faces a body fits behind, each standing clear of the box.
+    expect(r.def.coverPoints).toHaveLength(4);
+    expect(r.report.stats.coverPoints).toBe(4);
+    for (const p of r.def.coverPoints) {
+      expect(Math.hypot(p.position.x - 14, p.position.z)).toBeGreaterThan(0.6);
+    }
+    // Cover is a wall as well as a place to stand: the box is still collided with.
+    const base = importBuilderMap(fixture(), OPTIONS);
+    if (!base.ok) throw new Error(base.errors.join('\n'));
+    expect(loadMapCollision(r.def).stats.colliders).toBe(loadMapCollision(base.def).stats.colliders + 1);
+  });
+
   it('reads a ladder under either tag name, and makes a collider of neither', () => {
     const raw = fixture();
     (raw['hitboxes'] as Record<string, unknown>[]).push({

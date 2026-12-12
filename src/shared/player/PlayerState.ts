@@ -94,6 +94,9 @@ export interface PlayerSimState {
   mantleEndStance: StanceId;
   mantleCooldown: number;
 
+  /** On a ladder this tick: held there until the player lets go, jumps or leaves it. */
+  onLadder: boolean;
+
   prevButtons: number;
   tick: number;
   bobPhase: number;
@@ -191,6 +194,9 @@ export class PlayerSim {
   mantleEndStance: StanceId = 'STAND';
   mantleCooldown = 0;
 
+  // -- ladder -------------------------------------------------------------
+  onLadder = false;
+
   // -- bookkeeping --------------------------------------------------------
   prevButtons = 0;
   tick = 0;
@@ -268,6 +274,7 @@ export class PlayerSim {
     this.mantleDirZ = 0;
     this.mantleEndStance = 'STAND';
     this.mantleCooldown = 0;
+    this.onLadder = false;
 
     this.prevButtons = 0;
     this.bobPhase = 0;
@@ -376,6 +383,7 @@ export function makePlayerSimState(): PlayerSimState {
     mantleDirZ: 0,
     mantleEndStance: 'STAND',
     mantleCooldown: 0,
+    onLadder: false,
     prevButtons: 0,
     tick: 0,
     bobPhase: 0,
@@ -436,6 +444,7 @@ export function savePlayerSim(sim: PlayerSim, out: PlayerSimState): void {
   out.mantleDirZ = sim.mantleDirZ;
   out.mantleEndStance = sim.mantleEndStance;
   out.mantleCooldown = sim.mantleCooldown;
+  out.onLadder = sim.onLadder;
   out.prevButtons = sim.prevButtons;
   out.tick = sim.tick;
   out.bobPhase = sim.bobPhase;
@@ -502,6 +511,7 @@ export function loadPlayerSim(src: PlayerSimState, sim: PlayerSimState): void {
   sim.mantleDirZ = src.mantleDirZ;
   sim.mantleEndStance = src.mantleEndStance;
   sim.mantleCooldown = src.mantleCooldown;
+  sim.onLadder = src.onLadder;
   sim.prevButtons = src.prevButtons;
   sim.tick = src.tick;
   sim.bobPhase = src.bobPhase;

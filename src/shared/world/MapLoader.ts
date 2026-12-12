@@ -65,8 +65,11 @@ export function shareMapCollision(baked: LoadedCollision): LoadedCollision {
  * that serves both the collision broadphase and every gameplay raycast (S4.3).
  */
 export function loadMapCollision(def: MapDef): LoadedCollision {
-  const colliders = new ColliderSet(countSolidParts(def) + 8);
+  const colliders = new ColliderSet(countSolidParts(def) + 8, def.climbZones?.length ?? 0);
   addBrushColliders(colliders, def);
+  for (const zone of def.climbZones ?? []) {
+    colliders.addClimbZone(zone.position, zone.size, zone.rotationY, zone.rotationX ?? 0, zone.rotationZ ?? 0);
+  }
   addPropColliders(colliders, def);
 
   const collision = new CollisionWorld(colliders, def.navBounds, 4);

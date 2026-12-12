@@ -57,9 +57,9 @@ describe('the simulation state record', () => {
     const record = makePlayerSimState();
     const sim = new PlayerSim();
     const keys = Object.keys(record) as Array<keyof PlayerSimState>;
-    // 55 fields, and every one of them a field of the live sim. A record key the sim does not
+    // 56 fields, and every one of them a field of the live sim. A record key the sim does not
     // have is a typo that `loadPlayerSim` would write into nothing.
-    expect(keys.length).toBe(55);
+    expect(keys.length).toBe(56);
     for (const key of keys) {
       expect(key in sim, String(key)).toBe(true);
     }

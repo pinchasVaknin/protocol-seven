@@ -33,12 +33,25 @@ export class ColliderSet {
   readonly material: Uint8Array;
   /** 1 for a box only a walker feels: rays and thrown objects go through (a window). */
   readonly seeThrough: Uint8Array;
+
+  /**
+   * Ladders: oriented boxes a player climbs and does not collide with (2026-12-10). Kept beside
+   * the colliders so a shared set carries them to every instance without another argument.
+   * Few and small, so a plain scan is the broadphase.
+   */
+  climbCount = 0;
+  readonly climbCenter: Float32Array;
+  readonly climbHalf: Float32Array;
+  readonly climbBasis: Float32Array;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
   //#region Constructor
-  constructor(capacity: number) {
+  constructor(capacity: number, climbCapacity = 0) {
     this.capacity = capacity;
+    this.climbCenter = new Float32Array(climbCapacity * 3);
+    this.climbHalf = new Float32Array(climbCapacity * 3);
+    this.climbBasis = new Float32Array(climbCapacity * 9);
     this.center = new Float32Array(capacity * 3);
     this.half = new Float32Array(capacity * 3);
     this.basis = new Float32Array(capacity * 9);
@@ -110,6 +123,80 @@ export class ColliderSet {
     this.aabb[a6 + 5] = position.z + ez;
 
     return i;
+  }
+
+  /** Append a ladder. Same rotation convention as `add`. */
+  addClimbZone(
+    position: Vec3Lit,
+    size: Vec3Lit,
+    rotationY: number,
+    rotationX: number,
+    rotationZ: number,
+  ): number {
+    const i = this.climbCount;
+    if (i * 3 + 3 > this.climbCenter.length) throw new Error('ColliderSet has no room for another climb zone.');
+    this.climbCount = i + 1;
+    this.climbCenter[i * 3] = position.x;
+    this.climbCenter[i * 3 + 1] = position.y;
+    this.climbCenter[i * 3 + 2] = position.z;
+    this.climbHalf[i * 3] = size.x * 0.5;
+    this.climbHalf[i * 3 + 1] = size.y * 0.5;
+    this.climbHalf[i * 3 + 2] = size.z * 0.5;
+    writeBasis(rotationY, rotationX, rotationZ, this.climbBasis, i * 9);
+    return i;
+  }
+
+  /**
+   * The ladder a capsule is in, or -1. The capsule is three points down its axis (a hand's
+   * reach above the feet, the middle, the head) tested against each ladder grown by `margin`
+   * on its two horizontal axes, so touching the rungs counts and not only standing inside them.
+   * `margin` is the capsule's radius plus a little: a ladder is thinner than a player.
+   */
+  climbZoneAt(x: number, y: number, z: number, height: number, margin: number): number {
+    for (let i = 0; i < this.climbCount; i++) {
+      for (let k = 0; k < 3; k++) {
+        const py = y + 0.25 + (height - 0.35) * 0.5 * k;
+        if (this.pointInClimbZone(i, x, py, z, margin)) return i;
+      }
+    }
+    return -1;
+  }
+
+  /** The ladder's own facing: the horizontal part of its thin axis, normalised. */
+  climbNormal(i: number, out: { x: number; z: number }): void {
+    const b = i * 9;
+    const nx = this.climbBasis[b + 6] ?? 0;
+    const nz = this.climbBasis[b + 8] ?? 1;
+    const len = Math.hypot(nx, nz) || 1;
+    out.x = nx / len;
+    out.z = nz / len;
+  }
+
+  /** The highest world y the ladder reaches. */
+  climbTop(i: number): number {
+    const b = i * 9;
+    const h = i * 3;
+    const ey =
+      Math.abs(this.climbBasis[b + 1] ?? 0) * (this.climbHalf[h] ?? 0) +
+      Math.abs(this.climbBasis[b + 4] ?? 0) * (this.climbHalf[h + 1] ?? 0) +
+      Math.abs(this.climbBasis[b + 7] ?? 0) * (this.climbHalf[h + 2] ?? 0);
+    return (this.climbCenter[i * 3 + 1] ?? 0) + ey;
+  }
+
+  private pointInClimbZone(i: number, x: number, y: number, z: number, margin: number): boolean {
+    const c = i * 3;
+    const b = i * 9;
+    const dx = x - (this.climbCenter[c] ?? 0);
+    const dy = y - (this.climbCenter[c + 1] ?? 0);
+    const dz = z - (this.climbCenter[c + 2] ?? 0);
+    const lx = dx * (this.climbBasis[b] ?? 0) + dy * (this.climbBasis[b + 1] ?? 0) + dz * (this.climbBasis[b + 2] ?? 0);
+    const ly = dx * (this.climbBasis[b + 3] ?? 0) + dy * (this.climbBasis[b + 4] ?? 0) + dz * (this.climbBasis[b + 5] ?? 0);
+    const lz = dx * (this.climbBasis[b + 6] ?? 0) + dy * (this.climbBasis[b + 7] ?? 0) + dz * (this.climbBasis[b + 8] ?? 0);
+    return (
+      Math.abs(lx) <= (this.climbHalf[c] ?? 0) + margin &&
+      Math.abs(ly) <= (this.climbHalf[c + 1] ?? 0) &&
+      Math.abs(lz) <= (this.climbHalf[c + 2] ?? 0) + margin
+    );
   }
 
   // -- accessors (all read-only, all allocation free) ---------------------

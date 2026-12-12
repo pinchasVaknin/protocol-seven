@@ -73,6 +73,21 @@ export interface Brush {
 }
 
 /**
+ * A volume a player can climb (2026-12-10): a ladder.
+ *
+ * An oriented box, in the same terms as a brush. It does not collide: a player walks into it and,
+ * pressing forward while facing it, climbs. The studio's hitbox tagged `climb` becomes one.
+ */
+export interface ClimbZone {
+  position: Vec3Lit;
+  /** Full extents, not half. */
+  size: Vec3Lit;
+  rotationY: number;
+  rotationX?: number;
+  rotationZ?: number;
+}
+
+/**
  * A model drawn from a file at a placement, with no collision of its own (2026-12-10).
  *
  * What a map built in the studio uses for scenery: a fence module, a tree, a house. The shape
@@ -404,6 +419,8 @@ export interface MapDef {
   props: PropDef[];
   /** Scenery drawn from model files; see `ModelDef`. Absent means none. */
   models?: readonly ModelDef[];
+  /** Ladders; see `ClimbZone`. Absent means none. */
+  climbZones?: readonly ClimbZone[];
   spawns: SpawnZone[];
   lights: LightDef[];
   ambient: AmbientDef;

@@ -5,6 +5,7 @@ import { addSupplyPoint } from '../maps/build';
 import {
   MATERIAL_KEYS,
   type Brush,
+  type ClimbZone,
   type LightDef,
   type MapDef,
   type MaterialKey,
@@ -54,6 +55,7 @@ export interface ImportStats {
   readonly brushes: number;
   readonly hiddenBrushes: number;
   readonly models: number;
+  readonly climbZones: number;
   readonly distinctModels: number;
   readonly spawnsA: number;
   readonly spawnsB: number;
@@ -97,12 +99,16 @@ export const STUDIO_MATERIAL_MAP: Readonly<Record<string, MaterialKey>> = {
 const GAME_MATERIALS: ReadonlySet<string> = new Set(MATERIAL_KEYS);
 
 /** Hitbox tags whose boxes the player collides with. Anything else is not a wall. */
-const COLLIDING_TAGS: ReadonlySet<string> = new Set(['wall', 'cover', 'ramp', 'climb', 'door']);
+const COLLIDING_TAGS: ReadonlySet<string> = new Set(['wall', 'cover', 'ramp', 'door']);
+
+/** The tag whose boxes are ladders: climbed, not collided with. */
+const CLIMB_TAG = 'climb';
 
 const EMPTY_STATS: ImportStats = {
   brushes: 0,
   hiddenBrushes: 0,
   models: 0,
+  climbZones: 0,
   distinctModels: 0,
   spawnsA: 0,
   spawnsB: 0,
@@ -131,7 +137,8 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
 
   const lookup = materialResolver({ ...STUDIO_MATERIAL_MAP, ...options.materialMap }, errors);
   const brushes = readBrushes(raw['brushes'], lookup, errors);
-  const hidden = readHitboxes(raw['hitboxes'], lookup, warnings, errors);
+  const climbZones: ClimbZone[] = [];
+  const hidden = readHitboxes(raw['hitboxes'], lookup, warnings, errors, climbZones);
   const objects = readObjects(raw['objects'], warnings, errors);
   const environment = readEnvironment(raw['environment'], navBounds, errors);
   lookup.report();
@@ -147,6 +154,7 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     brushes: all,
     props: objects.props,
     models: objects.models,
+    climbZones,
     spawns: objects.spawns.map((s) => ({ ...s, facingYaw: yawToward(s.position, navBounds) })),
     lights: environment.lights,
     ambient: environment.ambient,
@@ -159,6 +167,7 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     brushes: all.length,
     hiddenBrushes: hidden.length,
     models: objects.models.length,
+    climbZones: climbZones.length,
     distinctModels: new Set(objects.models.map((m) => m.url)).size,
     spawnsA: objects.spawns.filter((s) => s.team === 'A').length,
     spawnsB: objects.spawns.filter((s) => s.team === 'B').length,
@@ -200,6 +209,30 @@ function readTriple(v: unknown): Vec3Lit | null {
   const y = num(v[1]);
   const z = num(v[2]);
   return x === null || y === null || z === null ? null : { x, y, z };
+}
+
+/** A `climb` hitbox's boxes as ladders. They are not colliders: the player walks into them. */
+function readClimbZones(h: Record<string, unknown>, i: number, out: ClimbZone[], errors: string[]): void {
+  const boxes = h['boxes'];
+  if (!Array.isArray(boxes) || boxes.length === 0) {
+    errors.push(`hitbox ${i} has no boxes.`);
+    return;
+  }
+  for (const box of boxes) {
+    if (!isObject(box)) continue;
+    const center = readTriple(box['center']);
+    const size = readTriple(box['size']);
+    const rot = readTriple(box['rotationDeg']) ?? { x: 0, y: 0, z: 0 };
+    if (center === null || size === null) {
+      errors.push(`hitbox ${i} has a box with no centre or size.`);
+      continue;
+    }
+    const r = toGameRotation(rot.x * DEG, rot.y * DEG, rot.z * DEG);
+    const zone: ClimbZone = { position: center, size, rotationY: r.y };
+    if (r.x !== 0) zone.rotationX = r.x;
+    if (r.z !== 0) zone.rotationZ = r.z;
+    out.push(zone);
+  }
 }
 
 /**
@@ -310,7 +343,13 @@ function readBrushes(raw: unknown, material: MaterialLookup, errors: string[]): 
  * counted in a warning rather than dropped silently, and a repeated box is dropped because two
  * identical colliders are one wall.
  */
-function readHitboxes(raw: unknown, material: MaterialLookup, warnings: string[], errors: string[]): Brush[] {
+function readHitboxes(
+  raw: unknown,
+  material: MaterialLookup,
+  warnings: string[],
+  errors: string[],
+  climb: ClimbZone[],
+): Brush[] {
   const out: Brush[] = [];
   if (!Array.isArray(raw)) return out;
   const seen = new Set<string>();
@@ -321,6 +360,10 @@ function readHitboxes(raw: unknown, material: MaterialLookup, warnings: string[]
   raw.forEach((h: unknown, i) => {
     if (!isObject(h)) return;
     const tag = typeof h['tag'] === 'string' ? h['tag'] : 'wall';
+    if (tag === CLIMB_TAG && h['solid'] !== false) {
+      readClimbZones(h, i, climb, errors);
+      return;
+    }
     if (!COLLIDING_TAGS.has(tag)) {
       triggers++;
       return;

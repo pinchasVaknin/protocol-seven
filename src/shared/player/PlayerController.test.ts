@@ -528,6 +528,7 @@ describe('four hundred ticks of a fixed script', () => {
       mantleDirZ: 0,
       mantleEndStance: 'STAND',
       mantleCooldown: 0,
+      onLadder: false,
       prevButtons: 20,
       tick: 409,
       bobPhase: 0.9936193069844164,

@@ -40,6 +40,14 @@ import { simCos, simSin } from '../core/SimMath';
 //#region Constants
 const log = logger('PlayerController');
 
+/** How far past its own thickness a ladder is touched: a hand's reach beyond the capsule. */
+const LADDER_REACH = 0.2;
+/** The top stretch of a ladder, metres below its end, in which the feet are carried forward. */
+const LADDER_LIP = 0.6;
+/** How squarely a player must face a ladder to take hold: the cosine of the allowed angle. */
+const LADDER_FACING = 0.5;
+const ladderNormal = { x: 0, z: 1 };
+
 const evSpawned = { entityId: 0, x: 0, y: 0, z: 0, yaw: 0 };
 const evStance = { entityId: 0, from: 'STAND' as StanceId, to: 'STAND' as StanceId, tick: 0 };
 const evJump = { entityId: 0, x: 0, y: 0, z: 0, horizontalSpeed: 0 };
@@ -227,6 +235,10 @@ export class PlayerController {
     }
 
     this.writeWishDirection(cmd);
+    if (this.stepLadder(cmd)) {
+      this.finishTick(cmd.buttons);
+      return;
+    }
     this.updateSprint(
       press.sprintHeld,
       press.sprintPressed,
@@ -623,6 +635,72 @@ export class PlayerController {
    * The two guards are exactly the two ways `vy` can legitimately be non-falling on a
    * grounded tick: a jump was just issued, or a mantle/slide wrote an upward velocity.
    */
+  /**
+   * A ladder, for this tick: true when it moved the player and the ordinary step must not.
+   *
+   * Stateless but for one bit, `sim.onLadder`. A player *takes hold* by pressing forward or back,
+   * facing the ladder's face, with the capsule touching it — so walking past one is walking past
+   * one — and *keeps hold* until they let go: jump, press back onto the ground, step out of the
+   * volume, or get shot off it by nothing (there is no knock-back here). Held, gravity is off, the
+   * body goes up on forward and down on back at `climbSpeed`, and standing still holds it in place.
+   *
+   * Reaching the top is not special: the volume ends, the hold ends, and the ordinary step takes
+   * over — which is gravity, and a floor at the top is what a ladder is for. A small push along the
+   * facing for the last stretch is what carries the player over the lip rather than back down it.
+   */
+  private stepLadder(cmd: InputCommand): boolean {
+    const sim = this.sim;
+    const colliders = this.world.colliders;
+    if (colliders.climbCount === 0) {
+      sim.onLadder = false;
+      return false;
+    }
+    const zone = colliders.climbZoneAt(sim.x, sim.y, sim.z, sim.capsuleHeight, this.cfg.capsuleRadius + LADDER_REACH);
+    if (zone < 0) {
+      sim.onLadder = false;
+      return false;
+    }
+    const forward = cmd.moveZ;
+    if (!sim.onLadder) {
+      if (forward === 0 || !this.facingLadder(zone, sim.yaw)) return false;
+    }
+    // Let go: jump off, or press back with the ground under the feet.
+    if (sim.jumpBuffer > 0 || (forward < 0 && sim.grounded)) {
+      sim.onLadder = false;
+      // Hands off with a jump pending: the ordinary step reads `coyote` as "a floor was just here".
+      if (sim.jumpBuffer > 0) sim.coyote = this.cfg.coyoteTime;
+      return false;
+    }
+
+    sim.onLadder = true;
+    const climbing = forward > 0 ? 1 : forward < 0 ? -1 : 0;
+    sim.vx = 0;
+    sim.vz = 0;
+    sim.vy = this.cfg.climbSpeed * climbing;
+    sim.grounded = false;
+    sim.coyote = 0;
+    // Over the lip: the last stretch carries the player forward so the top is a step, not a fall.
+    let nudgeX = 0;
+    let nudgeZ = 0;
+    if (climbing > 0 && sim.y > colliders.climbTop(zone) - LADDER_LIP) {
+      nudgeX = -simSin(sim.yaw) * this.cfg.climbSpeed;
+      nudgeZ = -simCos(sim.yaw) * this.cfg.climbSpeed;
+    }
+    sim.vx = nudgeX;
+    sim.vz = nudgeZ;
+    integrateMotion(sim, this.cfg, this.world);
+    this.updatePostMoveStance(false);
+    return true;
+  }
+
+  /** Whether `yaw` looks into the ladder's face from either side. */
+  private facingLadder(zone: number, yaw: number): boolean {
+    this.world.colliders.climbNormal(zone, ladderNormal);
+    const fx = -simSin(yaw);
+    const fz = -simCos(yaw);
+    return Math.abs(fx * ladderNormal.x + fz * ladderNormal.z) >= LADDER_FACING;
+  }
+
   private applyGravity(): void {
     const sim = this.sim;
     const cfg = this.cfg;

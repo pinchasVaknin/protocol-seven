@@ -622,7 +622,8 @@ export class WeaponSystem {
     if (!isDown(buttons, Btn.Fire)) this.triggerHeldOff = false;
     else if (this.suspended) this.triggerHeldOff = true;
     // `fireBlocked` is set by whatever currently owns the hands — a grenade or the knife.
-    const blocked = this.fireBlocked || this.suspended || this.triggerHeldOff;
+    // Both hands are on the rungs: no firing from a ladder (2026-12-10).
+    const blocked = this.fireBlocked || this.suspended || this.triggerHeldOff || sim.onLadder;
     wi.fireHeld = !blocked && isDown(buttons, Btn.Fire);
     wi.firePressed = !blocked && justPressed(buttons, prevButtons, Btn.Fire);
     // `suspended` takes the sights too, which `fireBlocked` deliberately does not. See the

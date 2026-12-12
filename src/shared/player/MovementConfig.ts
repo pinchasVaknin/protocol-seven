@@ -44,6 +44,8 @@ export interface MovementConfig {
   gravity: number;
   /** Terminal velocity, m/s. Also keeps per-tick displacement under the capsule radius. */
   maxFallSpeed: number;
+  /** Speed up or down a ladder, m/s. */
+  climbSpeed: number;
   /** Grace period after walking off a ledge during which jump still works, seconds. */
   coyoteTime: number;
   /** How long early jump presses are remembered, seconds. */
@@ -132,6 +134,7 @@ export const DEFAULT_MOVEMENT_CONFIG: MovementConfig = {
   jumpHeight: 0.95,
   gravity: 18,
   maxFallSpeed: 32,
+  climbSpeed: 2.2,
   coyoteTime: 0.08,
   jumpBufferTime: 0.1,
 
@@ -247,6 +250,7 @@ export const MOVEMENT_TUNABLES: Readonly<Record<keyof MovementConfig, TunableMet
   jumpHeight: { label: 'Jump height', group: 'Jump', min: 0.2, max: 2.5, step: 0.05, unit: 'm' },
   gravity: { label: 'Gravity', group: 'Jump', min: 5, max: 40, step: 0.5, unit: 'm/s²' },
   maxFallSpeed: { label: 'Terminal vel', group: 'Jump', min: 10, max: 80, step: 1, unit: 'm/s' },
+  climbSpeed: { label: 'Ladder speed', group: 'Jump', min: 0.5, max: 6, step: 0.1, unit: 'm/s' },
   coyoteTime: { label: 'Coyote time', group: 'Jump', min: 0, max: 0.3, step: 0.01, unit: 's' },
   jumpBufferTime: { label: 'Jump buffer', group: 'Jump', min: 0, max: 0.3, step: 0.01, unit: 's' },
 

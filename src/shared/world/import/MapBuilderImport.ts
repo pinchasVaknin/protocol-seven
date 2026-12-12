@@ -101,8 +101,12 @@ const GAME_MATERIALS: ReadonlySet<string> = new Set(MATERIAL_KEYS);
 /** Hitbox tags whose boxes the player collides with. Anything else is not a wall. */
 const COLLIDING_TAGS: ReadonlySet<string> = new Set(['wall', 'cover', 'ramp', 'door']);
 
-/** The tag whose boxes are ladders: climbed, not collided with. */
-const CLIMB_TAG = 'climb';
+/**
+ * The tags whose boxes are ladders: climbed, not collided with. The studio exports `ladder`,
+ * which says what it is; `climb` is the name it used before the rename, and is still read so
+ * that a map exported earlier keeps its ladders instead of quietly losing them.
+ */
+const CLIMB_TAGS: ReadonlySet<string> = new Set(['ladder', 'climb']);
 
 const EMPTY_STATS: ImportStats = {
   brushes: 0,
@@ -360,7 +364,7 @@ function readHitboxes(
   raw.forEach((h: unknown, i) => {
     if (!isObject(h)) return;
     const tag = typeof h['tag'] === 'string' ? h['tag'] : 'wall';
-    if (tag === CLIMB_TAG && h['solid'] !== false) {
+    if (CLIMB_TAGS.has(tag) && h['solid'] !== false) {
       readClimbZones(h, i, climb, errors);
       return;
     }

@@ -674,8 +674,6 @@ export class PlayerController {
 
     sim.onLadder = true;
     const climbing = forward > 0 ? 1 : forward < 0 ? -1 : 0;
-    sim.vx = 0;
-    sim.vz = 0;
     sim.vy = this.cfg.climbSpeed * climbing;
     sim.grounded = false;
     sim.coyote = 0;

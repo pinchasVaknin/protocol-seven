@@ -112,6 +112,28 @@ describe('importBuilderMap', () => {
     expect(hidden.find((b) => b.seeThrough === true)?.position.x).toBe(9);
   });
 
+  it('reads a ladder under either tag name, and makes a collider of neither', () => {
+    const raw = fixture();
+    (raw['hitboxes'] as Record<string, unknown>[]).push({
+      id: 'lad', tag: 'ladder', solid: true, material: 'concrete',
+      boxes: [{ material: 'concrete', center: [12, 2, 0], size: [0.9, 3.2, 0.3], rotationDeg: [10, 0, 0] }],
+    }, {
+      // `climb` is what the studio exported before the rename. An older file keeps its ladders.
+      id: 'old', tag: 'climb', solid: true, material: 'concrete',
+      boxes: [{ material: 'concrete', center: [-12, 2, 0], size: [0.9, 3.2, 0.3], rotationDeg: [0, 0, 10] }],
+    });
+    const r = importBuilderMap(raw, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.climbZones?.map((z) => z.position.x).sort((a, b) => a - b)).toEqual([-12, 12]);
+    // Neither tag is a wall: a ladder is walked into, not bumped into, so the collider count
+    // is the one the same map has without them.
+    const base = importBuilderMap(fixture(), OPTIONS);
+    if (!base.ok) throw new Error(base.errors.join('\n'));
+    const loaded = loadMapCollision(r.def);
+    expect(loaded.collision.colliders.climbCount).toBe(2);
+    expect(loaded.stats.colliders).toBe(loadMapCollision(base.def).stats.colliders);
+  });
+
   it('reads the game points straight from the file', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));

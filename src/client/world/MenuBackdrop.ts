@@ -230,6 +230,18 @@ export class MenuBackdrop {
   }
 
   /**
+   * The built world, or null while there is none.
+   *
+   * Here for the picture probe, which adds the map's model files to this root. The menu
+   * itself does not load them -- behind a menu they would be megabytes for a backdrop -- but
+   * a picture of a map without its scenery is a picture of a different map, and on map 1,
+   * which is almost entirely models, it is a picture of an empty field.
+   */
+  get world(): LoadedMap | null {
+    return this.map;
+  }
+
+  /**
    * Ask for `mapId` behind the menu.
    *
    * Idempotent for the map already shown or already building; a different id disposes what

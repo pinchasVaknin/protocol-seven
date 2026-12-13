@@ -1,8 +1,17 @@
 import * as THREE from 'three';
 import { findMap, MAPS } from '../../shared/modes/ModeRegistry';
+import {
+  GALLERY_GROUPS,
+  SHOTS_PER_GROUP,
+  heroShot,
+  shotsFor,
+  type GalleryGroup,
+  type ShotDef,
+} from '../../shared/world/maps/gallery';
 import { CharacterAssetService } from '../characters/CharacterAssetService';
 import { ProceduralTextures } from '../engine/ProceduralTextures';
 import { Renderer } from '../engine/Renderer';
+import { MapModels } from '../world/MapModels';
 import { MenuBackdrop } from '../world/MenuBackdrop';
 
 /**
@@ -19,10 +28,25 @@ import { MenuBackdrop } from '../world/MenuBackdrop';
  *
  * `?map=<id>` picks the map. `window.__mapThumb.render()` resolves to the data URL once the
  * build has landed and a few frames have run the dolly a little way in from its end.
+ *
+ * ## The map's own scenery, which the menu does not draw
+ *
+ * `MenuBackdrop` builds the map and never loads its model files: behind a menu they would be
+ * megabytes for a backdrop. A *picture* of a map needs them -- map 1 is 370 placements over
+ * 38 files, and without them its picture is a green field with a wall in it. So the probe
+ * loads them into the backdrop's root and waits, before any frame is run.
+ *
+ * ## The gallery, over the same build
+ *
+ * `render()` with no argument is the hero: the vista camera, the picture Play Solo's cards
+ * crop. `render('flags', 2)` is one of the loading gallery's, from `shotsFor` -- the same
+ * scene, a different camera, so a whole group costs one map build instead of five. The
+ * camera is built here rather than reused from the backdrop because a shot is a place to
+ * stand and not a move through the map, and `MenuBackdrop` only owns moves.
  */
 
 const wanted = new URLSearchParams(window.location.search).get('map') ?? '';
-let entry;
+let entry: ReturnType<typeof findMap>;
 try {
   entry = findMap(wanted);
 } catch {
@@ -63,7 +87,16 @@ const backdrop = new MenuBackdrop({
 backdrop.combat = false;
 backdrop.prepare(mapId);
 
-async function render(): Promise<string> {
+const models = new MapModels();
+let settling: Promise<THREE.Camera> | null = null;
+
+/** The built scene with its scenery in it, settled. Done once however many pictures follow. */
+function settled(): Promise<THREE.Camera> {
+  settling ??= settle();
+  return settling;
+}
+
+async function settle(): Promise<THREE.Camera> {
   const deadline = performance.now() + 60_000;
   let cam = backdrop.frame(DT, WIDTH / HEIGHT);
   while (cam === null) {
@@ -71,20 +104,60 @@ async function render(): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 20));
     cam = backdrop.frame(DT, WIDTH / HEIGHT);
   }
-  // The vista — before the centre, looking through it — rather than the dolly's frame; a few
-  // frames first so the particulate has drifted off its seed, then draw once and read in the
-  // same task.
+  const root = backdrop.world?.root;
+  if (root !== undefined && (entry.def.models?.length ?? 0) > 0) {
+    const drawn = await models.load(root, entry.def);
+    if (drawn === 0) throw new Error(`map picture: "${mapId}" lists models and not one of them loaded`);
+  }
+  // A few frames so the particulate has drifted off its seed.
   const frames = Math.round(ELAPSED_SECONDS / DT);
   for (let i = 0; i < frames; i++) cam = backdrop.frame(DT, WIDTH / HEIGHT) ?? cam;
-  const vista = backdrop.vistaCamera(WIDTH / HEIGHT) ?? cam;
-  renderer.render(scene, vista, null);
+  return cam;
+}
+
+/** A camera stood where the shot says and aimed where it says. */
+function cameraFor(shot: ShotDef): THREE.PerspectiveCamera {
+  const camera = new THREE.PerspectiveCamera(shot.fov, WIDTH / HEIGHT, 0.1, 2000);
+  camera.position.set(shot.eye.x, shot.eye.y, shot.eye.z);
+  camera.lookAt(shot.at.x, shot.at.y, shot.at.z);
+  return camera;
+}
+
+function shotOf(group: GalleryGroup, index: number): ShotDef {
+  const shots = shotsFor(entry.def, group);
+  const shot = shots[index];
+  if (shot === undefined) {
+    throw new Error(`map picture: "${mapId}" has no ${group} shot ${index}; there are ${shots.length}`);
+  }
+  return shot;
+}
+
+async function render(group?: GalleryGroup, index?: number): Promise<string> {
+  await settled();
+  const shot = group === undefined || index === undefined ? heroShot(entry.def) : shotOf(group, index);
+  renderer.render(scene, cameraFor(shot), null);
   return canvas.toDataURL('image/jpeg', QUALITY);
 }
 
 declare global {
   interface Window {
-    __mapThumb?: { mapId: string; render: () => Promise<string> };
+    __mapThumb?: {
+      mapId: string;
+      groups: readonly GalleryGroup[];
+      perGroup: number;
+      /** False for a map with no objectives: its three groups would be the same five shots. */
+      wantsGallery: boolean;
+      render: (group?: GalleryGroup, index?: number) => Promise<string>;
+    };
   }
 }
 
-window.__mapThumb = { mapId, render };
+window.__mapThumb = {
+  mapId,
+  groups: GALLERY_GROUPS,
+  perGroup: SHOTS_PER_GROUP,
+  // The testbed is the Shooting Range's map and declares no objectives, so `flags` and `bomb`
+  // would derive the same ring `regular` does -- ten identical files for nothing.
+  wantsGallery: entry.def.objectives.length > 0,
+  render,
+};

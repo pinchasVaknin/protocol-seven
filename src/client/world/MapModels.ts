@@ -119,7 +119,11 @@ export class MapModels {
   //#region Private Methods
   /** One file: read it, instance its placements, answer how many meshes it added. May reject. */
   private async loadOne(root: THREE.Object3D, url: string, placements: ModelDef[]): Promise<number> {
-    const template = await loadTemplate(url);
+    return this.place(root, await loadTemplate(url), placements);
+  }
+
+  /** One template's placements into the scene. Answers how many meshes it added. */
+  private place(root: THREE.Object3D, template: ModelTemplate, placements: ModelDef[]): number {
     // The world may be gone by the time a file lands; the root is what to ask.
     if (this.disposed || root.parent === null) {
       disposeTemplate(template);

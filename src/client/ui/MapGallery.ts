@@ -47,17 +47,35 @@ import {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
-/** Up out of the black, seconds. */
-const FADE_IN_SECONDS = 0.35;
+/**
+ * The pacing, which is a decision and not a default.
+ *
+ * It used to be 0.35 up, 0.7 held, 0.35 down -- 1.4 seconds a picture -- and the human read
+ * that as dry: "the change between pictures feels a bit too fast, it should be a little more
+ * cinematic" (2026-12-14). It is now a shade under three seconds, which is long enough for a
+ * picture to be looked at rather than registered, and the fades are long enough to read as
+ * dissolves. Two of these is the minimum a launch holds for, so this is also the floor on how
+ * long a launch takes with everything already cached: about five and a half seconds.
+ */
+export const FADE_IN_SECONDS = 0.6;
 
 /** Held at full, seconds. The next picture is fetched during this. */
-const HOLD_SECONDS = 0.7;
+export const HOLD_SECONDS = 1.6;
 
 /** Back down to black, seconds. */
-const FADE_OUT_SECONDS = 0.35;
+export const FADE_OUT_SECONDS = 0.6;
+
+/**
+ * How much the picture grows across its time on screen.
+ *
+ * A photograph held for three seconds is a freeze; the same photograph drifting slowly into
+ * the frame is a shot. Three per cent over the whole picture, which is below what the eye
+ * reads as movement and above what it reads as still.
+ */
+const PUSH = 0.03;
 
 /** One picture, end to end. */
-const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
+export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
 
 /** Whole pictures the launch waits for even with nothing left to load. See the file comment. */
 export const MINIMUM_PICTURES = 2;
@@ -71,7 +89,9 @@ export class MapGallery {
   private readonly root: HTMLElement;
   private readonly picture: HTMLImageElement;
   private readonly caption: HTMLElement;
-  private readonly fill: HTMLElement;
+  private readonly range: HTMLElement;
+  private readonly round: HTMLElement;
+  private readonly trail: HTMLElement;
 
   /** The pictures in rotation, in order. At least one: a map always has its hero. */
   private paths: readonly string[] = [];
@@ -94,11 +114,22 @@ export class MapGallery {
 
     this.caption = el('p', 'op-gallery__caption');
 
-    const track = el('div', 'op-gallery__track');
-    this.fill = el('div', 'op-gallery__fill');
-    track.appendChild(this.fill);
+    // The meter is a round sent down a rail at a target: how far it has flown is how much
+    // of the work is done, and the hit is the end of it. The human asked for the loading to
+    // be worth looking at (2026-12-14), and this is the game's own language for a distance.
+    this.range = el('div', 'op-gallery__range');
+    this.trail = el('div', 'op-gallery__trail');
+    this.round = el('div', 'op-gallery__round');
+    const rail = el('div', 'op-gallery__rail');
+    const muzzle = el('div', 'op-gallery__muzzle');
+    muzzle.textContent = '\u25B8';
+    const target = el('div', 'op-gallery__target');
+    target.textContent = '\u25CE';
+    this.range.append(rail, this.trail, this.round, muzzle, target);
 
-    this.root.append(this.picture, this.caption, track);
+    // The name goes above the picture and the meter below it: the first thing read and the
+    // last thing checked, with the map itself between them.
+    this.root.append(this.picture, this.caption, this.range);
     host.appendChild(this.root);
   }
   //#endregion
@@ -121,9 +152,12 @@ export class MapGallery {
     this.elapsed = 0;
     this.seen = 0;
     this.caption.textContent = nameOf(mapId);
-    this.fill.style.width = '0%';
+    this.range.dataset['hit'] = '0';
+    this.trail.style.width = '0%';
+    this.round.style.left = '0%';
     this.picture.src = this.paths[0] ?? '';
     this.picture.style.opacity = '0';
+    this.picture.style.transform = 'scale(1)';
     this.root.hidden = false;
   }
 
@@ -148,7 +182,15 @@ export class MapGallery {
       this.picture.src = this.paths[this.index] ?? '';
     }
     this.picture.style.opacity = String(opacityAt(this.elapsed));
-    this.fill.style.width = `${Math.round(clamp01(ratio) * 100)}%`;
+    // Driven from the rotation's own elapsed seconds rather than a CSS animation, for the
+    // same reason the fade is: a tab nobody is looking at must not be running this.
+    const through = clamp01(this.elapsed / PICTURE_SECONDS);
+    this.picture.style.transform = `scale(${(1 + PUSH * through).toFixed(4)})`;
+
+    const flown = clamp01(ratio);
+    this.round.style.left = `${(flown * 100).toFixed(1)}%`;
+    this.trail.style.width = `${(flown * 100).toFixed(1)}%`;
+    this.range.dataset['hit'] = flown >= 1 ? '1' : '0';
   }
 
   hide(): void {
@@ -167,6 +209,10 @@ export class MapGallery {
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
 /** The rotation for this map in this mode, or the hero alone for a map with no gallery. */
+export function galleryPaths(mapId: string, modeId: GameModeId): readonly string[] {
+  return pathsFor(mapId, modeId);
+}
+
 function pathsFor(mapId: string, modeId: GameModeId): readonly string[] {
   const def = defOf(mapId);
   if (def === null || !hasGallery(def)) return [heroPath(mapId)];

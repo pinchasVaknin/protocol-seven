@@ -7,6 +7,7 @@ import { WARMUP_MATCH_ID } from '../shared/net/Skirmish';
 import { Cheat, CheatOutcome, cheatCodeToggling } from '../shared/cheats/Cheats';
 import type { WelcomeInfo } from '../shared/net/Messages';
 import type { SummaryInfo } from '../shared/net/Messages';
+import { MINIMUM_PICTURES, PICTURE_SECONDS } from './ui/MapGallery';
 import { Game } from './Game';
 import { FakeElement } from './ui/testing/dom';
 
@@ -86,6 +87,8 @@ let spectated: unknown = null;
 /** What `streaks.activeChopperFor` answers: a live Chopper Gunner, or null. */
 let chopper: unknown = null;
 let buildQueue: BuildQueueDouble;
+/** The launch's byte warming. Finished by default; a test that cares holds it open. */
+let launchQueue: { total: number; finished: number; started: string[][]; cancelled: number };
 let handshakeResult: (() => Promise<unknown>) | null;
 let gpuHold: boolean;
 
@@ -268,6 +271,32 @@ vi.mock('./MatchWorld', async (importOriginal) => ({
 
         applyMovementConfig(): void {}
         applyWeaponConfig(): void {}
+    },
+}));
+
+vi.mock('./world/LaunchQueue', () => ({
+    LaunchQueue: class {
+        get total(): number {
+            return launchQueue.total;
+        }
+
+        get finished(): number {
+            return launchQueue.finished;
+        }
+
+        get complete(): boolean {
+            return launchQueue.finished >= launchQueue.total;
+        }
+
+        start(first: readonly string[], rest: readonly string[]): void {
+            launchQueue.started.push([...first, ...rest]);
+        }
+
+        cancel(): void {
+            launchQueue.cancelled += 1;
+            launchQueue.total = 0;
+            launchQueue.finished = 0;
+        }
     },
 }));
 
@@ -517,6 +546,7 @@ function installEnvironment(): void {
     gpuHold = false;
     handshakeResult = null;
     lastHandshakeOptions = null;
+    launchQueue = { total: 0, finished: 0, started: [], cancelled: 0 };
     buildQueue = {
         started: [],
         taken: [],
@@ -718,8 +748,10 @@ function rig(): Rig {
  * each, each longer than a picture.
  */
 function seeTheMinimum(r: Rig): void {
-    r.frame(1500);
-    r.frame(1500);
+    // One frame longer than a picture, per picture the launch insists on. Read from the
+    // gallery's own pacing rather than copied: the two used to drift apart silently, and a
+    // slower slideshow then read here as a launch that never finished.
+    for (let i = 0; i < MINIMUM_PICTURES; i++) r.frame(PICTURE_SECONDS * 1000 + 1);
 }
 
 /** A `Welcome`, with only the fields this file reads spelled out. */
@@ -1636,6 +1668,50 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(buildQueue.taken).toEqual(['mp_foundry']);
         // Adopted, not rebuilt: this is the whole point of having waited.
         expect(worlds[0]?.deps['prebuiltMap']).toEqual({ def: { id: 'mp_foundry' } });
+    });
+
+    it('keeps the pictures up until the map\'s files are in, not only until it is built', () => {
+        // The models used to be fetched after the cut, so the intro camera flew over a world
+        // still arriving. "The pictures run until the map is ready at 100%, and only then the
+        // camera" (the human, 2026-12-14). Built is half of ready; the files are the other.
+        const r = launched();
+        launchQueue.total = 3;
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+        expect(r.game.currentState).toBe('MENU');
+
+        launchQueue.finished = 3;
+        r.frame(16);
+        expect(r.game.currentState).toBe('MATCH');
+    });
+
+    it('asks for the opening pictures before the map\'s models', () => {
+        // Our own queue rather than a hint to the browser (the human, 2026-12-14): the first
+        // picture is what the player is looking at, so nothing shares the pipe with it.
+        launched();
+        const asked = launchQueue.started[0] ?? [];
+        expect(asked.length).toBeGreaterThan(0);
+        for (const url of asked.slice(0, 2)) expect(url).toContain('/maps/');
+    });
+
+    it('goes without the files rather than strand the player when one never answers', () => {
+        const r = launched();
+        launchQueue.total = 3;
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+        expect(r.game.currentState).toBe('MENU');
+
+        // Twenty seconds of its own frames, and it stops waiting.
+        for (let i = 0; i < 30; i++) r.frame(1000);
+        expect(r.game.currentState).toBe('MATCH');
+    });
+
+    it('drops the warming with the launch it belongs to', () => {
+        const r = launched();
+        launchQueue.total = 3;
+        r.game.transitionTo('MATCH');
+        r.frame(16);
+        expect(launchQueue.cancelled).toBe(1);
     });
 
     it('hands the map over once, so a later world cannot adopt one the first owns', () => {

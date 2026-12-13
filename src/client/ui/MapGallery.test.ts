@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MapGallery, MINIMUM_PICTURES } from './MapGallery';
+import {
+    FADE_IN_SECONDS,
+    FADE_OUT_SECONDS,
+    HOLD_SECONDS,
+    MapGallery,
+    MINIMUM_PICTURES,
+    PICTURE_SECONDS,
+} from './MapGallery';
 import { FakeElement, installFakeDom, type FakeDom } from './testing/dom';
 
 /**
@@ -49,8 +56,10 @@ function opacity(r: Rig): number {
     return Number(shot(r).style['opacity'] ?? '0');
 }
 
-/** One whole picture: in, held, out. Kept in step with the screen's own constants. */
-const PICTURE_SECONDS = 0.35 + 0.7 + 0.35;
+/** Where the round has flown to, as the style says it. */
+function flown(r: Rig): string {
+    return find(r.root, 'op-gallery__round').style['left'] ?? '';
+}
 
 // ---------------------------------------------------------------------------- the surface
 
@@ -64,13 +73,13 @@ describe('MapGallery: the surface it builds', () => {
         expect(r.gallery.visible).toBe(false);
     });
 
-    it('is a picture, a caption and a track', () => {
+    it('is a picture, the map\'s name, and the range the meter is shot down', () => {
         const r = rig();
 
         expect(r.root.children.map((c) => c.className)).toEqual([
             'op-gallery__shot',
             'op-gallery__caption',
-            'op-gallery__track',
+            'op-gallery__range',
         ]);
     });
 
@@ -132,9 +141,9 @@ describe('MapGallery: the rotation, on the render pass own clock', () => {
         r.gallery.show('mp_foundry', 'TDM');
 
         expect(opacity(r)).toBe(0);
-        r.gallery.update(0.175, 0);
+        r.gallery.update(FADE_IN_SECONDS / 2, 0);
         expect(opacity(r)).toBeCloseTo(0.5, 2);
-        r.gallery.update(0.175, 0);
+        r.gallery.update(FADE_IN_SECONDS / 2, 0);
         expect(opacity(r)).toBe(1);
     });
 
@@ -142,11 +151,11 @@ describe('MapGallery: the rotation, on the render pass own clock', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
 
-        r.gallery.update(0.7, 0);
+        r.gallery.update(FADE_IN_SECONDS, 0);
         expect(opacity(r)).toBe(1);
-        r.gallery.update(0.35, 0);
+        r.gallery.update(HOLD_SECONDS - 0.01, 0);
         expect(opacity(r)).toBe(1);
-        r.gallery.update(0.175, 0);
+        r.gallery.update(0.01 + FADE_OUT_SECONDS / 2, 0);
         expect(opacity(r)).toBeCloseTo(0.5, 2);
     });
 
@@ -167,9 +176,11 @@ describe('MapGallery: the rotation, on the render pass own clock', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'DOM');
 
-        // Driven at 60 Hz, the way the render pass drives it: five whole pictures is 420
-        // frames, and exact multiples of a float period are not a thing a real dt produces.
-        for (let i = 0; i < 420; i++) r.gallery.update(1 / 60, 0);
+        // Driven at 60 Hz, the way the render pass drives it, until five whole pictures have
+        // been seen: a period that is not an exact number of frames is the ordinary case, and
+        // the frame that carries a picture over is the one that starts the next.
+        const cap = Math.ceil(PICTURE_SECONDS * 6 * 60);
+        for (let i = 0; i < cap && r.gallery.shown < 5; i++) r.gallery.update(1 / 60, 0);
 
         expect(shot(r).src).toBe('/maps/mp_foundry/flags/00.jpg');
         expect(r.gallery.shown).toBe(5);
@@ -216,36 +227,60 @@ describe('MapGallery: the rotation, on the render pass own clock', () => {
 
 // ---------------------------------------------------------------------------- the bar
 
-describe('MapGallery: the bar is the readiness it was handed', () => {
-    it('is the ratio, as a percentage', () => {
+describe('MapGallery: the meter is the readiness it was handed', () => {
+    it('flies the round as far down the range as the work has got', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
 
         r.gallery.update(0.016, 0.42);
 
-        expect(find(r.root, 'op-gallery__fill').style['width']).toBe('42%');
+        expect(flown(r)).toBe('42.0%');
+        expect(find(r.root, 'op-gallery__trail').style['width']).toBe('42.0%');
     });
 
-    it('cannot be overfilled or driven backwards by a caller that miscounts', () => {
+    it('strikes the target only when the work is actually done', () => {
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+
+        r.gallery.update(0.016, 0.99);
+        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('0');
+
+        r.gallery.update(0.016, 1);
+        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('1');
+    });
+
+    it('cannot be overshot or driven backwards by a caller that miscounts', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
 
         r.gallery.update(0.016, 4);
-        expect(find(r.root, 'op-gallery__fill').style['width']).toBe('100%');
+        expect(flown(r)).toBe('100.0%');
 
         r.gallery.update(0.016, -1);
-        expect(find(r.root, 'op-gallery__fill').style['width']).toBe('0%');
+        expect(flown(r)).toBe('0.0%');
     });
 
-    it('starts empty on every show, rather than where the last one left it', () => {
+    it('starts from the muzzle on every show, rather than where the last one left it', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
         r.gallery.update(0.016, 1);
 
         r.gallery.show('mp_depot', 'TDM');
 
-        expect(find(r.root, 'op-gallery__fill').style['width']).toBe('0%');
+        expect(flown(r)).toBe('0%');
+        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('0');
         expect(r.gallery.shown).toBe(0);
+    });
+
+    it('pushes the picture slowly in across its time on screen, so a still is not a freeze', () => {
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        expect(shot(r).style['transform']).toBe('scale(1)');
+
+        r.gallery.update(PICTURE_SECONDS / 2, 0);
+        const half = Number((shot(r).style['transform'] ?? '').replace(/[^0-9.]/g, ''));
+        expect(half).toBeGreaterThan(1);
+        expect(half).toBeLessThan(1.03);
     });
 });
 

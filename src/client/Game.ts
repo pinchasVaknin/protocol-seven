@@ -62,7 +62,8 @@ import { logger } from '../shared/core/Log';
 import { applyFrameScale } from './ui/Frame';
 import { viewport } from './ui/Viewport';
 import { LoadingScreen } from './ui/LoadingScreen';
-import { MapGallery, MINIMUM_PICTURES } from './ui/MapGallery';
+import { galleryPaths, MapGallery, MINIMUM_PICTURES } from './ui/MapGallery';
+import { LaunchQueue } from './world/LaunchQueue';
 import type { MapBuildProgress } from './world/MapRender';
 import { VoteOverlay } from './ui/VoteOverlay';
 import { QuickLoadout } from './ui/QuickLoadout';
@@ -167,6 +168,12 @@ const CHARACTER_DECK_SALT = 0x5c1a_9e77;
  * still leaves the screen animating -- the chunks are the thing being measured, and the worst
  * single one is what sets the real floor, not this.
  */
+/**
+ * The longest a launch waits for its files before going without them, in seconds of its own
+ * frames. Generous: it is a stop against a fetch that never answers, not a pacing choice.
+ */
+const WARM_CAP_SECONDS = 20;
+
 const SOLO_BUILD_BUDGET_MS = 20;
 //#endregion
 
@@ -286,6 +293,10 @@ export class Game {
 
   /** The map's own pictures, shown while a launch builds it. Over the fallback above. */
   private readonly gallery: MapGallery;
+  /** The order this launch's bytes are fetched in. See `LaunchQueue`. */
+  private readonly launchQueue = new LaunchQueue();
+  /** Seconds of launch spent waiting on those bytes, for the cap below. */
+  private soloWarmSeconds = 0;
 
   /**
    * The map a solo launch is waiting on, or null when none is.
@@ -1477,6 +1488,11 @@ export class Game {
     this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
     this.gallery.show(mapId, this.selection.modeId);
+    // The pictures the player is about to look at, then the map's models behind them. Both
+    // are warmed here rather than left to race: the launch does not end until they are in.
+    const pictures = galleryPaths(mapId, this.selection.modeId);
+    this.launchQueue.start(pictures.slice(0, MINIMUM_PICTURES), modelUrlsOf(mapId));
+    this.soloWarmSeconds = 0;
   }
 
   /**
@@ -1499,10 +1515,21 @@ export class Game {
     if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
 
     const built = this.buildQueue.hasReady(mapId);
-    this.gallery.update(dt, built ? 1 : ratioOf(this.buildQueue.progress));
+    // Ready is both: the geometry built and the files in. The models used to be fetched after
+    // the cut, which is why the intro camera flew over a world still arriving -- it did not
+    // hide the loading, it showed it (fix plan, the fact behind all of stage 2). The meter
+    // counts both pieces of work as one, so it cannot reach the end with half of it left.
+    // One file on a dead connection cannot strand a player in a slideshow with no way out,
+    // so the wait on the warm is capped -- the same judgement the splash makes about its own
+    // decode. Past the cap the match starts and the stragglers land in it, which is exactly
+    // the behaviour this replaced, for the one launch in a thousand that needs it.
+    this.soloWarmSeconds += Math.max(0, dt);
+    const warmed = this.launchQueue.complete || this.soloWarmSeconds >= WARM_CAP_SECONDS;
+    const ready = built && warmed;
+    this.gallery.update(dt, ready ? 1 : readinessOf(this.buildQueue.progress, this.launchQueue));
     // The pictures are also how the map and the mode are announced, so a build that lands in
     // one frame is still looked at. `MapGallery` says why two of them.
-    if (!built || this.gallery.shown < MINIMUM_PICTURES) return;
+    if (!ready || this.gallery.shown < MINIMUM_PICTURES) return;
 
     this.pendingSoloMap = this.buildQueue.take(mapId);
     this.soloLaunchMapId = null;
@@ -1515,6 +1542,7 @@ export class Game {
     if (this.soloLaunchMapId === null) return;
     this.soloLaunchMapId = null;
     this.buildQueue.cancel();
+    this.launchQueue.cancel();
     this.gallery.hide();
   }
 
@@ -2010,13 +2038,28 @@ function clampFov(v: number): number {
 }
 
 /**
- * The build's progress as a fraction, or nothing at all before the first chunk reports.
+ * How ready a launch is, over both of the things it is waiting for.
  *
- * A build that has not said anything yet is 0, not a guess: the bar's whole promise is that
- * it is the real chunk count (`LoadingScreen` states the rule, `MapGallery` inherits it).
+ * The chunks of the build and the files of the queue are added as one pile of work rather
+ * than averaged as two fractions, so a map with four chunks and forty files does not show
+ * half done with forty files to go. A build that has not said anything yet contributes 0 and
+ * not a guess: the meter's whole promise is that it is the real count of work (`LoadingScreen`
+ * states the rule, `MapGallery` inherits it).
  */
-function ratioOf(progress: MapBuildProgress | null): number {
-  if (progress === null || progress.total <= 0) return 0;
-  return Math.min(1, progress.done / progress.total);
+function readinessOf(progress: MapBuildProgress | null, queue: LaunchQueue): number {
+  const chunks = progress === null ? 0 : Math.max(0, progress.total);
+  const total = chunks + queue.total;
+  if (total <= 0) return 0;
+  const done = (progress === null ? 0 : Math.min(progress.done, chunks)) + queue.finished;
+  return Math.min(1, done / total);
+}
+
+/** Every distinct model file this map places, in the order the map lists them. */
+function modelUrlsOf(mapId: string): readonly string[] {
+  try {
+    return [...new Set((findMap(mapId).def.models ?? []).map((m) => m.url))];
+  } catch {
+    return [];
+  }
 }
 //#endregion

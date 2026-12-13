@@ -1,7 +1,18 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
-import type { ModelDef } from '../../shared/world/maps/types';
-import { buildInstances, groupByUrl, normaliseScene, placementMatrix, templateOf } from './MapModels';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MapDef, ModelDef } from '../../shared/world/maps/types';
+import { LoadGate } from './LoadGate';
+import { MapModels, buildInstances, groupByUrl, normaliseScene, placementMatrix, templateOf } from './MapModels';
+
+/** The one file read is stubbed, so these tests are about the bookkeeping and not the network. */
+const loadAsyncStub = vi.fn();
+vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
+  GLTFLoader: class {
+    async loadAsync(url: string): Promise<unknown> {
+      return loadAsyncStub(url);
+    }
+  },
+}));
 
 /**
  * The studio's arithmetic, held here so a model placed in the game lands where it was placed in
@@ -97,5 +108,59 @@ describe('instancing', () => {
     const material = template.meshes[0]?.material as THREE.MeshLambertMaterial;
     expect(material.isMeshLambertMaterial).toBe(true);
     expect(material.color.getHex()).toBe(0x336699);
+  });
+});
+
+// --------------------------------------------------------------- the gate sees every file
+
+/**
+ * What `load` hands the sink, which is the one thing easy to get wrong here: the task that can
+ * *reject*. Hand over the caught one instead and the gate counts every 404 as a success, the
+ * loading screen reaches 100% over a map that drew nothing, and nothing says so.
+ */
+describe('what the loading gate is told', () => {
+  function placed(url: string, x: number): ModelDef {
+    return {
+      url,
+      position: { x, y: 0, z: 0 },
+      rotationDeg: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+    };
+  }
+
+  beforeEach(() => {
+    loadAsyncStub.mockReset();
+  });
+
+  it('registers one task a file, and a file that fails is a file that is done', async () => {
+    const loaded: string[] = [];
+    loadAsyncStub.mockImplementation(async (url: string) => {
+      loaded.push(url);
+      if (url === 'gone.glb') throw new Error('404');
+      return { scene: new THREE.Group() };
+    });
+
+    const gate = new LoadGate();
+    const root = new THREE.Group();
+    new THREE.Scene().add(root);
+    const def = { models: [placed('good.glb', 0), placed('gone.glb', 1)] } as unknown as MapDef;
+    await new MapModels().load(root, def, gate);
+
+    expect([...loaded].sort()).toEqual(['gone.glb', 'good.glb']);
+    expect(await gate.whenOpen()).toEqual({ done: 2, total: 2, failed: 1, ratio: 1 });
+  });
+
+  it('counts a file once however many placements it has', async () => {
+    loadAsyncStub.mockImplementation(async () => ({ scene: new THREE.Group() }));
+    const gate = new LoadGate();
+    const root = new THREE.Group();
+    new THREE.Scene().add(root);
+    const def = {
+      models: [placed('one.glb', 0), placed('one.glb', 1), placed('one.glb', 2)],
+    } as unknown as MapDef;
+    await new MapModels().load(root, def, gate);
+
+    // Three placements, one file, one fetch: the whole point of grouping by url.
+    expect(gate.progress.total).toBe(1);
   });
 });

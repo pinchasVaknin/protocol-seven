@@ -27,6 +27,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { logger } from '../../shared/core/Log';
 import type { MapDef, ModelDef } from '../../shared/world/maps/types';
+import type { LoadSink } from './LoadGate';
 import { freezeSubtree } from './StaticMatrices';
 //#endregion
 
@@ -77,25 +78,23 @@ export class MapModels {
    * Not on the critical path: the match is already running, and until a file lands its
    * placements are simply not drawn. Resolves with how many instanced meshes were added.
    */
-  async load(root: THREE.Object3D, def: MapDef): Promise<number> {
+  /**
+   * Every file of the map, read once each, with a mesh per distinct shape in it.
+   *
+   * `sink` is how a loading screen learns that this is happening: one task per file, so the
+   * progress it shows is the real file count and not a guess. The task handed over is the one
+   * that can reject, which is what lets the sink tell a file that failed from one that landed
+   * -- the failure is swallowed here, where the consequence is known and logged.
+   */
+  async load(root: THREE.Object3D, def: MapDef, sink?: LoadSink): Promise<number> {
     const groups = groupByUrl(def.models ?? []);
     let added = 0;
     await Promise.all(
       [...groups].map(async ([url, placements]) => {
+        const task = this.loadOne(root, url, placements);
+        sink?.add(url, task);
         try {
-          const template = await loadTemplate(url);
-          // The world may be gone by the time a file lands; the root is what to ask.
-          if (this.disposed || root.parent === null) {
-            disposeTemplate(template);
-            return;
-          }
-          this.templates.push(template);
-          for (const mesh of buildInstances(template, placements)) {
-            this.meshes.push(mesh);
-            root.add(mesh);
-            freezeSubtree(mesh);
-            added += 1;
-          }
+          added += await task;
         } catch (error) {
           log.warn(`${url} did not load; its placements stay undrawn. ${String(error)}`);
         }
@@ -113,6 +112,28 @@ export class MapModels {
     this.meshes.length = 0;
     for (const template of this.templates) disposeTemplate(template);
     this.templates.length = 0;
+  }
+  //#endregion
+
+  // ===================================== PRIVATE METHODS ====================================== \
+  //#region Private Methods
+  /** One file: read it, instance its placements, answer how many meshes it added. May reject. */
+  private async loadOne(root: THREE.Object3D, url: string, placements: ModelDef[]): Promise<number> {
+    const template = await loadTemplate(url);
+    // The world may be gone by the time a file lands; the root is what to ask.
+    if (this.disposed || root.parent === null) {
+      disposeTemplate(template);
+      return 0;
+    }
+    this.templates.push(template);
+    let added = 0;
+    for (const mesh of buildInstances(template, placements)) {
+      this.meshes.push(mesh);
+      root.add(mesh);
+      freezeSubtree(mesh);
+      added += 1;
+    }
+    return added;
   }
   //#endregion
 }

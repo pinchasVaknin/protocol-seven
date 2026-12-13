@@ -35,6 +35,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import * as THREE from 'three';
+import { LoadGate } from './world/LoadGate';
 import { MapModels } from './world/MapModels';
 import { MODELLED_PROP_SHAPES, PropModels, STATION_SHAPE } from './world/PropModels';
 import type { SchedulerConfig } from '../shared/ai/AiScheduler';
@@ -245,6 +246,9 @@ const AI_SEED = 0x0fe7_a105;
 
 const netLog = logger('world');
 
+/** The gate's name for the resupply station's file, which is one task beside the map's many. */
+const STATION_TASK = 'ammo station';
+
 const EMPTY_ACTORS: readonly RenderableActor[] = [];
 const EMPTY_BLOCKERS: readonly RoundBlocker[] = [];
 //#endregion
@@ -280,6 +284,17 @@ export class MatchWorld {
   /** The scenery an imported map places from model files, drawn as instances. */
   private readonly mapModels = new MapModels();
 
+  /**
+   * What this world is still fetching, for anything that wants to wait for it.
+   *
+   * The map's model files are the one part of a match that is *not* warmed from the menu --
+   * `Game.warmWorldAssets` has the weapon LODs, the equipment, the sentry and the station in
+   * flight before Play is pressed, but the map is not known to be this map until the world is
+   * built. So these thirty-eight files are what a loading screen is actually waiting for, and
+   * this is where it asks.
+   */
+  readonly assets = new LoadGate();
+
   /** The connection, or null in single-player (M10). */
   readonly net: NetSession | null;
 
@@ -312,7 +327,9 @@ export class MatchWorld {
 
     this.particulate = this.createParticulate(map);
     this.preloadStationModel(map);
-    if ((map.def.models?.length ?? 0) > 0) void this.mapModels.load(map.root, map.def);
+    // Still not awaited -- a constructor cannot be -- but no longer dropped: every file is a
+    // task on `assets`, so the screen can wait for them and a file that fails still counts.
+    if ((map.def.models?.length ?? 0) > 0) void this.mapModels.load(map.root, map.def, this.assets);
     map.collision.configure(deps.movementConfig.maxSlopeDeg, deps.movementConfig.collisionSkin);
 
     const player = this.createPlayer(deps, map);
@@ -502,11 +519,12 @@ export class MatchWorld {
    */
   private preloadStationModel(map: LoadedMap): void {
     if (MODELLED_PROP_SHAPES.has(STATION_SHAPE) && map.def.props.some((prop) => prop.shape === STATION_SHAPE)) {
-      void this.propModels.preloadStation().then(() => {
+      const station = this.propModels.preloadStation().then(() => {
         // The match may already be over; the root is the thing to ask, as everywhere else here.
         if (map.root.parent === null) return;
         this.propModels.addStations(map.root, map.def);
       });
+      this.assets.add(STATION_TASK, station);
     }
   }
 

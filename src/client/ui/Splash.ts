@@ -37,10 +37,15 @@
  *
  * The moves are Web Animations (`element.animate`), and the timeline is a list of steps at
  * absolute seconds from the gesture, each on its own timer; a sound is a step like any
- * other. A skip (any key or click once stage 2 has begun) cancels every
- * step still to come, finishes the moves already running, reveals the menu if it has not
- * been, and fades the layer out. `prefers-reduced-motion` goes from the gesture to the fade
- * with the chime alone.
+ * other. `prefers-reduced-motion` goes from the gesture to the fade with the chime alone.
+ *
+ * ## One press, and it plays
+ *
+ * The press that starts it is the only press it takes: the listener goes away with the
+ * gesture. A second key or click used to skip to the end, and the players who got that were
+ * not players asking for it — somebody holding a key down, or pressing twice because
+ * the first press is the one that unlocks the audio context and nothing had happened yet.
+ * There is no way to cut it short from the keyboard now, by request.
  *
  * ## One stage, one method
  *
@@ -108,7 +113,6 @@ const SPARK_COUNT = 14;
 const FLY_MS = 320;
 const PUSH_MS = 260;
 const SHAKE_MS = 240;
-const SKIP_FADE_MS = 450;
 
 /**
  * Stage 0: how long the hum holds black before the collision, seconds.
@@ -290,22 +294,6 @@ export class Splash {
     this.listen();
   }
 
-  /**
-   * A key or a click once stage 2 has begun: straight to the end.
-   *
-   * The moves already running are *finished*, not cancelled — a cancelled `fill: forwards`
-   * animation snaps its element back to where it started, and a skull jumping back to the
-   * centre under the fade is not an ending — and the steps not yet taken are dropped.
-   */
-  skip(): void {
-    if (this.finished) return;
-    this.dropTimers();
-    for (const a of this.live) a.finish();
-    this.live.length = 0;
-    this.reveal();
-    this.fadeOut(SKIP_FADE_MS);
-  }
-
   dispose(): void {
     this.disposed = true;
     this.dropTimers();
@@ -318,17 +306,17 @@ export class Splash {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
-  /** Any key or click: the gesture, then the skip. */
+  /** The one press it takes. Nothing after it is listened for. */
   private readonly onInput = (e: Event): void => {
     // A modifier on its own is not a press: somebody reaching for a shortcut, or the console.
     if (e instanceof KeyboardEvent && (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta')) return;
-    if (!this.gestured) {
-      this.gestured = true;
-      this.deps.onGesture();
-      void this.run();
-      return;
-    }
-    this.skip();
+    if (this.gestured) return;
+    this.gestured = true;
+    // Deaf from here: see the head comment. A player who presses twice gets the animation
+    // they pressed for, not the end of it.
+    this.unlisten();
+    this.deps.onGesture();
+    void this.run();
   };
 
   private listen(): void {
@@ -350,10 +338,10 @@ export class Splash {
   /**
    * Stage 0, and then the whole timeline from the end of it. One line per moment.
    *
-   * The `await` is why a skip has to be checked for afterwards: a key pressed during stage 0
-   * runs `skip`, which drops the timers and fades the layer, and this method then wakes up
-   * with a timeline to schedule onto a splash that has already ended. `stillRunning` is that
-   * check, and it is the only thing between the two.
+   * The `await` is why the end has to be checked for afterwards: the splash can be taken
+   * down while stage 0 waits — `dispose` on a teardown — and this method would
+   * otherwise wake up with a timeline to schedule onto a splash that is already gone.
+   * `stillRunning` is that check, and it is the only thing between the two.
    */
   private async run(): Promise<void> {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -406,7 +394,7 @@ export class Splash {
   private async stageZero(floor: boolean): Promise<void> {
     // Its own timers, cleared on the way out whichever of them won. They are not steps -- a
     // step is a moment on the timeline and `dropTimers` is for those -- but a timer left
-    // pending is still a timer left pending, and a skip is meant to leave none.
+    // pending is still a timer left pending, and a teardown is meant to leave none.
     const held: number[] = [];
     const hold = async (seconds: number): Promise<void> => {
       await new Promise<void>((resolve) => {
@@ -562,7 +550,7 @@ export class Splash {
     this.timers.push(window.setTimeout(fn, seconds * 1000));
   }
 
-  /** Every step still to come, dropped. Both the skip and the teardown start here. */
+  /** Every step still to come, dropped. Where a teardown starts. */
   private dropTimers(): void {
     for (const id of this.timers) window.clearTimeout(id);
     this.timers.length = 0;

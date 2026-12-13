@@ -388,14 +388,17 @@ describe('the gesture', () => {
         expect(r.gestures).toHaveLength(1);
     });
 
-    it('takes the gesture once; the next press is the skip', async () => {
+    it('takes the gesture once, and the presses after it do nothing', async () => {
         const r = rig();
         r.splash.play();
         await start();
         expect(r.gestures).toHaveLength(1);
+
         await start();
+
         expect(r.gestures).toHaveLength(1);
-        expect(r.reveals).toHaveLength(1);
+        // Not revealed: the second press used to skip to the end, and no longer does.
+        expect(r.reveals).toHaveLength(0);
     });
 
     it('fades the prompt out as stage 2 begins', async () => {
@@ -672,78 +675,61 @@ describe('the reveal and the fade', () => {
         expect(env.windowListeners.get('keydown')).toHaveLength(0);
     });
 
-    it('reveals once, however often it is asked', async () => {
+    it('reveals exactly once on the way through', async () => {
+        // It used to be possible to ask twice, by skipping after the timeline had revealed.
+        // The guard in `reveal` stays regardless: it is the menu's handover, and twice is a
+        // second handover of a screen that is already up.
         const r = rig();
         r.splash.play();
         await start();
+
         runToAt(4.2);
-        r.splash.skip();
+        runToAt(5.2);
+
         expect(r.reveals).toHaveLength(1);
     });
 });
 
-// ---------------------------------------------------------------------------- the skip
+// ---------------------------------------------------------------------------- no skip
 
-describe('the skip', () => {
-    it('drops every step still to come', async () => {
+describe('no skip: one press, and it plays', () => {
+    it('stops listening with the gesture, so a later press reaches nothing', async () => {
         const r = rig();
         r.splash.play();
         await start();
         runToAt(0.62);
-        expect(env.pendingTimers()).toBeGreaterThan(0);
-        r.splash.skip();
-        expect(env.pendingTimers()).toBe(0);
+        const steps = env.pendingTimers();
+
+        await start();
+        await start();
+
+        // Every step still to come is still to come.
+        expect(env.pendingTimers()).toBe(steps);
+        expect(r.reveals).toHaveLength(0);
+        expect(durations(layerOf(r))).toEqual([]);
     });
 
-    it('finishes the moves already running rather than cancelling them', async () => {
+    it('a press held down does not end it either', async () => {
+        // The case this was asked for: the key that started it is still down, and a keyboard
+        // repeat used to arrive as a second press a fraction of a second later.
         const r = rig();
         r.splash.play();
         await start();
-        runToAt(0.62);
-        const tracked = env.animations.filter((a) => a.el !== layerOf(r));
-        r.splash.skip();
-        expect(tracked.some((a) => a.finished)).toBe(true);
-        expect(tracked.every((a) => !a.cancelled)).toBe(true);
+        for (let i = 0; i < 20; i++) env.fireKey('keydown', { key: 'Space', repeat: true });
+
+        expect(r.reveals).toHaveLength(0);
     });
 
-    it('reveals the menu and fades out over 450 ms', async () => {
-        const r = rig();
-        r.splash.play();
-        await start();
-        runToAt(0.62);
-        r.splash.skip();
-        expect(r.reveals).toHaveLength(1);
-        expect(durations(layerOf(r))).toEqual([450]);
-    });
-
-    it('plays no further sound after it', async () => {
-        const r = rig();
-        r.splash.play();
-        await start();
-        runToAt(0.62);
-        r.splash.skip();
-        const before = [...r.sounds.calls];
-        runToAt(5);
-        expect(r.sounds.calls).toEqual(before);
-    });
-
-    it('is the second press', async () => {
+    it('reaches its own end on the timeline, not before it', async () => {
         const r = rig();
         r.splash.play();
         await start();
         await start();
-        expect(r.reveals).toHaveLength(1);
-        expect(durations(layerOf(r))).toEqual([450]);
-    });
 
-    it('does nothing once the splash has finished', async () => {
-        const r = rig();
-        r.splash.play();
-        await start();
         runToAt(4.3);
-        const moves = movesOn(layerOf(r)).length;
-        r.splash.skip();
-        expect(movesOn(layerOf(r))).toHaveLength(moves);
+
+        expect(r.reveals).toHaveLength(1);
+        expect(env.pendingTimers()).toBe(0);
     });
 });
 
@@ -906,18 +892,24 @@ describe('stage 0: the hum while the artwork decodes', () => {
         expect(r.sounds.calls).toEqual(['hum', 'hit0']);
     });
 
-    it('takes a skip while the pictures are still loading, and schedules nothing after', async () => {
+    it('ignores a press while the pictures are still loading, and goes on waiting', async () => {
         const { r } = holding();
         r.splash.play();
         gesture();
         await settle();
-        // A second press during stage 0 is a skip, which is the case the brief asked for.
+
+        // This used to be a skip. Stage 0 is exactly where a player presses again, because
+        // nothing has happened yet, and ending the splash there is the opposite of what they
+        // were asking for.
         gesture();
-        expect(r.reveals).toHaveLength(1);
-        // And when stage 0 finally keeps, it finds a splash that has ended and leaves it be.
-        env.runTo(DECODE_CAP + 1);
+
+        expect(r.reveals).toHaveLength(0);
+
+        // And when stage 0 finally keeps, it finds a splash still running and stages it.
+        env.runTo(DECODE_CAP);
         await settle();
-        expect(r.sounds.calls).toEqual(['hum']);
-        expect(env.pendingTimers()).toBe(0);
+        env.runTo(DECODE_CAP + AT_PROTOCOL_HIT);
+
+        expect(r.sounds.calls).toEqual(['hum', 'hit0']);
     });
 });

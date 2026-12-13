@@ -46,6 +46,34 @@ function ledgeWorld(height: number, soffitAbove = 0): CollisionWorld {
   return world;
 }
 
+/**
+ * A floor at y = 0 and a railing `thickness` thick whose near face is at x = 1 -- the shape of
+ * a balcony rail, with the same floor carrying on behind it.
+ *
+ * This is the watchtower, measured: a rail 1.43 m tall and 0.25 m thick, with the platform the
+ * player is standing on continuing past it. The old single 0.3 m probe stepped clean over a
+ * rail this thin and measured that platform, which is a ledge 0 m high, and refused.
+ */
+function railingWorld(height: number, thickness: number): CollisionWorld {
+  const set = new ColliderSet(4);
+  set.add({ x: 0, y: -1, z: 0 }, { x: 200, y: 2, z: 200 }, 0, 0, 0, 'concrete');
+  set.add(
+    { x: 1 + thickness / 2, y: height / 2, z: 0 },
+    { x: thickness, y: height, z: 8 },
+    0,
+    0,
+    0,
+    'concrete',
+  );
+  const world = new CollisionWorld(
+    set,
+    { min: { x: -100, y: -8, z: -100 }, max: { x: 100, y: 24, z: 100 } },
+    8,
+  );
+  world.configure(CFG.maxSlopeDeg, CFG.collisionSkin);
+  return world;
+}
+
 function body(over: Partial<PlayerSim> = {}): PlayerSim {
   const sim = new PlayerSim();
   sim.capsuleHeight = CFG.standHeight;
@@ -96,6 +124,25 @@ describe('finding a ledge', () => {
     expect(target.toY).toBe(1.2200000476837158);
     expect(target.ledgeHeight).toBe(1.2000000476837158);
     expect(target.ledgeHeight).toBeLessThanOrEqual(CFG.mantleMaxHeight);
+  });
+
+  it('takes a railing as thin as the cover tag puts on a map', () => {
+    // 0.25 m is the watchtower's rail and 0.16 m the thinnest cover box map 1 carries. Both
+    // are under the 0.3 m the top probe used to step past, and both are vaulted now.
+    for (const thickness of [0.25, 0.16]) {
+      const target = makeMantleTarget();
+      expect(detectMantle(body(), CFG, railingWorld(1.0, thickness), target)).toBe(true);
+      expect(target.ledgeHeight).toBeCloseTo(1.0, 5);
+      expect(target.endStance).toBe('STAND');
+    }
+  });
+
+  it('takes the watchtower rail at the height it is actually built', () => {
+    const target = makeMantleTarget();
+    expect(detectMantle(body(), CFG, railingWorld(1.43, 0.25), target)).toBe(true);
+    expect(target.ledgeHeight).toBeCloseTo(1.43, 5);
+    // Over it, not onto its 25 cm of top: the landing is past the face by a radius and a skin.
+    expect(target.toX).toBeGreaterThan(1 + 0.25);
   });
 
   it('refuses a step, because a step is not a vault', () => {

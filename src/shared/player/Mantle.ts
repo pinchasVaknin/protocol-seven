@@ -40,8 +40,20 @@ const topHit = makeRayHit();
 
 /** Height above the feet at which the forward probe looks for a wall. */
 const WALL_PROBE_HEIGHT = 0.25;
-/** How far past the wall the downward probe is placed. */
-const TOP_PROBE_OVERSHOOT = 0.3;
+/**
+ * How far past the wall's face the downward probe is placed, tried in order.
+ *
+ * One value cannot serve both ends of what a ledge is. The probe has to land past the face it
+ * just found, or it measures the face itself; but a railing is 20 to 25 cm thick, and a single
+ * 30 cm step lands clean on the far side of one and measures whatever is behind it -- for the
+ * watchtower, the platform the player is already standing on, which reads as a ledge 0 m high
+ * and is refused. Of map 1's cover boxes, 386 are railing-shaped, so this was most of them.
+ *
+ * So: a short step first, which lands on top of anything thinner than a hand, and the old 30 cm
+ * only if that found no ledge in range -- a deep sill or a lip that slopes away needs the reach.
+ * First answer inside `mantleMinHeight`..`mantleMaxHeight` wins.
+ */
+const TOP_PROBE_OVERSHOOTS: readonly number[] = [0.08, 0.3];
 /** Clearance above the detected ledge before the downward probe starts. */
 const TOP_PROBE_HEADROOM = 0.35;
 //#endregion
@@ -76,16 +88,25 @@ export function detectMantle(
   const wallDist = wallHit.t;
 
   // 2. Find the top of it.
-  const probeX = sim.x + fx * (wallDist + TOP_PROBE_OVERSHOOT);
-  const probeZ = sim.z + fz * (wallDist + TOP_PROBE_OVERSHOOT);
   const probeY = sim.y + cfg.mantleMaxHeight + TOP_PROBE_HEADROOM;
   const probeLength = cfg.mantleMaxHeight + TOP_PROBE_HEADROOM + 0.1;
-  if (!world.raycast(probeX, probeY, probeZ, 0, -1, 0, probeLength, topHit)) return false;
-  if (topHit.ny < world.groundNormalMin) return false;
-
-  const ledgeY = probeY - topHit.t;
-  const ledgeHeight = ledgeY - sim.y;
-  if (ledgeHeight < cfg.mantleMinHeight || ledgeHeight > cfg.mantleMaxHeight) return false;
+  let ledgeY = 0;
+  let ledgeHeight = 0;
+  let foundTop = false;
+  for (const overshoot of TOP_PROBE_OVERSHOOTS) {
+    const probeX = sim.x + fx * (wallDist + overshoot);
+    const probeZ = sim.z + fz * (wallDist + overshoot);
+    if (!world.raycast(probeX, probeY, probeZ, 0, -1, 0, probeLength, topHit)) continue;
+    if (topHit.ny < world.groundNormalMin) continue;
+    const y = probeY - topHit.t;
+    const height = y - sim.y;
+    if (height < cfg.mantleMinHeight || height > cfg.mantleMaxHeight) continue;
+    ledgeY = y;
+    ledgeHeight = height;
+    foundTop = true;
+    break;
+  }
+  if (!foundTop) return false;
 
   // 3. Validate the landing spot with the real capsule.
   const toX = sim.x + fx * (wallDist + cfg.capsuleRadius + 0.12);

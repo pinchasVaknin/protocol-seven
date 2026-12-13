@@ -136,27 +136,86 @@ describe('a ladder', () => {
     expect(side.player.sim.x).toBeGreaterThan(-2);
   });
 
-  it('squares the body onto the ladder as it takes hold', () => {
-    // The rig's ladder is one metre wide and centred on x = 0. A press from half a metre to
-    // the side used to climb a column of air beside the rungs and drop the player at the top.
-    // Sideways only: how far out they stand is left alone, because the climb is built on it.
-    const { player, grab } = rig();
-    player.spawn(0.5, 0, -0.35, 0);
-    grab();
-    expect(player.sim.onLadder).toBe(true);
-    expect(player.sim.x).toBeCloseTo(0, 5);
-    expect(player.sim.z).toBeCloseTo(-0.35, 5);
-
-    // Reached from the other face, and the standoff they chose is still theirs.
-    const far = rig();
-    far.player.spawn(-0.4, 0, -1.4, Math.PI);
-    far.step(0, Btn.Jump, Math.PI);
-    expect(far.player.sim.onLadder).toBe(true);
-    expect(far.player.sim.x).toBeCloseTo(0, 5);
-    expect(far.player.sim.z).toBeCloseTo(-1.4, 5);
+  it('starts every climb of a ladder from the one same place', () => {
+    // "I will always go to the foot of the ladder and start climbing. I will never start from
+    // behind it or from the side" (the human, 2026-12-14). So the press is a move to one
+    // place that belongs to the ladder, not a tidy-up of wherever the player happened to be:
+    // crooked, too close, too far and at the limit of reach all give the identical spot.
+    const approaches = [
+      { x: 0, z: -0.5 },
+      { x: 0.5, z: -0.35 },
+      { x: -0.45, z: -0.42 },
+      { x: 0.2, z: -0.18 },
+    ];
+    const landed = approaches.map(({ x, z }) => {
+      const { player, grab } = rig();
+      player.spawn(x, 0, z, 0);
+      grab();
+      expect(player.sim.onLadder).toBe(true);
+      return { x: player.sim.x, y: player.sim.y, z: player.sim.z };
+    });
+    for (const at of landed) {
+      expect(at.x).toBeCloseTo(landed[0]!.x, 6);
+      expect(at.y).toBeCloseTo(landed[0]!.y, 6);
+      expect(at.z).toBeCloseTo(landed[0]!.z, 6);
+    }
+    // And that place is the foot of the rungs, one capsule clear of the ladder's own face.
+    expect(landed[0]!.x).toBeCloseTo(0, 6);
+    expect(landed[0]!.y).toBeCloseTo(0, 6);
+    expect(landed[0]!.z).toBeCloseTo(-0.8 + 0.15 + CFG.capsuleRadius, 6);
   });
 
-  it('climbs straight up from where it squared on, however crooked the approach', () => {
+  it('takes hold at the head of a ladder reached from above, and climbs down it', () => {
+    // The mount is the body's own height carried onto the ladder, clamped to the rungs, so
+    // the same key that starts a climb at the foot starts a descent at the landing.
+    const { player, step, run, grab } = rig();
+    player.spawn(0, 4, -1.3, 0);
+    run(4, 0);
+    grab();
+    expect(player.sim.onLadder).toBe(true);
+    expect(player.sim.y).toBeCloseTo(4, 1);
+    run(140, -1);
+    expect(player.sim.y).toBeLessThan(0.6);
+    step(0);
+    expect(player.sim.grounded).toBe(true);
+  });
+
+  it('climbs a leaning ladder along its lean, and through what leans over it', () => {
+    // Every ladder on map 1 is 18.7 degrees off vertical while the hole it serves is cut
+    // straight down over its foot, so the top half of the rungs runs under solid floor. A
+    // climb that collides with that floor cannot finish; hands on the rungs is not a walk.
+    const set = new ColliderSet(4, 1);
+    set.add({ x: 0, y: -1, z: 0 }, { x: 100, y: 2, z: 100 }, 0, 0, 0, 'concrete');
+    // A slab at head height over the leaning half of the ladder: the floor beside the hole.
+    set.add({ x: 0, y: 3, z: -2.4 }, { x: 8, y: 0.4, z: 2 }, 0, 0, 0, 'concrete');
+    const lean = (-18.7 * Math.PI) / 180;
+    set.addClimbZone({ x: 0, y: 2.2, z: -0.8 }, { x: 1, y: 4.4, z: 0.3 }, 0, lean, 0);
+    const world = new CollisionWorld(set, { min: { x: -50, y: -8, z: -50 }, max: { x: 50, y: 24, z: 50 } }, 8);
+    world.configure(CFG.maxSlopeDeg, CFG.collisionSkin);
+    const player = new PlayerController({ ...CFG }, world, createGameBus());
+    const cmd: MutableInputCommand = { seq: 0, tickIndex: 0, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: 0, sampledAtMs: 0 };
+    let tick = 0;
+    const step = (moveZ: number, buttons = 0): void => {
+      cmd.seq = tick; cmd.tickIndex = tick; cmd.moveZ = moveZ; cmd.moveX = 0;
+      cmd.yaw = 0; cmd.pitch = 0; cmd.buttons = buttons; cmd.sampledAtMs = tick * (1000 / 60);
+      player.step(cmd);
+      tick++;
+    };
+    player.spawn(0, 0, -0.2, 0);
+    step(0);
+    step(0, Btn.Jump);
+    expect(player.sim.onLadder).toBe(true);
+    const from = { y: player.sim.y, z: player.sim.z };
+    for (let i = 0; i < 60; i++) step(1);
+    // The body has gone up and along together: a lean of 18.7 degrees is 0.34 m across per
+    // metre climbed, and straight up through a slab a colliding body would have stopped at.
+    const rose = player.sim.y - from.y;
+    const across = Math.abs(player.sim.z - from.z);
+    expect(rose).toBeGreaterThan(1.6);
+    expect(across / rose).toBeCloseTo(0.339, 2);
+  });
+
+  it('climbs the rungs from that one place, however crooked the approach', () => {
     const { player, step, run, grab } = rig();
     player.spawn(0.5, 0, -0.35, 0);
     grab();

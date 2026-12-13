@@ -195,6 +195,95 @@ export class ColliderSet {
     out.z = 1;
   }
 
+  /** The lowest world y the ladder reaches, the mirror of `climbTop`. */
+  climbBottom(i: number): number {
+    const b = i * 9;
+    const h = i * 3;
+    const ey =
+      Math.abs(this.climbBasis[b + 1] ?? 0) * (this.climbHalf[h] ?? 0) +
+      Math.abs(this.climbBasis[b + 4] ?? 0) * (this.climbHalf[h + 1] ?? 0) +
+      Math.abs(this.climbBasis[b + 7] ?? 0) * (this.climbHalf[h + 2] ?? 0);
+    return (this.climbCenter[i * 3 + 1] ?? 0) - ey;
+  }
+
+  /** Half the ladder's thickness, across the face `climbNormal` names: how far its skin is. */
+  climbFaceReach(i: number): number {
+    const b = i * 9;
+    const h = i * 3;
+    const order = [0, 1, 2].sort((p, q) => (this.climbHalf[h + p] ?? 0) - (this.climbHalf[h + q] ?? 0));
+    for (const axis of order) {
+      const nx = this.climbBasis[b + axis * 3] ?? 0;
+      const nz = this.climbBasis[b + axis * 3 + 2] ?? 0;
+      if (Math.hypot(nx, nz) >= 1e-4) return this.climbHalf[h + axis] ?? 0;
+    }
+    return 0;
+  }
+
+  /**
+   * The one place a climb of this ladder starts from, written into `out`.
+   *
+   * `y` is the height the body is at and `fx`/`fz` the face it stands on, a unit vector; the
+   * answer is that height carried onto the ladder's own line and held `standoff` out along
+   * the face. The height is clamped to the ladder, so every press made from the floor gives
+   * the identical point -- the player always begins a climb in the same spot, never behind
+   * the ladder and never beside it (the human, 2026-12-14) -- while a press made from the
+   * landing at the top gives the top of the rungs, to climb down from.
+   */
+  climbMount(
+    i: number,
+    y: number,
+    fx: number,
+    fz: number,
+    standoff: number,
+    out: { x: number; y: number; z: number },
+  ): void {
+    this.climbAxis(i, out);
+    const ax = out.x;
+    const ay = out.y;
+    const az = out.z;
+    const cx = this.climbCenter[i * 3] ?? 0;
+    const cy = this.climbCenter[i * 3 + 1] ?? 0;
+    const cz = this.climbCenter[i * 3 + 2] ?? 0;
+    const low = (this.climbBottom(i) - cy) / ay;
+    const high = (this.climbTop(i) - cy) / ay;
+    const rise = Math.min(high, Math.max(low, (y - cy) / ay));
+    out.x = cx + ax * rise + fx * standoff;
+    out.y = cy + ay * rise;
+    out.z = cz + az * rise + fz * standoff;
+  }
+
+  /**
+   * The direction the rungs run, in world space, pointing up them.
+   *
+   * Every ladder on map 1 leans 18.7 degrees, so over a 3.3 m rise its top stands about
+   * 1.15 m horizontally from its foot. A climb that only moved the body up left it that far
+   * off the rungs by the top, in the air beside the building.
+   *
+   * It is the longest local axis, which is the one a ladder is built along, and it is handed
+   * back pointing upwards whichever way the author's box was turned. A zone whose longest
+   * axis lies flat has no up to offer, so world up is the answer and the climb is vertical,
+   * which is what it always was.
+   */
+  climbAxis(i: number, out: { x: number; y: number; z: number }): void {
+    const h = i * 3;
+    let axis = 0;
+    for (let a = 1; a < 3; a++) {
+      if ((this.climbHalf[h + a] ?? 0) > (this.climbHalf[h + axis] ?? 0)) axis = a;
+    }
+    const b = i * 9 + axis * 3;
+    const y = this.climbBasis[b + 1] ?? 0;
+    if (Math.abs(y) < 0.2) {
+      out.x = 0;
+      out.y = 1;
+      out.z = 0;
+      return;
+    }
+    const sign = y < 0 ? -1 : 1;
+    out.x = (this.climbBasis[b] ?? 0) * sign;
+    out.y = y * sign;
+    out.z = (this.climbBasis[b + 2] ?? 0) * sign;
+  }
+
   /** The highest world y the ladder reaches. */
   climbTop(i: number): number {
     const b = i * 9;

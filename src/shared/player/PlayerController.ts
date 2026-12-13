@@ -43,10 +43,26 @@ const log = logger('PlayerController');
 /** How far past its own thickness a ladder is touched: a hand's reach beyond the capsule. */
 const LADDER_REACH = 0.2;
 /** The top stretch of a ladder, metres below its end, in which the feet are carried forward. */
-const LADDER_LIP = 0.6;
+/**
+ * How far below the body a hold is looked for again once the climber is already on a ladder.
+ *
+ * The zone is searched from the feet upwards, so at the head of a ladder the body stands
+ * clear of the rungs while its feet are still on them and the search comes back empty a
+ * quarter of a metre short of the top. Hold was then dropped before the step onto the floor
+ * could ever be tried, and the climber fell the whole way back down.
+ */
+const LADDER_HOLD_DROP = 0.9;
+/** How far past the rungs a dismount steps, onto the floor the ladder's top leans over. */
+const LADDER_DISMOUNT = 0.45;
+/** The height a dismount is tried at again when the first attempt is inside something. */
+const LADDER_DISMOUNT_LIFT = 0.3;
 /** How squarely a player must face a ladder to take hold: the cosine of the allowed angle. */
 const LADDER_FACING = 0.5;
 const ladderNormal = { x: 0, z: 1 };
+/** Scratch for the direction the rungs run; see `ColliderSet.climbAxis`. */
+const ladderAxis = { x: 0, y: 1, z: 0 };
+/** Scratch for the one place a climb of a ladder starts; see `ColliderSet.climbMount`. */
+const ladderMount = { x: 0, y: 0, z: 0 };
 
 const evSpawned = { entityId: 0, x: 0, y: 0, z: 0, yaw: 0 };
 const evStance = { entityId: 0, from: 'STAND' as StanceId, to: 'STAND' as StanceId, tick: 0 };
@@ -655,7 +671,11 @@ export class PlayerController {
       sim.onLadder = false;
       return false;
     }
-    const zone = colliders.climbZoneAt(sim.x, sim.y, sim.z, sim.capsuleHeight, this.cfg.capsuleRadius + LADDER_REACH);
+    const take = this.cfg.capsuleRadius + LADDER_REACH;
+    let zone = colliders.climbZoneAt(sim.x, sim.y, sim.z, sim.capsuleHeight, take);
+    if (zone < 0 && sim.onLadder) {
+      zone = colliders.climbZoneAt(sim.x, sim.y - LADDER_HOLD_DROP, sim.z, sim.capsuleHeight, take);
+    }
     if (zone < 0) {
       sim.onLadder = false;
       return false;
@@ -667,8 +687,8 @@ export class PlayerController {
       // was taken off the floor by while crossing it. The press is spent here, or the let-go
       // below would read the very same buffer this tick and hand the ladder straight back.
       if (sim.jumpBuffer <= 0 || !this.facingLadder(zone, sim.yaw)) return false;
+      if (!this.mountLadder(zone)) return false;
       sim.jumpBuffer = 0;
-      this.squareOntoLadder(zone);
     } else if (sim.jumpBuffer > 0 || (forward < 0 && sim.grounded)) {
       // Let go: jump off, or press back with the ground under the feet.
       sim.onLadder = false;
@@ -678,53 +698,125 @@ export class PlayerController {
     }
 
     sim.onLadder = true;
-    const climbing = forward > 0 ? 1 : forward < 0 ? -1 : 0;
-    sim.vy = this.cfg.climbSpeed * climbing;
+    sim.vx = 0;
+    sim.vy = 0;
+    sim.vz = 0;
     sim.grounded = false;
     sim.coyote = 0;
-    // Over the lip: the last stretch carries the player forward so the top is a step, not a fall.
-    let nudgeX = 0;
-    let nudgeZ = 0;
-    if (climbing > 0 && sim.y > colliders.climbTop(zone) - LADDER_LIP) {
-      nudgeX = -simSin(sim.yaw) * this.cfg.climbSpeed;
-      nudgeZ = -simCos(sim.yaw) * this.cfg.climbSpeed;
+
+    const climbing = forward > 0 ? 1 : forward < 0 ? -1 : 0;
+    if (climbing !== 0) {
+      // Up the rungs, by position, with the shaft given no say in it. Every ladder on map 1
+      // leans 18.7 degrees while the opening it serves is a vertical hole over its foot, so
+      // its upper half passes under the solid floor beside that hole. Moved by velocity the
+      // climb was simply eaten by collision, measured three ways and nought of six ladders
+      // reaching their top. Hands on the rungs means the building is not in the way until
+      // the body steps off at the end, which is where the room to stand is checked.
+      colliders.climbAxis(zone, ladderAxis);
+      const step = this.cfg.climbSpeed * DT * climbing;
+      const nextY = sim.y + ladderAxis.y * step;
+      if (climbing > 0 && nextY >= colliders.climbTop(zone)) {
+        if (this.dismountLadder(zone)) return true;
+      } else if (climbing < 0 && nextY <= colliders.climbBottom(zone)) {
+        sim.onLadder = false;
+        return false;
+      } else {
+        sim.x += ladderAxis.x * step;
+        sim.y = nextY;
+        sim.z += ladderAxis.z * step;
+      }
     }
-    sim.vx = nudgeX;
-    sim.vz = nudgeZ;
-    integrateMotion(sim, this.cfg, this.world);
     this.updatePostMoveStance(false);
     return true;
   }
 
   /**
-   * Put the body on the ladder's centre line, a radius off its face, keeping its height.
+   * Put the body where this ladder is climbed from, or refuse the hold.
    *
-   * Hold used to be taken wherever the player happened to stand, so a press a half metre to
-   * one side climbed a column of air beside the rungs and dropped them at the top (the human,
-   * 2026-12-13). A ladder is one line in space and its top opens onto one spot, so taking hold
-   * is a step onto it: the sideways offset goes to zero and the standoff becomes the same for
-   * everybody, which is what makes the lip at the top land where its author meant it to.
-   *
-   * The side is kept -- a ladder is climbed from whichever face you reached it by -- and the
-   * move is refused outright if a standing body would not fit there, in which case the climb
-   * simply starts where the player is, as it did before.
+   * One place per ladder, and the same one every time: a climb never starts behind the rungs,
+   * beside them or under them, however the player walked up to it (the human, 2026-12-14).
+   * Pressed from the floor it is the foot of the ladder; pressed from the landing at the top
+   * it is the head of it, so the same key takes hold for a climb down.
    */
-  private squareOntoLadder(zone: number): void {
+  private mountLadder(zone: number): boolean {
     const sim = this.sim;
     const colliders = this.world.colliders;
-    colliders.climbNormal(zone, ladderNormal);
-    const cx = colliders.climbCenter[zone * 3] ?? sim.x;
-    const cz = colliders.climbCenter[zone * 3 + 2] ?? sim.z;
-    // Sideways only. How far out the player stands is their own business and the climb is
-    // built on it: pinning that distance as well moved bodies a few centimetres into the
-    // shaft wall on five of map 1's six ladders, and they stopped a metre short of the top.
-    // The sideways error is the one that climbs a column of air, so it is the one squared.
-    const along = (sim.x - cx) * ladderNormal.x + (sim.z - cz) * ladderNormal.z;
-    const toX = cx + ladderNormal.x * along;
-    const toZ = cz + ladderNormal.z * along;
-    if (!capsuleFits(this.world, this.cfg, toX, sim.y, toZ, sim.capsuleHeight)) return;
-    sim.x = toX;
-    sim.z = toZ;
+    colliders.climbAxis(zone, ladderAxis);
+    // The climbing face is the one a leaning ladder's top tips away from. That is the side a
+    // ladder is climbed on, and on map 1 it is also the side the floor above is cut open.
+    let fx = -ladderAxis.x;
+    let fz = -ladderAxis.z;
+    const lean = Math.hypot(fx, fz);
+    if (lean < 1e-4) {
+      // Upright, so it has no outside and no inside: the player keeps the side they came by.
+      colliders.climbNormal(zone, ladderNormal);
+      const cx = colliders.climbCenter[zone * 3] ?? sim.x;
+      const cz = colliders.climbCenter[zone * 3 + 2] ?? sim.z;
+      const side = (sim.x - cx) * ladderNormal.x + (sim.z - cz) * ladderNormal.z >= 0 ? 1 : -1;
+      fx = ladderNormal.x * side;
+      fz = ladderNormal.z * side;
+    } else {
+      fx /= lean;
+      fz /= lean;
+    }
+    const standoff = colliders.climbFaceReach(zone) + this.cfg.capsuleRadius;
+    colliders.climbMount(zone, sim.y, fx, fz, standoff, ladderMount);
+    const fits = capsuleFits(
+      this.world,
+      this.cfg,
+      ladderMount.x,
+      ladderMount.y,
+      ladderMount.z,
+      sim.capsuleHeight,
+    );
+    if (!fits) return false;
+    sim.x = ladderMount.x;
+    sim.y = ladderMount.y;
+    sim.z = ladderMount.z;
+    sim.vx = 0;
+    sim.vy = 0;
+    sim.vz = 0;
+    return true;
+  }
+
+  /**
+   * Step off the top of a ladder onto the floor it leans over, if a body fits there.
+   *
+   * It goes the way the ladder leans, which is where the landing is. Nothing happens when
+   * there is no room: the climber keeps hold at the top rather than being pushed into the
+   * building, because the climb itself ran through it and this is the one place that checks.
+   */
+  private dismountLadder(zone: number): boolean {
+    const sim = this.sim;
+    const colliders = this.world.colliders;
+    colliders.climbAxis(zone, ladderAxis);
+    let fx = ladderAxis.x;
+    let fz = ladderAxis.z;
+    const lean = Math.hypot(fx, fz);
+    if (lean < 1e-4) {
+      fx = -simSin(sim.yaw);
+      fz = -simCos(sim.yaw);
+    } else {
+      fx /= lean;
+      fz /= lean;
+    }
+    const reach = this.cfg.capsuleRadius + LADDER_DISMOUNT;
+    const toX = sim.x + fx * reach;
+    const toZ = sim.z + fz * reach;
+    const top = colliders.climbTop(zone);
+    for (const y of [top, top + LADDER_DISMOUNT_LIFT]) {
+      if (!capsuleFits(this.world, this.cfg, toX, y, toZ, sim.capsuleHeight)) continue;
+      sim.x = toX;
+      sim.y = y;
+      sim.z = toZ;
+      sim.onLadder = false;
+      sim.vx = 0;
+      sim.vy = 0;
+      sim.vz = 0;
+      this.updatePostMoveStance(false);
+      return true;
+    }
+    return false;
   }
 
   /** Whether `yaw` looks into the ladder's face from either side. */

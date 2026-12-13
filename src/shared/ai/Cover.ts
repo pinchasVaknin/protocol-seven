@@ -109,9 +109,36 @@ const MAX_SCORED = 16;
  *
  * The cap is the point: a bot does not need every wall in the map indexed, it needs enough
  * choices that two bots are not sent to the same crate, and `gatherNearest` walks the whole
- * list on every request.
+ * list on every request. It is what Foundry was tuned with, which is roughly one slot per ten
+ * square metres of its walkable ground, and it is the floor as well as the default.
  */
 const MAX_DERIVED = 260;
+
+/**
+ * Walkable ground a derived slot is worth, square metres, for a map that asks to spread.
+ *
+ * Taken from the density the cap already gave Foundry rather than chosen: spreading the scan
+ * over a map three times the size without raising the cap only makes the slots three times
+ * further apart, which is worse than not spreading at all.
+ */
+const DERIVED_AREA = 10;
+
+/** And a ceiling, because `gatherNearest` is linear in the list on every request. */
+const MAX_DERIVED_SPREAD = 1200;
+
+/**
+ * How many derived slots a map of this much walkable ground keeps.
+ *
+ * `spread` false is `MAX_DERIVED` whatever the map's size, which is what every hand-built map
+ * is tuned against.
+ */
+export function derivedCapFor(nav: NavGrid, spread: boolean): number {
+  if (!spread) return MAX_DERIVED;
+  let walkable = 0;
+  for (let n = 0; n < nav.cellCount; n++) if (nav.isWalkable(n)) walkable++;
+  const area = walkable * nav.cellSize * nav.cellSize;
+  return Math.min(MAX_DERIVED_SPREAD, Math.max(MAX_DERIVED, Math.round(area / DERIVED_AREA)));
+}
 
 /** How square a slot has to be to the threat to count as cover against it, as a dot product. */
 const MIN_FACING = 0.15;
@@ -185,13 +212,17 @@ export class CoverIndex {
   private readonly candidateDist = new Float64Array(MAX_SCORED);
   private worstDist = -Infinity;
   private worstAt = -1;
+  /** Derived slots this map keeps, from `derivedCapFor`. */
+  private readonly maxDerived: number;
+
   /** Slots the map author placed. Everything from here on was derived (S5c-B). */
   private readonly authoredCount: number;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
   //#region Constructor
-  constructor(points: readonly CoverPoint[], nav: NavGrid) {
+  constructor(points: readonly CoverPoint[], nav: NavGrid, maxDerived = MAX_DERIVED) {
+    this.maxDerived = maxDerived;
     let rejected = 0;
     for (const p of points) {
       // By height, not just in plan: Foundry's catwalk railings are cover four metres
@@ -237,7 +268,7 @@ export class CoverIndex {
     }
   }
 
-  /** Derived slots held, of `MAX_DERIVED` (S5c-B). */
+  /** Derived slots held, of `maxDerived` (S5c-B). */
   get derived(): number {
     return this.slots.length - this.authoredCount;
   }
@@ -261,7 +292,7 @@ export class CoverIndex {
     height: CoverPoint['height'],
     cellIndex: number,
   ): boolean {
-    if (this.derived >= MAX_DERIVED) return false;
+    if (this.derived >= this.maxDerived) return false;
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
       if (slot === undefined) continue;

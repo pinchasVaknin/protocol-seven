@@ -148,6 +148,17 @@ export class MapAnalysis {
   private spreadAt = 0;
   /** How far the wall scan has got through the lattice, and what it found (S5c-B). */
   private scanAt = 0;
+
+  /**
+   * What `scanAt` is multiplied by to get the lattice point to visit. 1 sweeps in order.
+   *
+   * See `scatterStride`: a stride coprime with the lattice walks every point exactly once, so
+   * nothing is scanned twice and nothing is missed, but the order is spread over the whole map
+   * instead of starting in a corner. It matters because the cover index fills up: the slots
+   * that get in are the ones scanned first, and on a large map in raster order those are all
+   * within the first strip swept.
+   */
+  private readonly scanStride: number;
   private coverFound = 0;
   private readonly latticeX: number;
   private readonly latticeZ: number;
@@ -167,6 +178,7 @@ export class MapAnalysis {
     pathfinderFactory: (nav: NavGrid) => Pathfinder,
     seed: number,
     cover: CoverSink,
+    spread = false,
   ) {
     this.nav = nav;
     this.perception = perception;
@@ -188,6 +200,7 @@ export class MapAnalysis {
     this.latticeX = Math.max(1, Math.ceil(nav.dimX / SCAN_STRIDE));
     this.latticeZ = Math.max(1, Math.ceil(nav.dimZ / SCAN_STRIDE));
     this.latticeCount = this.latticeX * this.latticeZ * nav.layers;
+    this.scanStride = spread ? scatterStride(this.latticeCount) : 1;
     this.findSamples();
     this.client = new AnalysisPathClient();
   }
@@ -365,7 +378,7 @@ export class MapAnalysis {
    */
   private stepScan(): number {
     const nav = this.nav;
-    const at = this.scanAt++;
+    const at = (this.scanAt++ * this.scanStride) % this.latticeCount;
     const layer = Math.floor(at / (this.latticeX * this.latticeZ));
     const rest = at - layer * this.latticeX * this.latticeZ;
     const cell = nav.node(
@@ -453,6 +466,31 @@ export class MapAnalysis {
 
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
+/**
+ * A step through `count` lattice points that visits each of them once, in a scattered order.
+ *
+ * Any stride coprime with `count` is a permutation of it, so the scan still ends having
+ * looked at everything exactly once and the budget it spends is unchanged. The golden ratio
+ * is the choice that keeps consecutive points as far apart as they can be kept, which is what
+ * spreads the cover slots over the map rather than down one strip of it.
+ */
+function scatterStride(count: number): number {
+  if (count < 3) return 1;
+  let stride = Math.max(2, Math.round(count * 0.6180339887));
+  // Walk up to a coprime. One of the first few always is, so this is a handful of steps.
+  for (let tries = 0; tries < count; tries++) {
+    let a = stride;
+    let b = count;
+    while (b !== 0) {
+      const t = a % b;
+      a = b;
+      b = t;
+    }
+    if (a === 1) return stride;
+    stride = (stride % (count - 1)) + 1;
+  }
+  return 1;
+}
 /**
  * The analysis's own path client.
  *

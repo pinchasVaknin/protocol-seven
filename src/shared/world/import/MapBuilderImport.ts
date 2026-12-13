@@ -187,6 +187,10 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     // reachable upper-floor cells across the seven buildings away from the edges from 495 to
     // 1,495, and the cottage at (-24, 13) from 0 to 204 (2026-12-13).
     navBody: true,
+    // And the cover scan spreads, because an imported map is a whole world rather than an
+    // arena: in raster order the slots that get into the index are all in the first strip
+    // swept, which on map 1 was 42 metres of 120.
+    coverSpread: true,
     objectives: objects.objectives,
     supply: objects.supply,
     navBounds,

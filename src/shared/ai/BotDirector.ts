@@ -41,7 +41,7 @@ import { Bot } from './Bot';
 import { drawBotWeapon } from './BotArsenal';
 import type { BrainDeps } from './BotBrain';
 import type { Combatant } from './Combatant';
-import { CoverIndex } from './Cover';
+import { CoverIndex, derivedCapFor } from './Cover';
 import type { ObjectiveProvider } from './ObjectiveIntent';
 import { BOT_TIERS, type PerceptionConfig, type TierTable } from './DifficultyTiers';
 import { Callouts } from './Callouts';
@@ -451,7 +451,8 @@ export class BotDirector extends Disposable {
     const patrolCells = samplePatrolCells(this.nav, PATROL_SPACING);
     this.perception = new Perception(deps.world);
     this.pathfinder = new Pathfinder(this.nav, deps.movement.stepHeight, deps.movement.groundSnapDist);
-    this.cover = new CoverIndex(deps.mapDef.coverPoints, this.nav);
+    this.cover = new CoverIndex(deps.mapDef.coverPoints, this.nav,
+      derivedCapFor(this.nav, deps.mapDef.coverSpread === true));
     this.spawns = new SpawnSelector(
       deps.mapDef.spawns,
       this.nav,
@@ -995,6 +996,7 @@ export class BotDirector extends Disposable {
       (nav) => new Pathfinder(nav, deps.movement.stepHeight, deps.movement.groundSnapDist),
       deps.seed,
       this.cover,
+      deps.mapDef.coverSpread === true,
     );
   }
 

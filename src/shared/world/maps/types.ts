@@ -474,6 +474,20 @@ export interface MapDef {
    */
   navBody?: boolean;
   /**
+   * Whether the cover scan spreads over the whole map rather than sweeping it. False default.
+   *
+   * `MapAnalysis` walks its lattice in raster order and `CoverIndex` caps what it keeps, so on
+   * a large map the slots that get in are the ones in the first corner swept and the rest of
+   * the map is served by whatever its author placed. On map 1 the first full scan reached a
+   * 42 m strip of 120. Set this and the lattice is visited in a scattered order instead, and
+   * the cap rises with the walkable ground so spreading does not just thin it out.
+   *
+   * Off by default, and measured: on the hand-tuned maps spreading alone cost about a point of
+   * `inCover` on every bench cell, because dense-in-one-corner beats sparse-everywhere when
+   * the corner is most of the map. A map large enough for this to be the wrong trade asks.
+   */
+  coverSpread?: boolean;
+  /**
    * The reverberant character of this space, for the single convolver's impulse response
    * (S6.6). Absent means the default room.
    */

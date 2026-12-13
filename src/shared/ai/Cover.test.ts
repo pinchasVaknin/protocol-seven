@@ -3,7 +3,7 @@ import { ColliderSet } from '../world/ColliderSet';
 import { CollisionWorld } from '../world/CollisionWorld';
 import { NavGrid } from '../world/Navmesh';
 import type { CoverPoint } from '../world/maps/types';
-import { CoverIndex, type FiringQuery } from './Cover';
+import { CoverIndex, derivedCapFor, type FiringQuery } from './Cover';
 import { Perception } from './Perception';
 
 /**
@@ -457,5 +457,19 @@ describe('cover derived from the walls (bot AI plan, S5c-B)', () => {
     expect(taken).toBe(260);
     expect(index.derived).toBe(260);
     expect(index.count).toBe(260);
+  });
+});
+
+describe('how many derived slots a map keeps', () => {
+  it('is what Foundry was tuned with unless the map asks to spread', () => {
+    const nav = navGrid();
+    expect(derivedCapFor(nav, false)).toBe(260);
+  });
+
+  it('rises with the walkable ground once it does, and never below the tuned number', () => {
+    const nav = navGrid();
+    // This fixture is tiny, so the area it holds asks for fewer than the tuned number and
+    // gets the tuned number: spreading a small map is not a reason to index less of it.
+    expect(derivedCapFor(nav, true)).toBe(260);
   });
 });

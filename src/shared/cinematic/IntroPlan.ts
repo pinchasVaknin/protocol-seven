@@ -697,7 +697,7 @@ function route(nav: NavGrid, finder: Pathfinder, a: Vec3Lit, b: Vec3Lit): Vec3Li
   // stood behind.
   const points: Vec3Lit[] = [
     { x: a.x, y: a.y, z: a.z },
-    { x: nav.centerX(nav.indexOfX(start)), y: nav.heightAt(start), z: nav.centerZ(nav.indexOfZ(start)) },
+    { x: nav.pointX(start), y: nav.heightAt(start), z: nav.pointZ(start) },
   ];
   for (let i = 0; i < client.path.count; i++) {
     points.push({ x: client.path.x[i]!, y: client.path.y[i]!, z: client.path.z[i]! });
@@ -828,7 +828,7 @@ function mapCentre(input: IntroInput): Vec3Lit {
   const guess: Vec3Lit = { x: (b.min.x + b.max.x) / 2, y: input.spawn.y, z: (b.min.z + b.max.z) / 2 };
   const cell = nav.nearestCell(guess.x, guess.y, guess.z, 24);
   return cell >= 0
-    ? { x: nav.centerX(nav.indexOfX(cell)), y: nav.heightAt(cell), z: nav.centerZ(nav.indexOfZ(cell)) }
+    ? { x: nav.pointX(cell), y: nav.heightAt(cell), z: nav.pointZ(cell) }
     : guess;
 }
 

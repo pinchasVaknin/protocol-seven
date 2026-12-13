@@ -347,8 +347,8 @@ function measurePath(bots: Match['bots'], startCell: number, goalCell: number): 
 
   const nav = bots.nav;
   let total = 0;
-  let px = nav.centerX(nav.indexOfX(startCell));
-  let pz = nav.centerZ(nav.indexOfZ(startCell));
+  let px = nav.pointX(startCell);
+  let pz = nav.pointZ(startCell);
   for (let i = 0; i < client.path.count && i < MAX_WAYPOINTS; i++) {
     const wx = client.path.x[i] ?? px;
     const wz = client.path.z[i] ?? pz;

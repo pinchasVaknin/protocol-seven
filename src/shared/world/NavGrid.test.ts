@@ -144,6 +144,28 @@ describe('the navmesh grid', () => {
     expect(grid.layerFrom(2, 2, 0, 0.3, 2)).toBe(10);
   });
 
+  it('measures a rise up a slope against the slope, not against the step window', () => {
+    const grid = fixture();
+    // Node 10 is a metre of ground 0.6 above the node being left, which is over any step
+    // window a 0.55 m leg has. Flat, that is a step, and a step that high is refused.
+    grid.height[10] = 0.6;
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4)).toBe(-1);
+    // Told that 0.73 m of rise is what the slope limit allows over this much ground, it is
+    // still refused, because node 10 is flat ground and a bot does not walk up a wall.
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4, 0.73)).toBe(-1);
+    // Sloped, it is a ramp, and a ramp inside the slope limit is walked whatever its rise
+    // between two cells happens to be. This is the link every diagonal ramp on an imported
+    // map needs, and had refused until 2026-12-13.
+    grid.normalY[10] = 0.78;
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4, 0.73)).toBe(10);
+    // The allowance is a limit of its own, not a licence: 0.6 of rise needs 0.6 of it.
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4, 0.5)).toBe(-1);
+    // And it works downhill by the same amount, where the drop window alone would refuse.
+    grid.height[10] = -0.6;
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4)).toBe(-1);
+    expect(grid.layerFrom(2, 2, 0, 0.55, 0.4, 0.73)).toBe(10);
+  });
+
   it('offers a mantle only above the step window and only up to the ledge height', () => {
     const grid = fixture();
     // One metre below the deck: above step-up, inside the mantle window.

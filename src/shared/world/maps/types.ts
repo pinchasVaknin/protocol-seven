@@ -458,6 +458,22 @@ export interface MapDef {
    */
   navClimb?: boolean;
   /**
+   * Whether the bake measures a cell as the body that would stand in it. Defaults to false.
+   *
+   * A cell is half a metre of ground and a body is 0.70 across, so on anything narrower than
+   * about a metre and a half whether it bakes is a question about where the grid lines fell.
+   * Set this and the bake asks the collision world about the body instead: where in the cell
+   * it stands, whether it is obstructed above the height it steps over, and whether the next
+   * cell is up a slope rather than up a step. Without it, a stepped staircase bakes as no
+   * walkable cell at all, and a ramp that runs diagonally across the lattice bakes as a chain
+   * of cells with no links between them.
+   *
+   * Off by default because it is a different graph, and the hand-built maps were tuned
+   * against the one they have -- see `asBody` in `NavBakeOptions`. Architecture wants it;
+   * a greybox arena does not.
+   */
+  navBody?: boolean;
+  /**
    * The reverberant character of this space, for the single convolver's impulse response
    * (S6.6). Absent means the default room.
    */

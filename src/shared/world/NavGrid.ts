@@ -62,6 +62,22 @@ export interface NavBakeOptions {
   readonly seeds: readonly Vec3Lit[];
   /** M8. Walkable surfaces per column, 1..`NAV_MAX_LAYERS`. */
   readonly layers: number;
+  /**
+   * Whether a cell is measured as the body that would stand in it rather than as its centre.
+   *
+   * Three readings change together, because they are one question asked three times: is the
+   * body in this cell, is it obstructed, and can it walk to the next one. The cell's standing
+   * point may leave the centre (`NAV_FIT_POINTS`), clearance is asked from `stepHeight` up
+   * rather than from the feet, and a rise on a continuous slope is measured against the slope
+   * limit instead of the step window, which also lets a diagonal stand on a clear corner
+   * rather than on both of its orthogonals.
+   *
+   * Opt-in per map, for the same reason `navClimb` is: it is a different graph, and the
+   * hand-built maps were tuned against the one they have. On Dunes and Depot the extra ground
+   * beside walls doubled how often the bench caught a bot stuck, with nothing gained -- they
+   * have ramps, not stairs. An imported map has no such history and asks for it.
+   */
+  readonly asBody: boolean;
 }
 
 export interface NavBakeStats {
@@ -109,6 +125,36 @@ export const DIAGONAL_DEPS: readonly Readonly<[number, number]>[] = [
  * roof, and the gantry above both — and pays for it in bake time and memory, so it is a
  * per-map number from M8 rather than a constant every map is taxed by.
  */
+/**
+ * Where in a cell a body may be standing, as (dx, dz) fractions of the cell size.
+ *
+ * A cell is half a metre of ground and a body is 0.70 m across, so a body in a cell is not a
+ * body at its centre. Whether that centre falls in a corridor's clear strip or a quarter of a
+ * metre off a wall depends on where the grid's lines fell rather than on the map, and asking
+ * about the centre alone threw away ground a body stands on: adjacent cells of one staircase a
+ * metre wide came out alternately walkable and blocked, which left a hole in the middle of the
+ * flight and the floor above it with no walkable cell at all.
+ *
+ * So the bake tries these in order and records the one that fitted in `fitAt`, and `pointX` and
+ * `pointZ` give it back. The centre is index 0, so a cell that fits there is unchanged and
+ * costs nothing extra. Everything that wants a place to stand -- a path waypoint, a squad post,
+ * a spawn, the intro camera -- has to read the point rather than the centre, or it is handed a
+ * position no body can occupy.
+ */
+export const NAV_FIT_POINTS: readonly number[] = [0, 0, 0.36, 0, -0.36, 0, 0, 0.36, 0, -0.36];
+
+/** How many of those there are, which is what `fitAt` indexes. */
+export const NAV_FIT_COUNT = NAV_FIT_POINTS.length / 2;
+
+/**
+ * Below this, a surface counts as sloped rather than flat.
+ *
+ * A box's top is exactly 1 and a ramp's is the cosine of its tilt, so anything short of one
+ * is a slope. The margin is for the float arithmetic that put it there, not for a tolerance:
+ * a surface at 0.9999 is flat ground and gets no slope allowance.
+ */
+export const NAV_SLOPED = 0.9995;
+
 export const NAV_DEFAULT_LAYERS = 2;
 
 /**
@@ -164,6 +210,13 @@ export class NavGrid {
   readonly linkLayer: Uint16Array;
   /** Surface normal Y, for debug colouring and slope-aware steering. */
   readonly normalY: Float32Array;
+  /**
+   * Which of `NAV_FIT_POINTS` a body stands at in this node. 0, the centre, where it fits.
+   *
+   * One byte a node rather than two floats, because the answer is one of five places and a
+   * float pair would be two more arrays to keep in step with the walk.
+   */
+  readonly fitAt: Uint8Array;
 
   readonly stats: NavBakeStats;
   //#endregion
@@ -193,6 +246,7 @@ export class NavGrid {
     this.climb = new Uint8Array(n);
     this.linkLayer = new Uint16Array(n);
     this.normalY = new Float32Array(n);
+    this.fitAt = new Uint8Array(n);
     this.stats = stats;
   }
   //#endregion
@@ -218,6 +272,23 @@ export class NavGrid {
 
   centerZ(iz: number): number {
     return this.originZ + (iz + 0.5) * this.cellSize;
+  }
+
+  /**
+   * Where a body stands in this node: its centre, unless the bake had to move off it.
+   *
+   * This is the one to read for a position. `centerX` is the geometric centre of the cell and
+   * stays what it was, for the lattice walks and the searches that are about cells rather than
+   * about bodies.
+   */
+  pointX(node: number): number {
+    const at = (this.fitAt[node] ?? 0) * 2;
+    return this.centerX(this.indexOfX(node)) + (NAV_FIT_POINTS[at] ?? 0) * this.cellSize;
+  }
+
+  pointZ(node: number): number {
+    const at = (this.fitAt[node] ?? 0) * 2;
+    return this.centerZ(this.indexOfZ(node)) + (NAV_FIT_POINTS[at + 1] ?? 0) * this.cellSize;
   }
 
   inBounds(ix: number, iz: number): boolean {
@@ -355,16 +426,29 @@ export class NavGrid {
    * The same directional rule the links use: climbing is bounded by step-up, descending by
    * ground snap, and where both layers qualify the nearer one wins.
    */
-  layerFrom(ix: number, iz: number, fromH: number, stepHeight: number, maxDrop: number): number {
+  layerFrom(
+    ix: number,
+    iz: number,
+    fromH: number,
+    stepHeight: number,
+    maxDrop: number,
+    slopeRise = 0,
+  ): number {
     if (!this.inBounds(ix, iz)) return -1;
     const column = this.index(ix, iz);
     let best = -1;
     let bestDelta = Infinity;
+    // Up a continuous slope the height between two cells is not a step and not a fall, so
+    // `slopeRise` -- the rise the slope limit allows over this much ground -- replaces both
+    // limits when it is larger. The caller passes 0 unless the cell it is leaving is sloped,
+    // and the slope has to continue into the cell being entered, so a flat floor beside a
+    // crate is still a step and still refused. See `slopeRiseFor` in `NavBake`.
     for (let l = 0; l < this.layers; l++) {
       const n = l * this.columnCount + column;
       if (this.walkable[n] !== 1) continue;
       const rise = (this.height[n] ?? 0) - fromH;
-      if (rise > stepHeight || rise < -maxDrop) continue;
+      const slope = slopeRise > 0 && (this.normalY[n] ?? 1) < NAV_SLOPED ? slopeRise : 0;
+      if (rise > Math.max(stepHeight, slope) || rise < -Math.max(maxDrop, slope)) continue;
       const delta = Math.abs(rise);
       if (delta >= bestDelta) continue;
       bestDelta = delta;
@@ -440,10 +524,10 @@ export class NavGrid {
    * underneath it just because they are one cell apart in plan.
    */
   lineWalkable(fromIndex: number, toIndex: number, stepHeight: number, maxDrop: number): boolean {
-    const ax = this.centerX(this.indexOfX(fromIndex));
-    const az = this.centerZ(this.indexOfZ(fromIndex));
-    const bx = this.centerX(this.indexOfX(toIndex));
-    const bz = this.centerZ(this.indexOfZ(toIndex));
+    const ax = this.pointX(fromIndex);
+    const az = this.pointZ(fromIndex);
+    const bx = this.pointX(toIndex);
+    const bz = this.pointZ(toIndex);
     const dist = Math.hypot(bx - ax, bz - az);
     const steps = Math.max(1, Math.ceil((dist / this.cellSize) * 2));
     let prevColumn = this.columnOf(fromIndex);

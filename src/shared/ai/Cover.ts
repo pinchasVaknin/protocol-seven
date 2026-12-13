@@ -203,9 +203,9 @@ export class CoverIndex {
         continue;
       }
       this.slots.push({
-        x: nav.centerX(nav.indexOfX(cell)),
+        x: nav.pointX(cell),
         y: nav.heightAt(cell),
-        z: nav.centerZ(nav.indexOfZ(cell)),
+        z: nav.pointZ(cell),
         facingYaw: p.facingYaw,
         height: p.height,
         cellIndex: cell,

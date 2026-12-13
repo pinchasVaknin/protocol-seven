@@ -43,6 +43,8 @@ function bakeOptions(mantle = false) {
     minGroundY: 0.7,
     seeds: mantle ? [{ x: 6, y: 0.2, z: 6 }, { x: 12, y: 3.4, z: 12 }] : [{ x: 6, y: 0.2, z: 6 }],
     layers: mantle ? 2 : 1,
+    // The hand-built graph: these fixtures pin what a cell centre sees, not what a body does.
+    asBody: false,
   };
 }
 
@@ -273,8 +275,10 @@ describe('the cover it derives from the walls (bot AI plan, S5c-B)', () => {
     expect(taken.length).toBeGreaterThan(0);
     for (const t of taken) {
       expect(nav.isWalkable(t.cell), `cell ${t.cell}`).toBe(true);
-      expect(nav.centerX(nav.indexOfX(t.cell))).toBe(t.x);
-      expect(nav.centerZ(nav.indexOfZ(t.cell))).toBe(t.z);
+      // The point, not the centre (2026-12-13): a slot stands where a body fits in the cell,
+      // which is its centre unless the bake had to move off it.
+      expect(nav.pointX(t.cell)).toBe(t.x);
+      expect(nav.pointZ(t.cell)).toBe(t.z);
     }
   });
 

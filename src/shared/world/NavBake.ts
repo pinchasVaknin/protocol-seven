@@ -22,7 +22,10 @@ import type { CollisionWorld } from './CollisionWorld';
 import { makeRayHit, rayBox, rayBoxExit } from './Geometry';
 import {
   DIAGONAL_DEPS,
+  NAV_SLOPED,
   NAV_DIRS,
+  NAV_FIT_COUNT,
+  NAV_FIT_POINTS,
   NAV_MAX_LAYERS,
   NavGrid,
   type NavBakeOptions,
@@ -43,6 +46,25 @@ import type { Box, Vec3Lit } from './maps/types';
  * buys correct ramps.
  */
 const NAV_LIFT = 0.12;
+
+/**
+ * How far under an offset the ground has to be for the offset to count as standable.
+ *
+ * Clear is not the same as standable: an offset that steps off the edge of the surface is clear
+ * because it is in open air, and taking it would hand out a point with nothing under it. A step
+ * is 0.55 m and a cell is half a metre of possibly sloped ground, so a quarter of a metre is
+ * the slack one real surface takes across one cell without being a different surface.
+ */
+const NAV_SUPPORT = 0.25;
+
+/**
+ * The probe that asks for that ground, thin on purpose.
+ *
+ * A body-wide probe is answered by a wall standing beside the offset, which in the first cut of
+ * this put walkable cells down the outside face of a map's floor slab. Ground under the feet is
+ * a question about a line, not about a volume.
+ */
+const NAV_SUPPORT_RADIUS = 0.05;
 
 /** Colliders considered in one vertical column. Well past anything a map stacks. */
 const MAX_COLUMN = 96;
@@ -85,7 +107,7 @@ export function bakeNavmesh(world: CollisionWorld, bounds: Box, opts: NavBakeOpt
   const grid = new NavGrid(cs, originX, originZ, dimX, dimZ, layers, stats);
 
   markStandableColumns(world, grid, bounds, opts);
-  linkGrid(grid, opts);
+  linkGrid(grid, opts, world);
 
   stats.pruned = pruneUnreachable(grid, opts.seeds);
   if (stats.pruned > 0) {
@@ -94,7 +116,7 @@ export function bakeNavmesh(world: CollisionWorld, bounds: Box, opts: NavBakeOpt
     grid.links.fill(0);
     grid.climb.fill(0);
     grid.linkLayer.fill(0);
-    linkGrid(grid, opts);
+    linkGrid(grid, opts, world);
   }
 
   recordLinkCounts(grid);
@@ -166,9 +188,12 @@ function markStandableColumns(
     let layer = 0;
     for (let k = 0; k < found && layer < grid.layers; k++) {
       const y = surfaceY[k] ?? 0;
-      // The authority on whether a bot fits here is the collision world itself.
-      if (world.overlapCapsule(x, y + NAV_LIFT, z, opts.capsuleRadius, opts.standHeight)) continue;
+      // The authority on whether a bot fits here is the collision world itself, asked about
+      // the cell rather than about its centre alone -- see NAV_FIT_POINTS for why.
+      const at = fitPointIn(world, x, y, z, grid.cellSize, opts);
+      if (at < 0) continue;
       const node = layer * grid.columnCount + column;
+      grid.fitAt[node] = at;
       grid.walkable[node] = 1;
       grid.height[node] = y;
       grid.normalY[node] = surfaceNy[k] ?? 1;
@@ -176,6 +201,62 @@ function markStandableColumns(
       stats.walkable++;
     }
   }
+}
+
+/**
+ * Is a body standing here obstructed? Not by anything it would simply step onto.
+ *
+ * A standing capsule on one tread of a flight of stairs always meets the next tread: the body
+ * is 0.70 m across and a tread is 0.3 m deep, so the riser in front is inside the capsule. The
+ * movement system does not collide with that -- `stepHeight` is 0.55 m and it steps up -- but a
+ * single capsule test does, which is why every stepped staircase on map 1 baked as no walkable
+ * cell at all while its ramped staircases baked fine. The watchtower flights are 17 and 18
+ * separate boxes rising 0.37 and 0.44 m a step, and the player walks both.
+ *
+ * So the body is asked about from `stepHeight` up. Below that it is standing on whatever is
+ * there, which is the same answer the movement system gives on the first tick, and it cannot
+ * be standing *inside* something: anything solid in this column was merged into one interval
+ * before the surface was chosen, so the surface is the crate's top and not the floor under
+ * it. What the relaxation reaches is geometry in the neighbouring columns the body's width
+ * spans -- which is the riser in front of it, and that is the case this is for. The vertical
+ * clearance is not relaxed with it: `standableSurfaces` still wants the whole standing height
+ * free above the surface before the surface is a surface at all.
+ */
+function blocked(
+  world: CollisionWorld,
+  x: number,
+  y: number,
+  z: number,
+  opts: NavBakeOptions,
+): boolean {
+  const over = opts.asBody ? opts.stepHeight : 0;
+  return world.overlapCapsule(x, y + over + NAV_LIFT, z, opts.capsuleRadius, opts.standHeight - over);
+}
+
+/**
+ * Which of `NAV_FIT_POINTS` a body fits at on this surface, or -1 if none of them.
+ *
+ * The centre is tried first, so a cell that was walkable before is walkable now, at the same
+ * cost and with the same point; only a cell the centre rejects pays for the other four.
+ */
+function fitPointIn(
+  world: CollisionWorld,
+  x: number,
+  y: number,
+  z: number,
+  cellSize: number,
+  opts: NavBakeOptions,
+): number {
+  const places = opts.asBody ? NAV_FIT_COUNT : 1;
+  for (let at = 0; at < places; at++) {
+    const px = x + (NAV_FIT_POINTS[at * 2] ?? 0) * cellSize;
+    const pz = z + (NAV_FIT_POINTS[at * 2 + 1] ?? 0) * cellSize;
+    if (!blocked(world, px, y, pz, opts)) {
+      if (at === 0) return 0;
+      if (world.overlapCapsule(px, y - NAV_SUPPORT, pz, NAV_SUPPORT_RADIUS, NAV_SUPPORT)) return at;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -316,13 +397,13 @@ function standableSurfaces(
  * One loop over the nodes rather than three over layer, `iz` and `ix`, because a node index
  * *is* `layer * columnCount + iz * dimX + ix`: the same nodes in the same order.
  */
-function linkGrid(grid: NavGrid, opts: NavBakeOptions): void {
+function linkGrid(grid: NavGrid, opts: NavBakeOptions, world: CollisionWorld): void {
   const n = grid.cellCount;
   for (let node = 0; node < n; node++) {
     if (grid.walkable[node] !== 1) continue;
     const h = grid.height[node] ?? 0;
     linkStraightNeighbours(grid, opts, node, h);
-    linkDiagonalNeighbours(grid, opts, node, h);
+    linkDiagonalNeighbours(grid, opts, world, node, h);
   }
 }
 
@@ -339,7 +420,8 @@ function linkStraightNeighbours(grid: NavGrid, opts: NavBakeOptions, node: numbe
   for (let d = 0; d < 4; d++) {
     const dir = NAV_DIRS[d];
     if (dir === undefined) continue;
-    const j = grid.layerFrom(ix + dir.dx, iz + dir.dz, h, opts.stepHeight, opts.maxDrop);
+    const j = grid.layerFrom(ix + dir.dx, iz + dir.dz, h, opts.stepHeight, opts.maxDrop,
+      slopeRiseFor(grid, opts, node, dir));
     if (j >= 0) {
       mask |= 1 << d;
       grid.setLinkLayer(node, d, grid.layerOf(j));
@@ -368,7 +450,13 @@ function linkStraightNeighbours(grid: NavGrid, opts: NavBakeOptions, node: numbe
  * The four diagonals of one node, on top of whatever the straight pass recorded. Walk-only,
  * and only where both orthogonals exist and neither of them was a mantle.
  */
-function linkDiagonalNeighbours(grid: NavGrid, opts: NavBakeOptions, node: number, h: number): void {
+function linkDiagonalNeighbours(
+  grid: NavGrid,
+  opts: NavBakeOptions,
+  world: CollisionWorld,
+  node: number,
+  h: number,
+): void {
   const ix = grid.indexOfX(node);
   const iz = grid.indexOfZ(node);
   const climbMask = grid.climb[node] ?? 0;
@@ -378,17 +466,71 @@ function linkDiagonalNeighbours(grid: NavGrid, opts: NavBakeOptions, node: numbe
     const dir = NAV_DIRS[d];
     const deps = DIAGONAL_DEPS[d - 4];
     if (dir === undefined || deps === undefined) continue;
-    // No corner cutting: a diagonal exists only where both its orthogonals do, and
-    // only where neither of them was a mantle.
-    if ((mask & (1 << deps[0])) === 0 || (mask & (1 << deps[1])) === 0) continue;
-    if ((climbMask & (1 << deps[0])) !== 0 || (climbMask & (1 << deps[1])) !== 0) continue;
-    const j = grid.layerFrom(ix + dir.dx, iz + dir.dz, h, opts.stepHeight, opts.maxDrop);
+    // No corner cutting. Where both orthogonals exist and neither was a mantle, the ground
+    // either side is walkable and the corner is clear by construction -- the cheap answer, and
+    // the only one this had until 2026-12-13. Where they do not, it is worth asking the world
+    // why: two orthogonals can be missing because a wall stands in them, which is the squeeze
+    // this rule is for, or because there is no floor in them at all, which is what a ramp a
+    // metre wide running diagonally across the lattice looks like. Its cells touch only at
+    // their corners, so the orthogonal rule alone refuses every link on it, and that is how a
+    // rotated cottage on map 1 kept a 196-cell upper floor entirely to itself.
+    const byOrthogonals =
+      (mask & (1 << deps[0])) !== 0 &&
+      (mask & (1 << deps[1])) !== 0 &&
+      (climbMask & (1 << deps[0])) === 0 &&
+      (climbMask & (1 << deps[1])) === 0;
+    const j = grid.layerFrom(ix + dir.dx, iz + dir.dz, h, opts.stepHeight, opts.maxDrop,
+      slopeRiseFor(grid, opts, node, dir));
     if (j < 0) continue;
+    if (!byOrthogonals) {
+      if (!opts.asBody) continue;
+      if (!cornerClear(grid, world, opts, node, dir, h, grid.height[j] ?? h)) continue;
+    }
     mask |= 1 << d;
     grid.setLinkLayer(node, d, grid.layerOf(j));
   }
 
   grid.links[node] = mask;
+}
+
+/**
+ * The rise the slope limit allows between this node and a neighbour `dir` away, or 0.
+ *
+ * Zero unless the node being left is itself sloped: the allowance is for walking a ramp, not
+ * for stepping onto one. `cost` is the neighbour's distance in cells, 1 or the root of two.
+ */
+function slopeRiseFor(
+  grid: NavGrid,
+  opts: NavBakeOptions,
+  node: number,
+  dir: Readonly<{ dx: number; dz: number; cost: number }>,
+): number {
+  if (!opts.asBody || (grid.normalY[node] ?? 1) >= NAV_SLOPED) return 0;
+  const g = opts.minGroundY;
+  if (g <= 0 || g >= 1) return 0;
+  // tan of the slope limit, from its cosine.
+  return dir.cost * grid.cellSize * (Math.sqrt(1 - g * g) / g);
+}
+
+/**
+ * Does a body fit at the corner two diagonal cells share?
+ *
+ * The lower of the two heights is used, which is the strict reading: a capsule that starts
+ * lower meets more, so a corner that passes here passes from both ends.
+ */
+function cornerClear(
+  grid: NavGrid,
+  world: CollisionWorld,
+  opts: NavBakeOptions,
+  node: number,
+  dir: Readonly<{ dx: number; dz: number }>,
+  fromH: number,
+  toH: number,
+): boolean {
+  const half = grid.cellSize / 2;
+  const x = grid.pointX(node) + dir.dx * half;
+  const z = grid.pointZ(node) + dir.dz * half;
+  return !blocked(world, x, Math.min(fromH, toH), z, opts);
 }
 
 /** BFS from the spawn seeds; anything unvisited stops being walkable. */

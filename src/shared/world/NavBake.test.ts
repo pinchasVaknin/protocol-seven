@@ -110,6 +110,19 @@ describe('baking the navmesh on Greybox', () => {
     expect(fingerprint(nav).linkLayer).toBe(0);
   });
 
+  it('stands every cell at its own centre, because the grey box does not ask otherwise', () => {
+    // `navBody` is off here, and off is the old graph exactly: the bake asks about the cell
+    // centre, so no cell carries a standing point anywhere else and `pointX` is `centerX` for
+    // all of them. This is the assertion that says a map which did not opt in did not move.
+    expect(GREYBOX_MAP.navBody).toBeUndefined();
+    for (let n = 0; n < nav.cellCount; n++) {
+      if (nav.walkable[n] !== 1) continue;
+      expect(nav.fitAt[n]).toBe(0);
+      expect(nav.pointX(n)).toBe(nav.centerX(nav.indexOfX(n)));
+      expect(nav.pointZ(n)).toBe(nav.centerZ(nav.indexOfZ(n)));
+    }
+  });
+
   it('leaves the walkable array agreeing with the count it reports', () => {
     // `stats.walkable` is decremented by the prune, so the array is the authority on both.
     expect(walkableNodes(nav)).toBe(nav.stats.walkable);

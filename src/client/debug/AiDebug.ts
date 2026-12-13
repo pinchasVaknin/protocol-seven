@@ -270,9 +270,9 @@ export class AiDebug {
     for (let i = 0; i < nav.cellCount; i++) {
       if (!nav.isWalkable(i)) continue;
       const h = nav.heightAt(i);
-      pos[w * 3] = nav.centerX(nav.indexOfX(i));
+      pos[w * 3] = nav.pointX(i);
       pos[w * 3 + 1] = h + 0.03;
-      pos[w * 3 + 2] = nav.centerZ(nav.indexOfZ(i));
+      pos[w * 3 + 2] = nav.pointZ(i);
       const t = (h - lo) / span;
       col[w * 3] = 0.25 + t * 0.75;
       col[w * 3 + 1] = 0.5;

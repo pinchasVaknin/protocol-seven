@@ -128,6 +128,9 @@ describe('importBuilderMap', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));
     expect(r.def.navClimb).toBe(true);
+    // And it asks for the cells to be measured as a body: a map drawn as architecture has
+    // staircases a metre wide, and the centre test bakes those as nothing at all.
+    expect(r.def.navBody).toBe(true);
     // The layer cap is left to the default on purpose: it is not what limits an imported map.
     expect(r.def.navLayers).toBeUndefined();
   });

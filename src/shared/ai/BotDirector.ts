@@ -297,6 +297,7 @@ export function navBakeOptionsFor(mapDef: MapDef, movement: MovementConfig): Nav
     minGroundY: simCos(movement.maxSlopeDeg * (Math.PI / 180)),
     seeds: mapDef.spawns.map((s) => s.position),
     layers: mapDef.navLayers ?? NAV_DEFAULT_LAYERS,
+    asBody: mapDef.navBody === true,
   };
 }
 

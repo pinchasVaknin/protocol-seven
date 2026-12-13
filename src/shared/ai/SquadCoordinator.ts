@@ -359,8 +359,8 @@ export class SquadCoordinator {
    */
   private movedCell(tier: BotTier, cell: number, belief: SquadBelief): number {
     const nav = this.deps.nav;
-    const x = nav.centerX(nav.indexOfX(cell)) + this.deps.post.jitter(tier);
-    const z = nav.centerZ(nav.indexOfZ(cell)) + this.deps.post.jitter(tier);
+    const x = nav.pointX(cell) + this.deps.post.jitter(tier);
+    const z = nav.pointZ(cell) + this.deps.post.jitter(tier);
     const moved = nav.cellAtY(x, belief.lastKnownFeetY, z);
     return moved < 0 ? cell : moved;
   }
@@ -432,8 +432,8 @@ export class SquadCoordinator {
     const z = belief.lastKnownZ + simSin(angle) * radius;
     const cell = nav.cellAtY(x, belief.lastKnownFeetY, z);
     if (cell < 0) return;
-    const cellX = nav.centerX(nav.indexOfX(cell));
-    const cellZ = nav.centerZ(nav.indexOfZ(cell));
+    const cellX = nav.pointX(cell);
+    const cellZ = nav.pointZ(cell);
     const walk = Math.hypot(cellX - member.px, cellZ - member.pz);
     if (walk < CELL_MIN_WALK || walk > CELL_MAX_WALK) return;
 

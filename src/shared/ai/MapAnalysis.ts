@@ -286,9 +286,9 @@ export class MapAnalysis {
     }
 
     const nav = this.nav;
-    const sx = nav.centerX(nav.indexOfX(cell));
+    const sx = nav.pointX(cell);
     const sy = nav.heightAt(cell) + SAMPLE_CHEST;
-    const sz = nav.centerZ(nav.indexOfZ(cell));
+    const sz = nav.pointZ(cell);
     let spent = 0;
     while (this.observerAt < observers && spent < left) {
       const from = this.observers[this.observerAt] ?? -1;
@@ -309,9 +309,9 @@ export class MapAnalysis {
   /** One ray, from an observer's eye to a sample's chest. */
   private looksClear(from: number, sx: number, sy: number, sz: number): boolean {
     const nav = this.nav;
-    const ox = nav.centerX(nav.indexOfX(from));
+    const ox = nav.pointX(from);
     const oy = nav.heightAt(from) + OBSERVER_EYE;
-    const oz = nav.centerZ(nav.indexOfZ(from));
+    const oz = nav.pointZ(from);
     return this.perception.clearLine(ox, oy, oz, sx, sy, sz);
   }
 
@@ -375,9 +375,9 @@ export class MapAnalysis {
     );
     if (cell < 0 || cell >= nav.cellCount || !nav.isWalkable(cell)) return 1;
 
-    const x = nav.centerX(nav.indexOfX(cell));
+    const x = nav.pointX(cell);
     const y = nav.heightAt(cell);
-    const z = nav.centerZ(nav.indexOfZ(cell));
+    const z = nav.pointZ(cell);
     let best = -1;
     let bestHigh = false;
     for (let d = 0; d < SCAN_DIRS_X.length; d++) {

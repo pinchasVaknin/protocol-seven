@@ -76,6 +76,21 @@ export const MAX_WAYPOINTS = 64;
  */
 const CLIMB_COST_METRES = 3.5;
 
+/**
+ * What a squeeze costs A*, in the same metres.
+ *
+ * A cell whose standing point had to move off its centre is a cell a body only just fits in:
+ * half a metre of ground with a wall inside the far half of it. The bake is right to keep it,
+ * because sometimes it is a staircase and the only way up, but a bot that takes one as an
+ * ordinary shortcut walks the whole route with its shoulder on the wall, and the bench counted
+ * that as bots stuck twice as often on Dunes and Depot.
+ *
+ * A metre is two cells of open ground, so a squeeze that saves a step or two is not worth it
+ * and a squeeze that is the only route still is. Charged as an addition, so every edge still
+ * costs at least its own length and the octile heuristic stays admissible.
+ */
+const TIGHT_COST_METRES = 2.5;
+
 /** How many outstanding requests are held. One per bot plus slack. */
 const QUEUE_CAPACITY = 32;
 
@@ -437,7 +452,10 @@ export class Pathfinder {
     // against a detour in the same units — which is what makes a bot walk round to the
     // gantry stair when it is close and haul itself up a container when it is not.
     const climb = grid.isClimb(current, d) ? CLIMB_COST_METRES : 0;
-    const cost = dir.cost * grid.cellSize * this.terrainMultiplier(next) + rise * 1.5 + climb;
+    // And a cell a body only just fits in is paid for, so it is a route and not a shortcut.
+    const tight = (grid.fitAt[next] ?? 0) !== 0 ? TIGHT_COST_METRES : 0;
+    const cost =
+      dir.cost * grid.cellSize * this.terrainMultiplier(next) + rise * 1.5 + climb + tight;
     const tentative = gHere + cost;
     if (this.nodeState[next] === 1 && tentative >= (this.gScore[next] ?? Infinity)) return;
 
@@ -540,9 +558,9 @@ export class Pathfinder {
     if (path.count >= MAX_WAYPOINTS) return;
     const grid = this.grid;
     const i = path.count;
-    path.x[i] = grid.centerX(grid.indexOfX(cell));
+    path.x[i] = grid.pointX(cell);
     path.y[i] = grid.heightAt(cell);
-    path.z[i] = grid.centerZ(grid.indexOfZ(cell));
+    path.z[i] = grid.pointZ(cell);
     path.count++;
   }
 
@@ -591,11 +609,11 @@ export class Pathfinder {
     const grid = this.grid;
     const exposure = this.exposure;
     if (exposure === null) return 0;
-    const x0 = grid.centerX(grid.indexOfX(from));
-    const z0 = grid.centerZ(grid.indexOfZ(from));
+    const x0 = grid.pointX(from);
+    const z0 = grid.pointZ(from);
     const y0 = grid.heightAt(from);
-    const dx = grid.centerX(grid.indexOfX(to)) - x0;
-    const dz = grid.centerZ(grid.indexOfZ(to)) - z0;
+    const dx = grid.pointX(to) - x0;
+    const dz = grid.pointZ(to) - z0;
     const dy = grid.heightAt(to) - y0;
     const steps = Math.max(1, Math.round(Math.hypot(dx, dz) / SHORTCUT_SAMPLE_METRES));
     let total = 0;

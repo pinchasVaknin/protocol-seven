@@ -119,6 +119,7 @@ function rig(
     // the map's spawns — otherwise the flood discards the floor and there is no navmesh.
     seeds: zones.map((z) => z.position),
     layers: 1,
+    asBody: false,
   });
   const selector = new SpawnSelector(
     zones,

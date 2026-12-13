@@ -928,8 +928,8 @@ export class BotBrain {
     const nav = this.deps.nav;
     const cell = order.cell;
     const gap = Math.hypot(
-      nav.centerX(nav.indexOfX(cell)) - bot.px,
-      nav.centerZ(nav.indexOfZ(cell)) - bot.pz,
+      nav.pointX(cell) - bot.px,
+      nav.pointZ(cell) - bot.pz,
     );
     if (gap <= ORDER_ARRIVED) {
       this.deps.releaseOrder(bot.entityId);
@@ -1347,8 +1347,8 @@ export class BotBrain {
       this.patrolCursor = (this.patrolCursor + 1 + bot.rng.int(0, 7)) % cells.length;
       const cell = cells[this.patrolCursor] ?? -1;
       if (cell < 0) continue;
-      const x = nav.centerX(nav.indexOfX(cell));
-      const z = nav.centerZ(nav.indexOfZ(cell));
+      const x = nav.pointX(cell);
+      const z = nav.pointZ(cell);
       if (Math.hypot(x - bot.px, z - bot.pz) < 7) continue;
       this.setGoal('PATROL', x, nav.heightAt(cell), z);
       return;
@@ -1363,7 +1363,7 @@ export class BotBrain {
    */
   private setGoalAtCell(kind: GoalKind, cell: number): void {
     const nav = this.deps.nav;
-    this.setGoal(kind, nav.centerX(nav.indexOfX(cell)), nav.heightAt(cell), nav.centerZ(nav.indexOfZ(cell)));
+    this.setGoal(kind, nav.pointX(cell), nav.heightAt(cell), nav.pointZ(cell));
   }
 
   private setGoal(kind: GoalKind, x: number, y: number, z: number): void {

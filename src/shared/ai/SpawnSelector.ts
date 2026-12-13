@@ -207,9 +207,9 @@ export class SpawnSelector {
         const cell = nav.nearestCell(x, zone.position.y, z, 6);
         if (cell < 0) continue;
         this.candidateList.push({
-          x: nav.centerX(nav.indexOfX(cell)),
+          x: nav.pointX(cell),
           y: nav.heightAt(cell),
-          z: nav.centerZ(nav.indexOfZ(cell)),
+          z: nav.pointZ(cell),
           yaw: zone.facingYaw,
           team: zone.team,
           lastUsedTick: -9999,

@@ -181,6 +181,12 @@ export function importBuilderMap(raw: unknown, options: ImportOptions): ImportRe
     // and the authored cover the navmesh accepts from 154 to 178 (2026-12-12). `navLayers` is
     // deliberately left alone: 2, 3 and 4 bake map 1 identically, so the cap is not what binds.
     navClimb: true,
+    // And the cells are measured as the body that stands in them, which is what a map drawn
+    // as architecture needs: a stepped staircase baked as nothing at all without it, and a
+    // rotated house's diagonal ramp baked as cells with no links. On map 1 it takes the
+    // reachable upper-floor cells across the seven buildings away from the edges from 495 to
+    // 1,495, and the cottage at (-24, 13) from 0 to 204 (2026-12-13).
+    navBody: true,
     objectives: objects.objectives,
     supply: objects.supply,
     navBounds,

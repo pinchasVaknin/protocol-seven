@@ -74,6 +74,8 @@ interface Candidate {
   z: number;
   yaw: number;
   team: BotTeam | 'FFA';
+  /** The authored zone this point was jittered out of; see `takenZones`. */
+  zone: number;
   /** Ticks-since-used bookkeeping so consecutive spawns are not stacked. */
   lastUsedTick: number;
 }
@@ -114,6 +116,16 @@ const MIN_ENEMY_DISTANCE = 15;
  */
 const SAMPLES_PER_ZONE = 14;
 
+/**
+ * How far from a zone's edge a body still counts as standing on it.
+ *
+ * A spawn is a place for one person, and `takenZones` reads that off the roster rather than
+ * off a flag somebody has to remember to set. The margin is a body's own clearance, so a
+ * player who has taken a step off the mark still holds it; two or three steps and the point
+ * is free again, which is what makes the rule expire on its own once a round is moving.
+ */
+const ZONE_BODY_MARGIN = 1;
+
 /** Where `measure` leaves its answer: module scratch, so a measurement allocates nothing. */
 let measuredDistance = Infinity;
 let measuredFriendly = Infinity;
@@ -146,6 +158,25 @@ export class SpawnSelector {
   };
 
   private readonly candidateList: Candidate[] = [];
+
+  /**
+   * Which authored zones have a body on them, rebuilt at the head of every selection.
+   *
+   * `lastUsedTick` marks the *point* that was used, and a zone is fourteen points inside one
+   * radius: taking one left the other thirteen, centimetres away, carrying no penalty at all.
+   * Five players therefore sat in Crownstone's three gate zones with nothing objecting, which
+   * is the whole of "everybody spawns in a heap at the start of a match". Marking the zone by
+   * who is standing in it needs no opening flag and no window around the seating pass: at the
+   * first tick every zone with somebody on it is taken, so the next body must find a free one,
+   * and a few seconds later everyone has walked off and the scorer has them all back.
+   */
+  private readonly takenZones: Uint8Array;
+
+  private readonly zoneX: Float32Array;
+  private readonly zoneZ: Float32Array;
+
+  /** Zone radius plus `ZONE_BODY_MARGIN`, which is the distance `takenZones` tests against. */
+  private readonly zoneReach: Float32Array;
   /**
    * When set, each team draws from the other team's zones (M4).
    *
@@ -196,7 +227,19 @@ export class SpawnSelector {
     private readonly perception: Perception,
     private readonly perceptionConfig: PerceptionConfig,
   ) {
-    for (const zone of zones) {
+    this.takenZones = new Uint8Array(zones.length);
+    this.zoneX = new Float32Array(zones.length);
+    this.zoneZ = new Float32Array(zones.length);
+    this.zoneReach = new Float32Array(zones.length);
+    // `zi`, not `z`: the loop body below names a coordinate `z`, and an index called `z` out
+    // here is shadowed by it without a word from the compiler, both being numbers. Every
+    // candidate then carries a coordinate where its zone should be.
+    for (let zi = 0; zi < zones.length; zi++) {
+      const zone = zones[zi];
+      if (zone === undefined) continue;
+      this.zoneX[zi] = zone.position.x;
+      this.zoneZ[zi] = zone.position.z;
+      this.zoneReach[zi] = zone.radius + ZONE_BODY_MARGIN;
       for (let s = 0; s < SAMPLES_PER_ZONE; s++) {
         // Sample 0 is the authored position itself, so a hand-placed spawn is always
         // among the candidates rather than being jittered away from.
@@ -212,6 +255,7 @@ export class SpawnSelector {
           z: nav.pointZ(cell),
           yaw: zone.facingYaw,
           team: zone.team,
+          zone: zi,
           lastUsedTick: -9999,
         });
       }
@@ -253,20 +297,15 @@ export class SpawnSelector {
     tick: number,
     out: SpawnChoice,
   ): boolean {
-    this.resetBests();
     // Which end this team is playing from. Identical to `team` unless sides have swapped.
     const drawFrom = this.swapped ? opposingTeam(team) : team;
+    this.markTakenZones(roster, selfId);
 
-    for (let i = 0; i < this.candidateList.length; i++) {
-      const c = this.candidateList[i];
-      if (c === undefined) continue;
-      if (!this.eligible(c, drawFrom)) continue;
-
-      this.measure(c, roster, selfId, team);
-      this.offerCandidate(i, recencyPenalty(c, tick));
-    }
-
-    const at = this.resolveBest();
+    // Two passes at most. The first keeps off every zone that has a body on it, which is what
+    // puts one player on each spawn at the start of a match; the second drops that and is the
+    // honest answer when there are more people to seat than the map has places to seat them.
+    let at = this.scorePass(drawFrom, roster, selfId, team, tick, true);
+    if (at < 0) at = this.scorePass(drawFrom, roster, selfId, team, tick, false);
     if (at < 0) return false;
     const chosen = this.candidateList[at];
     if (chosen === undefined) return false;
@@ -275,6 +314,66 @@ export class SpawnSelector {
     this.writeChoice(chosen, out);
     this.recordSelection();
     return true;
+  }
+
+  /**
+   * One run over the pool. Returns the winning index, or -1 when nothing was eligible.
+   *
+   * `avoidTaken` is the one-body-per-spawn rule; `select` runs this twice so that rule can be
+   * a refusal rather than a penalty and still never leave somebody with nowhere to be born.
+   */
+  private scorePass(
+    drawFrom: BotTeam,
+    roster: readonly Combatant[],
+    selfId: number,
+    team: BotTeam,
+    tick: number,
+    avoidTaken: boolean,
+  ): number {
+    this.resetBests();
+    for (let i = 0; i < this.candidateList.length; i++) {
+      const c = this.candidateList[i];
+      if (c === undefined) continue;
+      if (!this.eligible(c, drawFrom)) continue;
+      if (avoidTaken && this.takenZones[c.zone] === 1) continue;
+
+      this.measure(c, roster, selfId, team);
+      this.offerCandidate(i, recencyPenalty(c, tick));
+    }
+    return this.resolveBest();
+  }
+
+  /**
+   * Flag every zone a living body is standing on, whichever side it is on.
+   *
+   * Side is deliberately not consulted. In Free-for-All there are no sides to consult, and it
+   * is the mode that wants this most; in a team mode an enemy standing on your spawn is not a
+   * point you wanted either.
+   *
+   * A body takes the *nearest* spawn it is within reach of, and only that one. Marking every
+   * one in range looks equivalent and is not: Crownstone's gate spawns stand two and a half
+   * metres apart, so a player jittered to the edge of one is inside the margin of the next,
+   * and three bodies could put all five of a side's spawns out of the running. The pool then
+   * emptied, the second pass took over, and the heap this exists to prevent came back with
+   * the rule switched on and apparently working.
+   */
+  private markTakenZones(roster: readonly Combatant[], selfId: number): void {
+    this.takenZones.fill(0);
+    for (const other of roster) {
+      if (other.entityId === selfId) continue;
+      if (!other.participating || !other.health.alive) continue;
+      let nearest = -1;
+      let nearestDistance = Infinity;
+      for (let z = 0; z < this.takenZones.length; z++) {
+        const dx = other.px - (this.zoneX[z] ?? 0);
+        const dz = other.pz - (this.zoneZ[z] ?? 0);
+        const d = Math.hypot(dx, dz);
+        if (d > (this.zoneReach[z] ?? 0) || d >= nearestDistance) continue;
+        nearestDistance = d;
+        nearest = z;
+      }
+      if (nearest >= 0) this.takenZones[nearest] = 1;
+    }
   }
 
   /**

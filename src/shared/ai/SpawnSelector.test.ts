@@ -214,6 +214,85 @@ describe('choosing a spawn', () => {
     }
   });
 
+  /**
+   * Crownstone's west gate, to scale: three spawns inside five metres and two a long walk
+   * away. The shape matters. With the three close enough that a body on one is still the
+   * right distance from a body on the next, the friendly term in `scoreOf` prefers doubling
+   * up at the gate to walking anybody out to the far pair, which is how five players came to
+   * be born in three places.
+   */
+  const CROWDED: readonly SpawnZone[] = [
+    zone('A', -20, 0, 1),
+    zone('A', -20, 2.5, 1),
+    zone('A', -20, 5, 1),
+    zone('A', -20, 28, 1),
+    zone('A', -20, 36, 1),
+    zone('B', 20, 0, 1),
+  ];
+
+  /** Which of `CROWDED` a chosen point belongs to, or -1 when it is not on one. */
+  function zoneAt(x: number, z: number): number {
+    for (let i = 0; i < CROWDED.length; i++) {
+      const p = CROWDED[i]?.position;
+      if (p && Math.hypot(x - p.x, z - p.z) <= 2) return i;
+    }
+    return -1;
+  }
+
+  /** Seat `n` on team A, each one joining the roster where it landed. */
+  function seat(r: Rig, n: number): number[] {
+    const roster: Combatant[] = [];
+    const zones: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = 10 + i;
+      expect(r.selector.select('A', roster, id, i, r.out)).toBe(true);
+      zones.push(zoneAt(r.out.x, r.out.z));
+      roster.push(combatant(id, 'A', r.out.x, r.out.z));
+    }
+    return zones;
+  }
+
+  it('seats a team one to a spawn, not five in three', () => {
+    const zones = seat(rig(CROWDED), 5);
+    expect(zones).not.toContain(-1);
+    expect(new Set(zones).size).toBe(5);
+  });
+
+  it('seats the overflow anyway when every spawn is taken', () => {
+    // Six people and five places on this side: the rule is a refusal, and a refusal that left
+    // somebody unborn would be worse than the heap it exists to prevent.
+    const zones = seat(rig(CROWDED), 6);
+    expect(zones).toHaveLength(6);
+    expect(zones).not.toContain(-1);
+  });
+
+  it('frees a spawn once the body has walked off it', () => {
+    // The far pair, at z 28 and 36, because they are the only two far enough apart for the
+    // friendly term to have a clear preference between them: among the three gate spawns the
+    // winner turns on a quarter-point and would say nothing about blocking either way.
+    const r = rig(CROWDED);
+    const onIt = combatant(2, 'A', -20, 28);
+    expect(r.selector.select('A', [onIt], 1, 400, r.out)).toBe(true);
+    expect(zoneAt(r.out.x, r.out.z)).not.toBe(3);
+
+    // Nine metres off it, which is the distance `scoreOf` likes a teammate at, so spawn 3 is
+    // now the best point on the map. Taking it proves nothing is holding it: the rule let go
+    // when the body walked, and nobody had to tell it the round had started.
+    const walked = combatant(2, 'A', -20, 19);
+    expect(r.selector.select('A', [walked], 1, 800, r.out)).toBe(true);
+    expect(zoneAt(r.out.x, r.out.z)).toBe(3);
+  });
+
+  it('counts a body of either side as holding the spawn', () => {
+    // Side is not consulted: Free-for-All has none, and it is the mode that wants this most.
+    const r = rig(CROWDED);
+    expect(r.selector.select('A', [], 1, 0, r.out)).toBe(true);
+    const home = zoneAt(r.out.x, r.out.z);
+    const enemyOnIt = combatant(3, 'B', r.out.x, r.out.z);
+    expect(r.selector.select('A', [enemyOnIt], 1, 400, r.out)).toBe(true);
+    expect(zoneAt(r.out.x, r.out.z)).not.toBe(home);
+  });
+
   it('keeps an FFA zone for Free-for-All and out of a team mode', () => {
     const r = rig([zone('FFA', 0, 0, 2)]);
     // Neither side may be born there while there are sides: an author spreads these over the

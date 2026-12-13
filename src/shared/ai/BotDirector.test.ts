@@ -953,6 +953,14 @@ describe('the routes that pay for what the analysis found (bot AI plan, S5c-C)',
     for (let tick = 1; tick <= 700 && !analysis.ready; tick++) director.simulate(tick, tick * 16);
     const victim = director.bots[0];
     if (victim === undefined) throw new Error('populate gave no bots');
+    // Measured across the kill, not from zero. Seven hundred ticks of four bots on greybox is
+    // a fight, and whether one of them falls in it belongs to the seed and to where the spawns
+    // put them, not to what this test is about. It asked for totals of one and so demanded
+    // that nobody die on the way, which stopped being true the day a side stopped being seated
+    // on top of itself: one bot shot another at tick ~500 and the totals read two.
+    const before = director.report().tactics;
+    const deathsBefore = before.deaths;
+    const exposuresBefore = before.deathExposureCount;
     bus.emit(EV.EntityKilled, {
       targetId: victim.entityId,
       sourceId: 0,
@@ -961,8 +969,8 @@ describe('the routes that pay for what the analysis found (bot AI plan, S5c-C)',
       killerHealth: 80,
     });
     const tactics = director.report().tactics;
-    expect(tactics.deaths).toBe(1);
-    expect(tactics.deathExposureCount).toBe(1);
+    expect(tactics.deaths - deathsBefore).toBe(1);
+    expect(tactics.deathExposureCount - exposuresBefore).toBe(1);
   });
 
   it('files none for a death nothing can price', () => {

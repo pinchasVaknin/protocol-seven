@@ -181,14 +181,6 @@ describe('importBuilderMap', () => {
     const r = importBuilderMap(fixture(), OPTIONS);
     if (!r.ok) throw new Error(r.errors.join('\n'));
     expect(r.def.spawns.map((s) => s.team)).toEqual(['A', 'B']);
-    // Every spawn looks at the middle of the map, whatever rotation the studio wrote.
-    for (const s of r.def.spawns) {
-      const mid = { x: (r.def.navBounds.min.x + r.def.navBounds.max.x) / 2, z: (r.def.navBounds.min.z + r.def.navBounds.max.z) / 2 };
-      const toMid = Math.hypot(mid.x - s.position.x, mid.z - s.position.z);
-      if (toMid < 0.01) continue;
-      expect(-simSin(s.facingYaw)).toBeCloseTo((mid.x - s.position.x) / toMid, 6);
-      expect(-simCos(s.facingYaw)).toBeCloseTo((mid.z - s.position.z) / toMid, 6);
-    }
     expect(r.def.objectives.map((o) => `${o.kind}:${o.label}:${o.radius}`)).toEqual([
       'flag:A:4',
       'flag:B:4',
@@ -231,6 +223,32 @@ describe('importBuilderMap', () => {
     if (!r.ok) throw new Error(r.errors.join('\n'));
     const loaded = loadMapCollision(r.def);
     expect(loaded.stats.colliders).toBeGreaterThan(2);
+  });
+
+  it('keeps the facing the author gave each spawn, and does not turn it to the middle', () => {
+    // Two spawns, two rotations, and neither is the one the old rule produced: the middle of
+    // this fixture is (0, 0), so facing it from (-20, 0, 0) reads -90 deg and from (20, 0, 0)
+    // reads +90 deg. 90 and 215 therefore fail if anything turns a spawn towards the middle,
+    // and 215 fails again if the two are read from one shared value.
+    const f = fixture();
+    const objects = f['objects'] as Record<string, unknown>[];
+    f['objects'] = objects.map((o) =>
+      o['type'] === 'spawn_bravo' ? { ...o, rotationDeg: [0, 215, 0] } : o,
+    );
+    const r = importBuilderMap(f, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+
+    const [alpha, bravo] = r.def.spawns;
+    expect(alpha?.facingYaw).toBeCloseTo((90 * Math.PI) / 180, 6);
+    expect(bravo?.facingYaw).toBeCloseTo((215 * Math.PI) / 180, 6);
+
+    // And the middle is where neither of them looks: alpha sits due west of it and faces north.
+    const mid = {
+      x: (r.def.navBounds.min.x + r.def.navBounds.max.x) / 2,
+      z: (r.def.navBounds.min.z + r.def.navBounds.max.z) / 2,
+    };
+    const toMidX = mid.x - (alpha?.position.x ?? 0);
+    expect(-simSin(alpha?.facingYaw ?? 0)).not.toBeCloseTo(toMidX / Math.abs(toMidX), 2);
   });
 
   it('lists every problem at once instead of the first', () => {

@@ -662,10 +662,15 @@ export class PlayerController {
     }
     const forward = cmd.moveZ;
     if (!sim.onLadder) {
-      if (forward === 0 || !this.facingLadder(zone, sim.yaw)) return false;
-    }
-    // Let go: jump off, or press back with the ground under the feet.
-    if (sim.jumpBuffer > 0 || (forward < 0 && sim.grounded)) {
+      // Taking hold is a press, not something walking into the thing does for you. Holding
+      // forward used to be enough, which made a ladder standing in a route a thing the player
+      // was taken off the floor by while crossing it. The press is spent here, or the let-go
+      // below would read the very same buffer this tick and hand the ladder straight back.
+      if (sim.jumpBuffer <= 0 || !this.facingLadder(zone, sim.yaw)) return false;
+      sim.jumpBuffer = 0;
+      this.squareOntoLadder(zone);
+    } else if (sim.jumpBuffer > 0 || (forward < 0 && sim.grounded)) {
+      // Let go: jump off, or press back with the ground under the feet.
       sim.onLadder = false;
       // Hands off with a jump pending: the ordinary step reads `coyote` as "a floor was just here".
       if (sim.jumpBuffer > 0) sim.coyote = this.cfg.coyoteTime;
@@ -689,6 +694,37 @@ export class PlayerController {
     integrateMotion(sim, this.cfg, this.world);
     this.updatePostMoveStance(false);
     return true;
+  }
+
+  /**
+   * Put the body on the ladder's centre line, a radius off its face, keeping its height.
+   *
+   * Hold used to be taken wherever the player happened to stand, so a press a half metre to
+   * one side climbed a column of air beside the rungs and dropped them at the top (the human,
+   * 2026-12-13). A ladder is one line in space and its top opens onto one spot, so taking hold
+   * is a step onto it: the sideways offset goes to zero and the standoff becomes the same for
+   * everybody, which is what makes the lip at the top land where its author meant it to.
+   *
+   * The side is kept -- a ladder is climbed from whichever face you reached it by -- and the
+   * move is refused outright if a standing body would not fit there, in which case the climb
+   * simply starts where the player is, as it did before.
+   */
+  private squareOntoLadder(zone: number): void {
+    const sim = this.sim;
+    const colliders = this.world.colliders;
+    colliders.climbNormal(zone, ladderNormal);
+    const cx = colliders.climbCenter[zone * 3] ?? sim.x;
+    const cz = colliders.climbCenter[zone * 3 + 2] ?? sim.z;
+    // Sideways only. How far out the player stands is their own business and the climb is
+    // built on it: pinning that distance as well moved bodies a few centimetres into the
+    // shaft wall on five of map 1's six ladders, and they stopped a metre short of the top.
+    // The sideways error is the one that climbs a column of air, so it is the one squared.
+    const along = (sim.x - cx) * ladderNormal.x + (sim.z - cz) * ladderNormal.z;
+    const toX = cx + ladderNormal.x * along;
+    const toZ = cz + ladderNormal.z * along;
+    if (!capsuleFits(this.world, this.cfg, toX, sim.y, toZ, sim.capsuleHeight)) return;
+    sim.x = toX;
+    sim.z = toZ;
   }
 
   /** Whether `yaw` looks into the ladder's face from either side. */

@@ -11,6 +11,11 @@ import { PlayerController } from './PlayerController';
  *
  * The world is a floor, a platform 4 m up, and a one-metre-wide ladder standing against the
  * platform's edge. The player stands in front of it facing it, as the studio's ladders are used.
+ *
+ * **Hold is taken by pressing jump, and by nothing else** (the human, 2026-12-13). Walking into
+ * a ladder used to be enough, and a ladder standing in a route then took the player off the
+ * floor as they crossed it. So every test here presses once before it climbs, and the press that
+ * takes hold is spent: the next press is the one that lets go.
  */
 
 const CFG = DEFAULT_MOVEMENT_CONFIG;
@@ -40,14 +45,19 @@ function rig(withLadder = true) {
   const run = (n: number, moveZ: number, buttons = 0, yaw = 0): void => {
     for (let i = 0; i < n; i++) step(moveZ, buttons, yaw);
   };
-  return { player, step, run };
+  /** One press of jump, which is the only thing that takes hold of a ladder. */
+  const grab = (yaw = 0): void => {
+    step(0, Btn.Jump, yaw);
+  };
+  return { player, step, run, grab };
 }
 
 describe('a ladder', () => {
-  it('climbs when forward is held facing it, and reaches the platform', () => {
-    const { player, step, run } = rig();
-    player.spawn(0, 0, 1.2, 0); // yaw 0 looks toward -z, into the ladder
+  it('climbs once hold is taken facing it, and reaches the platform', () => {
+    const { player, step, run, grab } = rig();
+    player.spawn(0, 0, -0.5, 0); // yaw 0 looks toward -z, into the ladder
     run(10, 0);
+    grab();
     run(185, 1);
     expect(player.sim.y).toBeGreaterThan(3.9);
     expect(player.sim.z).toBeLessThan(-0.9); // carried over the lip onto the platform
@@ -56,8 +66,9 @@ describe('a ladder', () => {
   });
 
   it('goes up at the configured speed', () => {
-    const { player, run } = rig();
-    player.spawn(0, 0, 1.2, 0);
+    const { player, run, grab } = rig();
+    player.spawn(0, 0, -0.5, 0);
+    grab();
     run(30, 1);
     const y0 = player.sim.y;
     run(30, 1); // half a second
@@ -65,8 +76,9 @@ describe('a ladder', () => {
   });
 
   it('holds still on the ladder with no input, instead of falling', () => {
-    const { player, run } = rig();
-    player.spawn(0, 0, 1.2, 0);
+    const { player, run, grab } = rig();
+    player.spawn(0, 0, -0.5, 0);
+    grab();
     run(100, 1);
     const y = player.sim.y;
     run(60, 0);
@@ -75,8 +87,9 @@ describe('a ladder', () => {
   });
 
   it('comes down on back and lets go at the floor', () => {
-    const { player, run } = rig();
-    player.spawn(0, 0, 1.2, 0);
+    const { player, run, grab } = rig();
+    player.spawn(0, 0, -0.5, 0);
+    grab();
     run(100, 1);
     expect(player.sim.y).toBeGreaterThan(1.5);
     run(200, -1);
@@ -84,9 +97,10 @@ describe('a ladder', () => {
     expect(player.sim.onLadder).toBe(false);
   });
 
-  it('is let go of with a jump, and the player falls', () => {
-    const { player, step, run } = rig();
-    player.spawn(0, 0, 1.2, 0);
+  it('is let go of with a second press of jump, and the player falls', () => {
+    const { player, step, run, grab } = rig();
+    player.spawn(0, 0, -0.5, 0);
+    grab();
     run(60, 1);
     expect(player.sim.onLadder).toBe(true);
     step(0, Btn.Jump);
@@ -96,15 +110,25 @@ describe('a ladder', () => {
     expect(player.sim.y).toBeLessThan(0.05);
   });
 
-  it('does not grab a player who is facing away or merely walking past', () => {
-    const { player, run } = rig();
-    player.spawn(0, 0, 1.2, 0);
-    run(10, 0);
-    run(60, 1, 0, Math.PI); // forward is +z, away from the ladder
+  it('does not grab a player who is out of reach or looking along it', () => {
+    // Not "facing away": `facingLadder` takes the absolute of the dot, so the face is climbed
+    // from either side on purpose, and a yaw of 180 degrees is the far side of the same rungs.
+    // What is refused is a press with no ladder within `capsuleRadius + LADDER_REACH`, and a
+    // look along the face rather than into it.
+    const { player, run, grab } = rig();
+    player.spawn(0, 0, 2.5, 0); // two metres clear of the volume, looking straight at it
+    grab();
+    run(30, 0);
     expect(player.sim.onLadder).toBe(false);
-    expect(player.sim.y).toBeLessThan(0.05);
 
-    // Walking along the ladder's face sideways, never pressing forward.
+    // Standing at it, but looking along its face: the press is spent on an ordinary jump. The
+    // alternation matters because a held button is one press, so this really is thirty of them.
+    const along = rig();
+    along.player.spawn(0, 0, -0.5, 0);
+    for (let i = 0; i < 60; i++) along.step(0, i % 2 === 0 ? Btn.Jump : 0, Math.PI / 2);
+    expect(along.player.sim.onLadder).toBe(false);
+
+    // Walking along the ladder's face sideways, never pressing at all.
     const side = rig();
     side.player.spawn(-3, 0, -0.5, 0);
     for (let i = 0; i < 120; i++) side.step(0, 0, 0, 1);
@@ -112,9 +136,52 @@ describe('a ladder', () => {
     expect(side.player.sim.x).toBeGreaterThan(-2);
   });
 
+  it('squares the body onto the ladder as it takes hold', () => {
+    // The rig's ladder is one metre wide and centred on x = 0. A press from half a metre to
+    // the side used to climb a column of air beside the rungs and drop the player at the top.
+    // Sideways only: how far out they stand is left alone, because the climb is built on it.
+    const { player, grab } = rig();
+    player.spawn(0.5, 0, -0.35, 0);
+    grab();
+    expect(player.sim.onLadder).toBe(true);
+    expect(player.sim.x).toBeCloseTo(0, 5);
+    expect(player.sim.z).toBeCloseTo(-0.35, 5);
+
+    // Reached from the other face, and the standoff they chose is still theirs.
+    const far = rig();
+    far.player.spawn(-0.4, 0, -1.4, Math.PI);
+    far.step(0, Btn.Jump, Math.PI);
+    expect(far.player.sim.onLadder).toBe(true);
+    expect(far.player.sim.x).toBeCloseTo(0, 5);
+    expect(far.player.sim.z).toBeCloseTo(-1.4, 5);
+  });
+
+  it('climbs straight up from where it squared on, however crooked the approach', () => {
+    const { player, step, run, grab } = rig();
+    player.spawn(0.5, 0, -0.35, 0);
+    grab();
+    run(185, 1);
+    // The same top the straight-on climb reaches, not a column of air half a metre to the side.
+    expect(player.sim.y).toBeGreaterThan(3.9);
+    expect(player.sim.x).toBeCloseTo(0, 2);
+    step(0);
+    expect(player.sim.grounded).toBe(true);
+  });
+
+  it('does not take hold of a ladder a player only walks into', () => {
+    // The change of 2026-12-13, pinned: forward alone, facing it, touching it, as long as you
+    // like. This is the route-crossing case -- a ladder in a doorway used to lift the player.
+    const { player, run } = rig();
+    player.spawn(0, 0, -0.5, 0);
+    run(200, 1);
+    expect(player.sim.onLadder).toBe(false);
+    expect(player.sim.y).toBeLessThan(0.05);
+  });
+
   it('does nothing in a world without ladders', () => {
-    const { player, run } = rig(false);
-    player.spawn(0, 0, 1.2, 0);
+    const { player, run, grab } = rig(false);
+    player.spawn(0, 0, -0.5, 0);
+    grab();
     run(120, 1);
     expect(player.sim.onLadder).toBe(false);
     expect(player.sim.y).toBeLessThan(0.05);

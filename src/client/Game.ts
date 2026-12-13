@@ -154,6 +154,18 @@ const netLog = logger('join');
 
 /** Keys the skin deck's RNG apart from every other seeded stream in the client. */
 const CHARACTER_DECK_SALT = 0x5c1a_9e77;
+
+/**
+ * Milliseconds of map building per frame while a solo launch is waiting on one.
+ *
+ * Four times `MapBuildQueue`'s own default, and for the opposite reason that default is small.
+ * The background build's budget is 5 ms because it runs **during a live firefight** and must
+ * yield to it. This runs over a screen with nothing on it but the map's own pictures: there is
+ * no fight to protect, and every frame not spent building is a frame the player waits. 20 ms
+ * still leaves the screen animating -- the chunks are the thing being measured, and the worst
+ * single one is what sets the real floor, not this.
+ */
+const SOLO_BUILD_BUDGET_MS = 20;
 //#endregion
 
 // ========================================= CLASS Game ========================================= \\
@@ -269,6 +281,21 @@ export class Game {
 
   /** The §4.18 fallback, for a client whose build did not finish before the migration. */
   private readonly loadingScreen: LoadingScreen;
+
+  /**
+   * The map a solo launch is waiting on, or null when none is.
+   *
+   * Play Solo used to mesh its map inside the transition: 418 ms on Foundry and **2,121 ms on
+   * map 1**, measured in the browser, as one blocking task. Nothing can be shown over a task
+   * like that -- not a bar, not a picture, not a spinner -- because the frame it would be
+   * drawn in never happens. So the launch is now a wait with a screen over it, and the build
+   * is the queue's, a slice per frame, which is the machinery §6.5 already built for the
+   * networked path and which single-player simply never used.
+   */
+  private soloLaunchMapId: string | null = null;
+
+  /** The finished map, from `soloLaunchMapId`'s build, handed to the next world built. */
+  private pendingSoloMap: LoadedMap | null = null;
 
   /**
    * Which class the editor opens on: the range's, from the testbed plate, or the five, from the
@@ -803,6 +830,7 @@ export class Game {
       world: () => this.world,
       currentState: () => this.state,
       transitionTo: (next) => this.transitionTo(next),
+      beginSoloLaunch: () => this.beginSoloLaunch(),
       buildWorld: () => this.buildWorld(),
       teardownWorld: (options) => this.teardownWorld(options),
       modeEntry: () => this.modeEntry(),
@@ -1257,7 +1285,7 @@ export class Game {
      * builds a fresh one, and a fresh world is a fresh intro, a fresh deck and a fresh seed.
      */
     this.teardownWorld();
-    this.transitionTo('MATCH');
+    this.beginSoloLaunch();
   }
 
   /**
@@ -1419,6 +1447,67 @@ export class Game {
    * picked is the map that loads and a second match starts from nothing rather than from
    * whatever the first one left behind.
    */
+  /**
+   * Play Solo, and PLAY AGAIN: start the map's build and wait for it behind a screen.
+   *
+   * The alternative is not "no wait" -- it is the same wait with the frame frozen on whatever
+   * was last painted, which on map 1 is two seconds of a menu that has stopped responding.
+   *
+   * It transitions straight through when there is nothing to wait for: a map the queue has
+   * already built (the networked rotation's, or a PLAY AGAIN of the map just finished), or a
+   * client that is connected, whose entry is the server's business and not this.
+   */
+  beginSoloLaunch(): void {
+    if (this.session.isConnected) {
+      this.transitionTo('MATCH');
+      return;
+    }
+    const mapId = this.selection.mapId;
+    if (this.buildQueue.hasReady(mapId)) {
+      this.pendingSoloMap = this.buildQueue.take(mapId);
+      this.transitionTo('MATCH');
+      return;
+    }
+    this.buildQueue.start(mapId);
+    this.soloLaunchMapId = mapId;
+    this.loadingScreen.show(mapId);
+  }
+
+  /**
+   * One frame of a solo launch: build, show how far it has got, and go when it is done.
+   *
+   * Called from the render pass before the world is drawn, because until the launch lands
+   * there is no world to draw. The screen is updated from the queue's own chunk counts; there
+   * is no timer anywhere in this, which is the same rule `LoadingScreen` already states.
+   */
+  private serviceSoloLaunch(): void {
+    const mapId = this.soloLaunchMapId;
+    if (mapId === null) return;
+    // The player left while it built. Nothing is adopted and the build is dropped, because a
+    // half-built map is real GPU memory rather than a cancelled intention.
+    if (this.state !== 'MENU' && this.state !== 'SUMMARY') {
+      this.cancelSoloLaunch();
+      return;
+    }
+    const spent = this.buildQueue.pump(SOLO_BUILD_BUDGET_MS);
+    if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
+    this.loadingScreen.update(this.buildQueue.progress);
+    if (!this.buildQueue.hasReady(mapId)) return;
+
+    this.pendingSoloMap = this.buildQueue.take(mapId);
+    this.soloLaunchMapId = null;
+    this.loadingScreen.hide();
+    this.transitionTo('MATCH');
+  }
+
+  /** Drop a launch in flight, and the map it was building with it. */
+  private cancelSoloLaunch(): void {
+    if (this.soloLaunchMapId === null) return;
+    this.soloLaunchMapId = null;
+    this.buildQueue.cancel();
+    this.loadingScreen.hide();
+  }
+
   private buildWorld(): void {
     if (this.world !== null) return;
     // One map in the scene, ever: the menu's backdrop goes before the match's map arrives.
@@ -1426,6 +1515,8 @@ export class Game {
     const characterSelector = this.dealCharacterDeck();
     this.characterSelector = characterSelector;
     this.world = new MatchWorld(this.worldDeps(characterSelector));
+    // Handed over, so a later world cannot adopt a map this one already owns and disposes.
+    this.pendingSoloMap = null;
     // A new map is a new light setup, and every program in the scene is compiled for one: the
     // first frame of the world prepares them instead of stalling on them. See `GpuWarmup`.
     gpuWarmup.requestScene();
@@ -1482,6 +1573,7 @@ export class Game {
       loop: this.loop,
       transport: this.transport,
       server: this.session.server,
+      prebuiltMap: this.pendingSoloMap,
       uiHost: this.uiHost,
       debugHost: this.debugHost,
       stats: this.stats,
@@ -1734,7 +1826,10 @@ export class Game {
       this.screens.summary.setRemainingSeconds(this.session.summaryRemainingSeconds());
     }
     this.session.pumpMigrationWindow();
-    this.session.pumpBackgroundBuild();
+    // One pump per frame, and the launch's own is the bigger one. Both would run otherwise:
+    // 5 ms of background build and then 20 ms of launch, on the same queue, counted twice.
+    if (this.soloLaunchMapId === null) this.session.pumpBackgroundBuild();
+    this.serviceSoloLaunch();
 
     const world = this.world;
     if (world === null) {

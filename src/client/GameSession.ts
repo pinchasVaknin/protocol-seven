@@ -76,6 +76,8 @@ export interface GameSessionDeps {
   readonly world: () => MatchWorld | null;
   readonly currentState: () => GameStateId;
   readonly transitionTo: (next: GameStateId) => void;
+  /** Play Solo: build the map behind a screen, then transition. See `Game.beginSoloLaunch`. */
+  readonly beginSoloLaunch: () => void;
   readonly buildWorld: () => void;
   readonly teardownWorld: (options?: { keepConnection?: boolean }) => void;
   /** The mode, the server's when connected. Read by `netLoadout` for its unlock rule. */
@@ -341,8 +343,13 @@ export class GameSession {
      */
     const join = this.multiplayerJoin;
     if (join === null || this.server !== null) {
-      // Single-player, or a connection that is already up (resuming, or a rotation).
-      this.deps.transitionTo('MATCH');
+      /**
+       * Single-player, or a connection that is already up (resuming, or a rotation).
+       *
+       * `beginSoloLaunch` tells those two apart itself and transitions straight through for
+       * the connected one, so this stays the single branch it has always been.
+       */
+      this.deps.beginSoloLaunch();
       return;
     }
     if (this.joining) return;

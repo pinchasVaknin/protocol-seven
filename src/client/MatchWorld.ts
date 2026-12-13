@@ -138,6 +138,16 @@ export interface MatchWorldDeps {
 
   // ---- what this particular match is --------------------------------------
   readonly mapEntry: MapEntry;
+  /**
+   * A map built off the critical path and handed in, instead of built here.
+   *
+   * The networked path has had this since M11 (§6.5), on `server.prebuiltMap`, built during
+   * the previous match. It is here as well because **single-player had no such path**: Play
+   * Solo meshed its map inside the transition, which measured 418 ms on Foundry and
+   * **2,121 ms on map 1** -- one frozen frame, long enough that nothing can be shown over it.
+   * See `Game.beginSoloLaunch`.
+   */
+  readonly prebuiltMap?: LoadedMap | null;
   /** M9 (S7): handed to the debug overlay, which reports the source of simulation. */
   readonly transport: ICommandQueue;
   readonly modeEntry: ModeEntry;
@@ -491,7 +501,9 @@ export class MatchWorld {
    * new route.
    */
   private createMap(deps: MatchWorldDeps): LoadedMap {
-    const prebuilt = deps.server?.prebuiltMap ?? null;
+    // Either hand-over: the solo launch's, or the networked background build's. The id check
+    // is the same one for both, and it is what stops a map arriving for the wrong world.
+    const prebuilt = deps.prebuiltMap ?? deps.server?.prebuiltMap ?? null;
     return prebuilt !== null && prebuilt.def.id === deps.mapEntry.def.id
       ? prebuilt
       : loadMap(deps.mapEntry.def, deps.textures, deps.profile.settings.shadowQuality);

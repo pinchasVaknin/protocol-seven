@@ -100,6 +100,7 @@ interface BuildQueueDouble {
     start: (mapId: string) => void;
     take: (mapId: string) => unknown;
     pump: (budget?: number) => number;
+    cancelled: number;
     /** Set by the test, invoked as the queue's own `onComplete`. */
     complete: ((mapId: string, built: unknown, report: unknown) => void) | null;
 }
@@ -301,7 +302,9 @@ vi.mock('./world/MapBuildQueue', async (importOriginal) => ({
             return buildQueue.pump(budget);
         }
 
-        cancel(): void {}
+        cancel(): void {
+            buildQueue.cancelled++;
+        }
     },
 }));
 
@@ -534,6 +537,7 @@ function installEnvironment(): void {
             buildQueue.pumped.push(budget ?? 0);
             return 0;
         },
+        cancelled: 0,
     };
 
     const storage = new Map<string, string>();
@@ -883,11 +887,17 @@ describe('Game: the state machine', () => {
 // ---------------------------------------------------------------------------- joining
 
 describe('Game: launching and joining', () => {
-    it('Play Solo transitions straight to MATCH without dialling', async () => {
+    it('Play Solo reaches MATCH without dialling, once its map is built', async () => {
+        // It used to transition inside this call. It now waits for the map behind a screen
+        // (see `Game: Play Solo waits for its map`); what this case is about is the dialling,
+        // and the answer to that is still none at all.
         const r = rig();
         r.game.start();
         r.runTimers();
         await (flow(r.game)['launchMatch'] as () => Promise<void>).call(flow(r.game));
+        buildQueue.ready = 'mp_foundry';
+        r.frame();
+
         expect(r.game.currentState).toBe('MATCH');
         expect(lastHandshakeOptions).toBeNull();
         expect(worlds[0]?.deps['server']).toBeNull();
@@ -950,6 +960,9 @@ describe('Game: launching and joining', () => {
         // The Play Solo button clears `multiplayerJoin` before launching.
         flow(r.game)['multiplayerJoin'] = null;
         await (flow(r.game)['launchMatch'] as () => Promise<void>).call(flow(r.game));
+        buildQueue.ready = 'mp_foundry';
+        r.frame();
+
         expect(lastHandshakeOptions).toBe(before);
         expect(worlds[1]?.deps['server']).toBeNull();
     });
@@ -1573,5 +1586,86 @@ describe('Game: composing the frame', () => {
         // The held frame draws nothing and still services the deferred rotation, which is the
         // whole reason that call sits on both sides of the early return.
         expect(worlds).toHaveLength(2);
+    });
+});
+
+describe('Game: Play Solo waits for its map instead of freezing on it', () => {
+    /**
+     * Measured in the browser before this existed: `transitionTo('MATCH')` meshed the map
+     * inside the transition, 418 ms on Foundry and **2,121 ms on map 1**, as one blocking
+     * task. Nothing can be drawn over a task like that -- the frame it would be drawn in
+     * never happens -- so the screen comes first and the build is the queue's.
+     */
+    function launched(): Rig {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        r.game.beginSoloLaunch();
+        return r;
+    }
+
+    it('starts the build and holds the menu, rather than entering the match', () => {
+        const r = launched();
+
+        expect(buildQueue.started).toEqual(['mp_foundry']);
+        expect(r.game.currentState).toBe('MENU');
+        expect(worlds.length).toBe(0);
+    });
+
+    it('enters the match the frame its map is ready, and hands that map to the world', () => {
+        const r = launched();
+        r.frame();
+        expect(r.game.currentState).toBe('MENU');
+
+        buildQueue.ready = 'mp_foundry';
+        r.frame();
+
+        expect(r.game.currentState).toBe('MATCH');
+        expect(buildQueue.taken).toEqual(['mp_foundry']);
+        // Adopted, not rebuilt: this is the whole point of having waited.
+        expect(worlds[0]?.deps['prebuiltMap']).toEqual({ def: { id: 'mp_foundry' } });
+    });
+
+    it('hands the map over once, so a later world cannot adopt one the first owns', () => {
+        // Two worlds holding one map is a dispose the second one does not survive.
+        const r = launched();
+        buildQueue.ready = 'mp_foundry';
+        r.frame();
+        r.game.transitionTo('MENU');
+        r.game.transitionTo('MATCH');
+
+        expect(worlds[1]?.deps['prebuiltMap']).toBeNull();
+    });
+
+    it('builds at its own budget, and the background pump does not also run', () => {
+        const r = launched();
+        r.frame();
+
+        // One pump a frame, the launch's. Both would be 5 ms and then 20 on the same queue.
+        expect(buildQueue.pumped).toEqual([20]);
+    });
+
+    it('goes straight through when the queue already holds the map', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        buildQueue.ready = 'mp_foundry';
+
+        r.game.beginSoloLaunch();
+
+        expect(r.game.currentState).toBe('MATCH');
+        expect(buildQueue.started).toEqual([]);
+        expect(worlds[0]?.deps['prebuiltMap']).toEqual({ def: { id: 'mp_foundry' } });
+    });
+
+    it('drops the build when the player leaves while it runs', () => {
+        const r = launched();
+        r.game.transitionTo('SETTINGS');
+        r.frame();
+
+        // A half-built map is real GPU memory, not a cancelled intention.
+        expect(buildQueue.cancelled).toBe(1);
+        expect(r.game.currentState).toBe('SETTINGS');
+        expect(worlds.length).toBe(0);
     });
 });

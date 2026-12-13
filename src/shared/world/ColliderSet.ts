@@ -162,14 +162,37 @@ export class ColliderSet {
     return -1;
   }
 
-  /** The ladder's own facing: the horizontal part of its thin axis, normalised. */
+  /**
+   * The ladder's own facing: the horizontal part of its thin axis, normalised.
+   *
+   * Which axis is the thin one is read from the extents rather than assumed. It used to be
+   * taken as local z, which is true of a ladder the studio happens to have modelled across
+   * x -- and false of one modelled across z. Crownstone has both: of its six climb zones,
+   * the two named `HB_halftimbered_house_19` are 0.32 thick on **x** and 0.95 wide on z, and
+   * for those two this answered the ladder's side. `facingLadder` then asked the player to
+   * look along the rungs instead of into them, so those two could not be taken hold of from
+   * any angle a player would stand at. Two of six, which is what was reported.
+   *
+   * A zone whose thinnest axis is vertical has no horizontal face to offer; the next
+   * thinnest is used, because a normal of length zero would make `facingLadder` meaningless
+   * rather than strict.
+   */
   climbNormal(i: number, out: { x: number; z: number }): void {
     const b = i * 9;
-    const nx = this.climbBasis[b + 6] ?? 0;
-    const nz = this.climbBasis[b + 8] ?? 1;
-    const len = Math.hypot(nx, nz) || 1;
-    out.x = nx / len;
-    out.z = nz / len;
+    const h = i * 3;
+    const order = [0, 1, 2].sort((p, q) => (this.climbHalf[h + p] ?? 0) - (this.climbHalf[h + q] ?? 0));
+    for (const axis of order) {
+      const nx = this.climbBasis[b + axis * 3] ?? 0;
+      const nz = this.climbBasis[b + axis * 3 + 2] ?? 0;
+      const len = Math.hypot(nx, nz);
+      if (len < 1e-4) continue;
+      out.x = nx / len;
+      out.z = nz / len;
+      return;
+    }
+    // Every axis points straight up or down, which no box does. Answer something unit-length.
+    out.x = 0;
+    out.z = 1;
   }
 
   /** The highest world y the ladder reaches. */

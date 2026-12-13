@@ -171,3 +171,64 @@ describe('the accessors', () => {
     expect(set.isAxisAligned(99)).toBe(false);
   });
 });
+
+/**
+ * A climb zone's face, which is the axis the studio made thin (Crownstone, 2026-12-13).
+ *
+ * `facingLadder` decides whether a player may take hold by asking which way the ladder
+ * looks. Answering the wide side instead of the face makes a ladder that cannot be taken
+ * hold of from anywhere a player stands, and that is what two of Crownstone's six did.
+ */
+describe('a climb zone names its face by its thinnest axis', () => {
+    const zero = { x: 0, y: 0, z: 0 };
+
+    /** Crownstone's own numbers, to the centimetre. */
+    const THIN_Z = { x: 0.95, y: 3.28, z: 0.32 };
+    const THIN_X = { x: 0.32, y: 3.28, z: 0.95 };
+
+    function normalOf(size: { x: number; y: number; z: number }, rotY = 0): { x: number; z: number } {
+        const set = new ColliderSet(1, 1);
+        set.addClimbZone(zero, size, rotY, 0, 0);
+        const out = { x: 0, z: 0 };
+        set.climbNormal(0, out);
+        return out;
+    }
+
+    it('faces along z when z is the thin axis', () => {
+        const n = normalOf(THIN_Z);
+
+        expect(Math.abs(n.z)).toBeCloseTo(1, 6);
+        expect(Math.abs(n.x)).toBeCloseTo(0, 6);
+    });
+
+    it('faces along x when x is the thin axis, rather than answering the wide side', () => {
+        // The case that was broken: `HB_halftimbered_house_19`, on both of Crownstone's houses.
+        const n = normalOf(THIN_X);
+
+        expect(Math.abs(n.x)).toBeCloseTo(1, 6);
+        expect(Math.abs(n.z)).toBeCloseTo(0, 6);
+    });
+
+    it('turns the face with the zone', () => {
+        const n = normalOf(THIN_X, Math.PI / 2);
+
+        expect(Math.abs(n.z)).toBeCloseTo(1, 6);
+        expect(Math.abs(n.x)).toBeCloseTo(0, 6);
+    });
+
+    it('always answers a unit-length facing, so the facing test stays meaningful', () => {
+        for (const size of [THIN_Z, THIN_X, { x: 1, y: 0.2, z: 1 }, { x: 1, y: 1, z: 1 }]) {
+            const n = normalOf(size, 0.7);
+            expect(Math.hypot(n.x, n.z)).toBeCloseTo(1, 6);
+        }
+    });
+
+    it('offers a horizontal face even when the thinnest axis is the vertical one', () => {
+        // A zone lying flat has no thin upright face; the next thinnest is the honest answer,
+        // and a zero-length normal would make every yaw count as facing it.
+        const n = normalOf({ x: 1, y: 0.2, z: 0.5 });
+
+        expect(Math.hypot(n.x, n.z)).toBeCloseTo(1, 6);
+        expect(Math.abs(n.z)).toBeCloseTo(1, 6);
+    });
+});

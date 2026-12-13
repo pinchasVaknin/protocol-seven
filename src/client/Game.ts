@@ -362,7 +362,7 @@ export class Game {
     // rather than the window, so nothing forces a reflow mid-frame — see `ui/Viewport.ts`.
     viewport.set(window.innerWidth, window.innerHeight);
     this.renderer.setSize(viewport.width, viewport.height, settings.renderScale);
-    this.introCamera = new IntroCamera({ movement: this.movementConfig });
+    this.introCamera = new IntroCamera();
     // The same fact for the DOM: the front end's 1920x1080 frame scales to this window (M15, A1).
     applyFrameScale(uiHost, viewport.width, viewport.height);
     this.textures = new ProceduralTextures(this.renderer.three);

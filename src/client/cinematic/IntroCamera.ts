@@ -14,23 +14,28 @@
  * The timeline runs on `flow.phaseSecondsTotal - flow.phaseSecondsRemaining`, not on a
  * local clock: a client that joins with four seconds of freeze left gets four seconds of
  * intro, and the cue that ends the freeze lands on everybody's own eyes at once. The plan is
- * built on the first eligible frame — `planIntro` over the match's own navmesh and
- * colliders, the shape `npm run intro` proves on every map — and plays exactly once per
- * match: a plan that has finished, or been skipped, is not rebuilt for the same round.
+ * built on the first eligible frame — `planIntro` over the match's own colliders, the shape
+ * `npm run intro` proves on every map — and plays exactly once per match: a plan that has
+ * finished, or been skipped, is not rebuilt for the same round.
  *
- * ## Three blends the plan does not know about
+ * ## One blend the plan does not know about, where there used to be two
  *
- * The plan starts wherever the approach's trim put it and ends on a hold; the rig is where
- * the player's eyes are. So the first `BLEND_IN` seconds ease the camera from the rig to the
- * plan (a fast push out of the eyes rather than a cut), the last `RETURN_SECONDS` ease it
- * back, and the lens goes with it — the player's own field of view to `FOV_DEG` and back —
- * because a 90° eye cut to a 60° lens is a jolt the timeline does not need.
+ * The plan now opens on the map seen from the sky and ends on the player's own eyes, so only
+ * the end needs a blend: the last `RETURN_SECONDS` ease the camera back to the rig, and the
+ * lens with it, because a 60° lens cut to a 90° eye is a jolt the timeline does not need.
+ *
+ * **The opening is a cut, on purpose (2026-12-13).** It used to ease out of the rig over
+ * 0.35 s, which was a short push away from the eyes when the plan started at the player's own
+ * spawn. The dive starts seventy-odd metres over the middle of the map, and easing into that
+ * is the camera being fired into the sky at two hundred metres a second before it turns round
+ * and comes back down. The first in-world frame of a match is the map from above.
  *
  * ## Fast-forward, and the skip that was here before it (2026-09-24, §8)
  *
  * **Hold Space.** The flyover runs at `SKIP_FAST_FORWARD`× for as long as the key is down
  * and at one times speed the moment it is let go, so a player who has seen this map forty
- * times spends a second and a half on it and one who has not is never cut off mid-sentence.
+ * times spends under a second on the five (`SKIP_FAST_FORWARD` is 6) and one who has not is
+ * never cut off mid-sentence.
  * Nothing else skips: the old rule was *any key or any mouse button*, which meant the hand
  * still resting on jump at the whistle took the overview away, and which needed a list of
  * keys that did **not** skip (the class digits, Escape) to stop it eating the two things a
@@ -66,17 +71,12 @@ import {
   type IntroPose,
 } from '../../shared/cinematic/IntroPlan';
 import { angleDelta, smoothstep } from '../../shared/core/MathUtil';
-import type { MovementConfig } from '../../shared/player/MovementConfig';
 import type { MatchWorld } from '../MatchWorld';
 import { SpaceSkip } from '../ui/SpaceSkip';
 //#endregion
 
 // =========================================== TYPES ============================================ \\
 //#region Types
-export interface IntroCameraDeps {
-  readonly movement: MovementConfig;
-}
-
 /** The two parts of the world this camera reads, named off it rather than imported twice. */
 type IntroMatch = MatchWorld['match'];
 type IntroFlow = IntroMatch['flow'];
@@ -86,7 +86,6 @@ type IntroFlow = IntroMatch['flow'];
 //#region Constants
 /** The intro's lens, vertical degrees; what the overview is fitted to. */
 export const FOV_DEG = 60;
-const BLEND_IN_SECONDS = 0.35;
 //#endregion
 
 // ===================================== CLASS IntroCamera ====================================== \\
@@ -94,7 +93,6 @@ const BLEND_IN_SECONDS = 0.35;
 export class IntroCamera {
   // ========================================== FIELDS ========================================== \\
   //#region Fields
-  private readonly deps: IntroCameraDeps;
   private readonly camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.1, 500);
   private readonly pose: IntroPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   private readonly endPose: IntroPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
@@ -112,14 +110,11 @@ export class IntroCamera {
    */
   private boost = 0;
   private readonly skipper = new SpaceSkip({ enabled: () => true, onLeave: null });
-
-  private currentLabel = '';
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
   //#region Constructor
-  constructor(deps: IntroCameraDeps) {
-    this.deps = deps;
+  constructor() {
   }
   //#endregion
 
@@ -128,13 +123,6 @@ export class IntroCamera {
   /** Whether the intro is drawing this frame — the HUD and the viewmodel read it. */
   get active(): boolean {
     return this.plan !== null && !this.done;
-  }
-
-  /** The label the intro wants on screen — an objective's — or empty. */
-  get label(): string {
-    const plan = this.plan;
-    if (plan === null || this.done) return '';
-    return this.currentLabel;
   }
 
   /**
@@ -164,7 +152,7 @@ export class IntroCamera {
     }
 
     const total = flow.phaseSecondsTotal;
-    const plan = this.plan ?? this.buildPlan(world, total);
+    const plan = this.plan ?? this.buildPlan(world);
 
     this.absorbFastForward(flow, dt);
     const t = total - flow.phaseSecondsRemaining + this.boost;
@@ -181,7 +169,6 @@ export class IntroCamera {
     // Where the plan is: at `t` while it plays, held where the skip caught it afterwards.
     const planT = Math.min(t, planEnd);
     plan.poseAt(planT, this.pose);
-    this.currentLabel = labelAt(plan, planT);
 
     return this.writeCamera(rig, aspect, this.blendWeightAt(t, planEnd));
   }
@@ -216,18 +203,17 @@ export class IntroCamera {
     );
   }
 
-  private buildPlan(world: MatchWorld, freezeSeconds: number): IntroPlan {
+  private buildPlan(world: MatchWorld): IntroPlan {
     const match = world.match;
     const sim = world.player.sim;
     const plan = planIntro({
       def: world.map.def,
-      nav: match.bots.nav,
       collision: world.map.collision,
-      movement: this.deps.movement,
       modeId: match.mode.id,
       spawn: { x: sim.x, y: sim.y, z: sim.z },
+      // The camera holds the player's own heading, so it lands on the view they already have.
+      spawnYaw: sim.yaw,
       fovDeg: FOV_DEG,
-      freezeSeconds,
     });
     this.plan = plan;
     plan.poseAt(plan.seconds, this.endPose);
@@ -255,10 +241,9 @@ export class IntroCamera {
     this.boost += Math.max(0, gained - absorbed);
   }
 
-  /** The blends: rig → plan over the first `BLEND_IN_SECONDS`, plan → rig over the return. */
+  /** The blend: the plan outright, then plan → rig over the return. */
   private blendWeightAt(t: number, planEnd: number): number {
     let w = 1;
-    if (t < BLEND_IN_SECONDS) w = smoothstep(0, 1, t / BLEND_IN_SECONDS);
     if (t > planEnd) w = 1 - smoothstep(0, 1, (t - planEnd) / RETURN_SECONDS);
     return w;
   }
@@ -291,7 +276,6 @@ export class IntroCamera {
 
   private finish(): void {
     this.done = true;
-    this.currentLabel = '';
     this.unlisten();
   }
 
@@ -308,13 +292,4 @@ export class IntroCamera {
 
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
-/** The label of the segment `t` falls in. */
-function labelAt(plan: IntroPlan, t: number): string {
-  let cursor = t;
-  for (const segment of plan.segments) {
-    if (cursor <= segment.seconds) return segment.label;
-    cursor -= segment.seconds;
-  }
-  return plan.segments[plan.segments.length - 1]?.label ?? '';
-}
 //#endregion

@@ -1,44 +1,43 @@
-import { navBakeOptionsFor } from '../shared/ai/BotDirector';
 import { installClock } from '../shared/core/Clock';
 import { nodeClock } from './NodeClock';
 import {
-  APPROACH_MAX_SECONDS,
   collidingSamples,
   COUNTDOWN_SECONDS,
+  DIVE_SECONDS,
   EYE_RADIUS,
   introSeconds,
   matchStartSeconds,
-  objectivesFor,
   planIntro,
-  PULLBACK_SECONDS,
   RETURN_SECONDS,
+  TOP_HOLD_SECONDS,
   type IntroPlan,
 } from '../shared/cinematic/IntroPlan';
 import { MAPS, modesForMap } from '../shared/modes/ModeRegistry';
-import { DEFAULT_MOVEMENT_CONFIG } from '../shared/player/MovementConfig';
 import { capsuleBoxPenetration, makeContact } from '../shared/world/Geometry';
 import { loadMapCollision } from '../shared/world/MapLoader';
-import { bakeNavmesh } from '../shared/world/NavBake';
 
 /**
  * The match intro, planned and tested for every map × mode (M15, Gate C).
  *
  * `planIntro` is pure `shared/` geometry, so it runs here on the server build with no browser:
- * each map's collision and navmesh are baked the way `MapBakery` bakes them at boot, every
- * mode the map can run is planned from each of the map's spawn zones, the whole camera path
- * is sampled every 25 cm, and two things are asserted —
+ * each map's collision is loaded the way `MapBakery` loads it at boot, every mode the map can
+ * run is planned from each of the map's spawn zones, the whole camera path is sampled every
+ * 25 cm, and two things are asserted —
  *
- *   1. **No sample is inside a collider.** A 30 cm sphere at the eye against the map's own
- *      `CollisionWorld`, the test movement uses. A camera that clips a wall on the way to the
- *      centre is the one thing the brief's "like a normal human path" forbids.
- *   2. **The plan fits the freeze.** Its segments total no more than `introSeconds` — the
- *      freeze less the return blend and the countdown (M17, C2) — each phase is inside its own
- *      budget, and every objective the mode has is visited, because the freeze was sized for it.
+ *   1. **No sample is inside a collider.** A 25 cm sphere at the eye against the map's own
+ *      `CollisionWorld`. The dive comes down out of open air, so the way this fails is the
+ *      last stretch of it, into a spawn that stands under something.
+ *   2. **The plan fits the freeze.** Its two segments total `introSeconds` — the freeze less
+ *      the return blend and the countdown (M17, C2) — and each is its own budget.
  *
- * It prints the route lengths, what the approach trimmed, the overview's distance (and what
- * clamped it), the objectives visited and any whip that fell back to the arc — so the
- * numbers a fix is written against are in the log rather than in somebody's head. Exits 1
- * on any violation, which is what makes it an instrument and not a report.
+ * **No navmesh since 2026-12-13.** The three phases this replaced walked the bots' own route
+ * from the spawn to the centre, so the harness had to bake every map's navmesh to plan one.
+ * The dive is a fall through open air; it needs the collision world to be checked against and
+ * nothing to be routed over, and the bake is gone from here with it.
+ *
+ * It prints each plan's top height, what the ceiling clamp took off it, and the dive's length,
+ * so the numbers a fix is written against are in the log rather than in somebody's head. Exits
+ * 1 on any violation, which is what makes it an instrument and not a report.
  *
  *   npm run intro
  *   node dist-server/intro.js --debug   (names the collider the first bad sample is in)
@@ -67,26 +66,22 @@ function fmt(n: number, digits = 1): string {
 function main(): void {
   // The navmesh bake reads the clock for its own timing; nothing here simulates.
   installClock(nodeClock);
-  const movement = DEFAULT_MOVEMENT_CONFIG;
   const rows: Row[] = [];
   let planned = 0;
 
   for (const map of MAPS) {
     const collision = loadMapCollision(map.def);
-    const nav = bakeNavmesh(collision.collision, map.def.navBounds, navBakeOptionsFor(map.def, movement));
     const modes = modesForMap(map.id).filter((m) => m.populatesRoster);
     for (const mode of modes) {
       for (const spawn of map.def.spawns) {
         planned++;
         const plan = planIntro({
           def: map.def,
-          nav,
           collision: collision.collision,
-          movement,
           modeId: mode.id,
           spawn: spawn.position,
+          spawnYaw: spawn.facingYaw,
           fovDeg: FOV_DEG,
-          freezeSeconds: matchStartSeconds(map.def, mode.id),
         });
         const bad = collidingSamples(plan, collision.collision, SAMPLE_STEP, EYE_RADIUS);
         const first = bad[0];
@@ -100,27 +95,23 @@ function main(): void {
             const hx = set.half[i * 3]!, hy = set.half[i * 3 + 1]!, hz = set.half[i * 3 + 2]!;
             near.push(`box ${i} centre (${fmt(cx)}, ${fmt(cy)}, ${fmt(cz)}) half (${fmt(hx)}, ${fmt(hy)}, ${fmt(hz)}) depth ${fmt(contact.depth, 3)} n (${fmt(contact.nx)}, ${fmt(contact.ny)}, ${fmt(contact.nz)})`);
           }
-          const segIndex = plan.segments.findIndex((s) => s.kind === first.segment);
-          const pts = plan.waypoints[segIndex] ?? [];
-          let nearest = Infinity;
-          for (const p of pts) nearest = Math.min(nearest, Math.hypot(p.x - first.x, p.y - first.y, p.z - first.z));
-          console.log(`  debug ${map.name} ${mode.id} ${spawn.team}: first bad sample ${first.segment} at (${fmt(first.x)}, ${fmt(first.y)}, ${fmt(first.z)}); nearest waypoint ${fmt(nearest, 2)} m; ${near.join(' | ')}`);
+          const toLanding = Math.hypot(plan.landing.x - first.x, plan.landing.y - first.y, plan.landing.z - first.z);
+          console.log(`  debug ${map.name} ${mode.id} ${spawn.team}: first bad sample ${first.segment} at (${fmt(first.x)}, ${fmt(first.y)}, ${fmt(first.z)}); ${fmt(toLanding, 2)} m short of the landing; ${near.join(' | ')}`);
         }
         const overBudget: string[] = [];
         const budget = introSeconds(map.def, mode.id);
-        if (plan.seconds > budget + 1e-6) overBudget.push(`total ${fmt(plan.seconds, 2)} s > ${fmt(budget, 2)} s`);
-        const wanted = objectivesFor(map.def, mode.id).length;
-        if (plan.objectives.length !== wanted) {
-          overBudget.push(`objectives ${plan.objectives.length} of ${wanted} visited`);
+        if (Math.abs(plan.seconds - budget) > 1e-6) overBudget.push(`total ${fmt(plan.seconds, 2)} s, not ${fmt(budget, 2)} s`);
+        const top = plan.segments.find((s) => s.kind === 'top');
+        if (top === undefined || Math.abs(top.seconds - TOP_HOLD_SECONDS) > 1e-6) {
+          overBudget.push(`top ${top === undefined ? 'missing' : `${fmt(top.seconds, 2)} s`}`);
         }
-        const approach = plan.segments.find((s) => s.kind === 'approach');
-        if (approach !== undefined && approach.seconds > APPROACH_MAX_SECONDS + 1e-6) {
-          overBudget.push(`approach ${fmt(approach.seconds, 2)} s > ${APPROACH_MAX_SECONDS} s`);
+        const dive = plan.segments.find((s) => s.kind === 'dive');
+        if (dive === undefined || Math.abs(dive.seconds - DIVE_SECONDS) > 1e-6) {
+          overBudget.push(`dive ${dive === undefined ? 'missing' : `${fmt(dive.seconds, 2)} s`}`);
         }
-        const pullback = plan.segments.find((s) => s.kind === 'pullback');
-        if (pullback !== undefined && Math.abs(pullback.seconds - PULLBACK_SECONDS) > 1e-6) {
-          overBudget.push(`pullback ${fmt(pullback.seconds, 2)} s`);
-        }
+        // The camera has to end where the player is, or the blend after it is a jump cut.
+        const landed = Math.hypot(plan.landing.x - spawn.position.x, plan.landing.z - spawn.position.z);
+        if (landed > 1e-6) overBudget.push(`lands ${fmt(landed, 2)} m off the spawn`);
         rows.push({
           map: map.name,
           mode: mode.id,
@@ -143,17 +134,15 @@ function main(): void {
   let failures = 0;
   for (const row of rows) {
     const p = row.plan;
-    const parts = p.segments.map((s) => `${s.kind}${s.label !== '' ? `[${s.label}]` : ''} ${fmt(s.seconds, 2)}s/${fmt(s.metres, 0)}m`);
+    const parts = p.segments.map((s) => `${s.kind} ${fmt(s.seconds, 2)}s/${fmt(s.metres, 0)}m`);
     const verdict = row.hits === 0 && row.overBudget.length === 0 ? 'ok' : 'FAIL';
     if (verdict === 'FAIL') failures++;
     console.log(
       `${verdict.padEnd(4)} ${row.map.padEnd(8)} ${row.mode.padEnd(4)} ${row.spawn.padEnd(16)} ` +
-        `${fmt(p.seconds, 2)}s of ${fmt(row.budget, 1)} (freeze ${fmt(row.freeze, 1)})  approach ${fmt(p.approachMetres, 0)}m` +
-        (p.trimmedMetres > 0 ? ` (trimmed ${fmt(p.trimmedMetres, 0)}m)` : '') +
-        `  overview ${fmt(p.overviewDistance, 0)}m` +
-        (p.objectives.length > 0 ? `  objectives ${p.objectives.join('→')}` : '') +
-        (p.nudged > 0 ? `  nudged ${p.nudged}` : '') +
-        (p.arcs.length > 0 ? `  arcs ${p.arcs.join(',')}` : ''),
+        `${fmt(p.seconds, 2)}s of ${fmt(row.budget, 1)} (freeze ${fmt(row.freeze, 1)})  top ${fmt(p.top.y, 0)}m` +
+        (p.loweredMetres > 0 ? ` (clamped ${fmt(p.loweredMetres, 0)}m)` : '') +
+        `  dive ${fmt(p.diveMetres, 0)}m`
+        + (p.entryMetres > 0 ? `  entered ${fmt(p.entryMetres, 1)}m out` : ''),
     );
     console.log(`     ${parts.join(' · ')}`);
     if (row.hits > 0) console.log(`     ${row.hits} sample(s) inside a collider; first: ${row.firstHit}`);
@@ -168,7 +157,8 @@ function main(): void {
   }
   console.log(
     `INTRO CHECK PASSED — ${rows.length} plans, no sample inside a collider at ${SAMPLE_STEP} m / r ${EYE_RADIUS} m, ` +
-      `every plan within its mode's intro budget, every objective visited, the freeze the intro plus ${RETURN_SECONDS} + ${COUNTDOWN_SECONDS} s.`,
+      `every plan its budget of ${fmt(TOP_HOLD_SECONDS, 1)} + ${fmt(DIVE_SECONDS, 1)} s landing on the spawn, ` +
+      `the freeze the intro plus ${RETURN_SECONDS} + ${COUNTDOWN_SECONDS} s.`,
   );
 }
 

@@ -1,321 +1,297 @@
 import { describe, expect, it } from 'vitest';
-import { navBakeOptionsFor } from '../ai/BotDirector';
 import { angleDelta } from '../core/MathUtil';
-import { installClock } from '../core/Clock';
-import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
-import { bakeNavmesh } from '../world/NavBake';
+import { simCos, simSin, simTan } from '../core/SimMath';
 import { loadMapCollision } from '../world/MapLoader';
+import { DEPOT_MAP } from '../world/maps/depot';
 import { FOUNDRY_MAP } from '../world/maps/foundry';
 import {
-  APPROACH_MAX_SECONDS,
   collidingSamples,
   COUNTDOWN_SECONDS,
+  DIVE_SECONDS,
+  EYE_HEIGHT,
   EYE_RADIUS,
   introSeconds,
   matchStartSeconds,
-  objectivesFor,
-  OVERVIEW_HOLD_SECONDS,
   planIntro,
-  sampleIntro,
-  PULLBACK_SECONDS,
   RETURN_SECONDS,
+  sampleIntro,
+  TOP_HOLD_SECONDS,
   type IntroPlan,
   type IntroPose,
 } from './IntroPlan';
 
 /**
- * The match intro's plan (M15, Phase C), on one map: the arithmetic `npm run intro` holds
- * every map × mode × spawn to, pinned here on Foundry so a change to the planner's budgets
- * or its geometry is a red test before it is a red harness.
+ * The match intro's plan, on one map: the arithmetic `npm run intro` holds every map × mode ×
+ * spawn to, pinned here on Foundry so a change to the dive's budgets or its geometry is a red
+ * test before it is a red harness.
+ *
+ * No navmesh and no clock here since 2026-12-13: the dive is a fall through open air, so
+ * nothing is routed and nothing is timed while planning.
  */
 
-let fakeNow = 0;
-// The navmesh bake reads the clock for its own timing; installed before the describe body
-// bakes, which vitest runs at collection time.
-installClock({ nowMs: () => fakeNow++ });
+const COLLISION = loadMapCollision(FOUNDRY_MAP).collision;
+const SPAWN = FOUNDRY_MAP.spawns[0]!;
+const COMMON = {
+  def: FOUNDRY_MAP,
+  collision: COLLISION,
+  spawn: SPAWN.position,
+  spawnYaw: SPAWN.facingYaw,
+  fovDeg: 60,
+};
 
-function foundry() {
-  const collision = loadMapCollision(FOUNDRY_MAP);
-  const nav = bakeNavmesh(collision.collision, FOUNDRY_MAP.navBounds, navBakeOptionsFor(FOUNDRY_MAP, DEFAULT_MOVEMENT_CONFIG));
-  return { collision: collision.collision, nav };
+type Mode = 'TDM' | 'FFA' | 'KC' | 'DOM' | 'SND';
+
+function planFor(modeId: Mode): IntroPlan {
+  return planIntro({ ...COMMON, modeId, });
 }
 
-describe('planIntro on Foundry', () => {
-  const { collision, nav } = foundry();
-  const spawn = FOUNDRY_MAP.spawns[0]!.position;
-  const common = { def: FOUNDRY_MAP, nav, collision, movement: DEFAULT_MOVEMENT_CONFIG, spawn, fovDeg: 60 };
+function pose(): IntroPose {
+  return { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
+}
 
-  it('fills the freeze less the return and the countdown, phase by phase, and visits every flag', () => {
-    const freeze = matchStartSeconds(FOUNDRY_MAP, 'DOM');
-    expect(freeze).toBeCloseTo(introSeconds(FOUNDRY_MAP, 'DOM') + RETURN_SECONDS + COUNTDOWN_SECONDS, 9);
-    const plan = planIntro({ ...common, modeId: 'DOM', freezeSeconds: freeze });
-    const budget = introSeconds(FOUNDRY_MAP, 'DOM');
-    expect(plan.seconds).toBeLessThanOrEqual(budget + 1e-9);
-    expect(plan.seconds).toBeGreaterThan(budget - 0.25);
-    const approach = plan.segments.find((s) => s.kind === 'approach')!;
-    expect(approach.seconds).toBeLessThanOrEqual(APPROACH_MAX_SECONDS);
-    expect(plan.segments.find((s) => s.kind === 'pullback')!.seconds).toBe(PULLBACK_SECONDS);
-    // The freeze is sized for every objective (M17, C2), so every one is visited.
-    expect(plan.objectives).toEqual(objectivesFor(FOUNDRY_MAP, 'DOM').map((o) => o.id));
-  });
+function poseOf(segment: { at(u: number, out: IntroPose): void }, u: number): IntroPose {
+  const out = pose();
+  segment.at(u, out);
+  return out;
+}
 
-  it('sizes the freeze to the mode: the deathmatch modes shortest, Domination longest', () => {
-    const tdm = matchStartSeconds(FOUNDRY_MAP, 'TDM');
-    expect(tdm).toBe(APPROACH_MAX_SECONDS + PULLBACK_SECONDS + OVERVIEW_HOLD_SECONDS + RETURN_SECONDS + COUNTDOWN_SECONDS);
-    expect(matchStartSeconds(FOUNDRY_MAP, 'FFA')).toBe(tdm);
-    expect(matchStartSeconds(FOUNDRY_MAP, 'SND')).toBeGreaterThan(tdm);
-    expect(matchStartSeconds(FOUNDRY_MAP, 'DOM')).toBeGreaterThan(matchStartSeconds(FOUNDRY_MAP, 'SND'));
-    // The range flies no intro, so it holds no freeze for one (2026-10-03): it was sixteen
-    // seconds of GET READY on the testbed with nobody to get ready for.
-    expect(matchStartSeconds(FOUNDRY_MAP, 'RANGE')).toBe(0);
-  });
+function apart(a: IntroPose, b: IntroPose): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
 
-  it('holds the overview for the deathmatch modes and visits both sites for Search & Destroy', () => {
-    const tdm = planIntro({ ...common, modeId: 'TDM', freezeSeconds: matchStartSeconds(FOUNDRY_MAP, 'TDM') });
-    expect(tdm.objectives).toEqual([]);
-    // The rest on the overview, and the remainder of the budget held there after it.
-    expect(tdm.segments.map((s) => s.kind).slice(0, 3)).toEqual(['approach', 'pullback', 'hold']);
-    expect(tdm.segments.every((s, i) => i < 2 || s.kind === 'hold')).toBe(true);
-    const snd = planIntro({ ...common, modeId: 'SND', freezeSeconds: matchStartSeconds(FOUNDRY_MAP, 'SND') });
-    expect(snd.objectives).toEqual(['snd_a', 'snd_b']);
-  });
-
-  it('starts on the route out of the spawn, as far along as the trim took it, and keeps the eye clear', () => {
-    const plan = planIntro({ ...common, modeId: 'SND', freezeSeconds: matchStartSeconds(FOUNDRY_MAP, 'SND') });
-    const first: IntroPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    plan.poseAt(0, first);
-    // A route longer than the approach's budget is trimmed from the spawn end, so the camera
-    // starts up the route by the trimmed distance — never further, and at the spawn if untrimmed.
-    expect(Math.hypot(first.x - spawn.x, first.z - spawn.z)).toBeLessThanOrEqual(plan.trimmedMetres + 0.5);
-    expect(collidingSamples(plan, collision, 0.25, EYE_RADIUS)).toEqual([]);
-  });
-
-  it('poseAt is continuous across segment boundaries', () => {
-    const plan = planIntro({ ...common, modeId: 'DOM', freezeSeconds: matchStartSeconds(FOUNDRY_MAP, 'DOM') });
-    const a: IntroPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    const b: IntroPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    let t = 0;
-    for (const segment of plan.segments) {
-      t += segment.seconds;
-      plan.poseAt(t - 1e-4, a);
-      plan.poseAt(t + 1e-4, b);
-      expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeLessThan(0.5);
+describe('the freeze the intro sizes', () => {
+  it('is the intro, the return blend and the countdown, derived from the map and the mode', () => {
+    for (const modeId of ['TDM', 'FFA', 'KC', 'DOM', 'SND'] as const) {
+      expect(matchStartSeconds(FOUNDRY_MAP, modeId)).toBeCloseTo(
+        introSeconds(FOUNDRY_MAP, modeId) + RETURN_SECONDS + COUNTDOWN_SECONDS,
+        9,
+      );
     }
+  });
+
+  it('is the same in every mode now that nothing is toured', () => {
+    // It used to run from 16.5 s in the deathmatch modes to 25.2 in Domination, because the
+    // freeze was sized for a tour of the objectives. The dive visits none, so there is one
+    // number — and the contract that matters is still that both sides derive it, not send it.
+    const tdm = matchStartSeconds(FOUNDRY_MAP, 'TDM');
+    expect(tdm).toBe(TOP_HOLD_SECONDS + DIVE_SECONDS + RETURN_SECONDS + COUNTDOWN_SECONDS);
+    for (const modeId of ['FFA', 'KC', 'DOM', 'SND'] as const) {
+      expect(matchStartSeconds(FOUNDRY_MAP, modeId)).toBe(tdm);
+    }
+  });
+
+  it('is none in the Shooting Range', () => {
+    // The range has never flown an intro, and the freeze was once sized for the flight it
+    // skipped: sixteen seconds of GET READY on the testbed with nobody to get ready for.
+    expect(matchStartSeconds(FOUNDRY_MAP, 'RANGE')).toBe(0);
   });
 });
 
-/**
- * The planner's own geometry (A24), pinned before `planIntro` came apart into its phases.
- *
- * `npm run intro` compares every map × mode byte for byte, which is the net under all of this;
- * what these add is the *shape* of a plan — the segments' order, what each one hands to the
- * next, and that two identical inputs produce identical samples. A refactor that moved a
- * closure or reordered an arithmetic step would show up here before the harness.
- */
-describe('the plan’s shape', () => {
-  const { collision, nav } = foundry();
-  const spawn = FOUNDRY_MAP.spawns[0]!.position;
-  const common = { def: FOUNDRY_MAP, nav, collision, movement: DEFAULT_MOVEMENT_CONFIG, spawn, fovDeg: 60 };
-  const planFor = (modeId: 'TDM' | 'DOM' | 'SND'): IntroPlan =>
-    planIntro({ ...common, modeId, freezeSeconds: matchStartSeconds(FOUNDRY_MAP, modeId) });
+describe('the dive’s shape', () => {
+  it('is the map held from above and then the fall, and nothing else', () => {
+    const plan = planFor('TDM');
+    expect(plan.segments.map((s) => s.kind)).toEqual(['top', 'dive']);
+    expect(plan.segments[0]!.seconds).toBe(TOP_HOLD_SECONDS);
+    expect(plan.segments[1]!.seconds).toBe(DIVE_SECONDS);
+    expect(plan.seconds).toBeCloseTo(introSeconds(FOUNDRY_MAP, 'TDM'), 9);
+    expect(plan.seconds).toBeCloseTo(plan.segments.reduce((t, s) => t + s.seconds, 0), 9);
+  });
 
-  const pose = (): IntroPose => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 });
-  const poseOf = (segment: { at(u: number, out: IntroPose): void }, u: number): IntroPose => {
+  it('holds the top motionless, and travels no metres doing it', () => {
+    const top = planFor('TDM').segments[0]!;
+    expect(apart(poseOf(top, 0), poseOf(top, 1))).toBe(0);
+    expect(top.metres).toBe(0);
+  });
+
+  it('stands over the middle of the map, aimed at it rather than past it', () => {
+    const plan = planFor('TDM');
+    const b = FOUNDRY_MAP.navBounds;
+    const centreX = (b.min.x + b.max.x) / 2;
+    const centreZ = (b.min.z + b.max.z) / 2;
+
+    // Where the aim ray meets the floor: forward is (-sin yaw, 0, -cos yaw) in three's yaw,
+    // and it falls `height / tan(-pitch)` short of the camera's own ground point.
+    const height = plan.top.y - b.min.y;
+    const reach = height / simTan(-plan.top.pitch);
+    const aimX = plan.top.x - simSin(plan.top.yaw) * reach;
+    const aimZ = plan.top.z - simCos(plan.top.yaw) * reach;
+    // The 2026-09-20 report on the phases this replaced was the map 30 to 150 degrees off
+    // axis. The middle of the map is the middle of the frame, to the millimetre.
+    expect(Math.hypot(aimX - centreX, aimZ - centreZ)).toBeLessThan(1e-6);
+    expect(plan.top.pitch).toBeLessThan(0);
+    expect(height).toBeGreaterThan(30);
+  });
+
+  it('lands on the player’s own eyes, standing where the freeze holds them', () => {
+    const plan = planFor('SND');
+    expect(plan.landing.x).toBe(SPAWN.position.x);
+    expect(plan.landing.z).toBe(SPAWN.position.z);
+    expect(plan.landing.y).toBeCloseTo(SPAWN.position.y + EYE_HEIGHT, 9);
+    expect(plan.landing.pitch).toBe(0);
+    // So the blend that follows the plan has nothing to do but end.
+    const end = pose();
+    plan.poseAt(plan.seconds, end);
+    expect(apart(end, plan.landing)).toBeLessThan(1e-6);
+  });
+
+  it('never turns its heading, from the first frame to the last', () => {
+    // The standing complaint about the pull-back this replaced was *"while climbing at 45
+    // degrees, the camera continues to rotate"*. A camera on one heading cannot.
+    const plan = planFor('DOM');
     const out = pose();
-    segment.at(u, out);
-    return out;
-  };
-  const apart = (a: IntroPose, b: IntroPose): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    for (let i = 0; i <= 40; i++) {
+      plan.poseAt((plan.seconds * i) / 40, out);
+      expect(Math.abs(angleDelta(out.yaw, SPAWN.facingYaw))).toBeLessThan(1e-9);
+    }
+  });
 
+  it('levels the look-down before it arrives, and falls the whole way', () => {
+    const plan = planFor('TDM');
+    const dive = plan.segments[1]!;
+    const start = poseOf(dive, 0);
+    const end = poseOf(dive, 1);
+    expect(start.pitch).toBeCloseTo(plan.top.pitch, 9);
+    expect(end.pitch).toBeCloseTo(0, 9);
+
+    // Through the middle it looks at the landing rather than levelling off early. Measured in
+    // the browser, a straight ease to level had the lens 15.5 degrees below the horizon while
+    // the camera was still 41 m up, which frames the sky and not the map it is falling into.
+    for (const u of [0.3, 0.45, 0.6]) {
+      const here = poseOf(dive, u);
+      const flat = Math.hypot(plan.landing.x - here.x, plan.landing.z - here.z);
+      const atLanding = Math.atan2(plan.landing.y - here.y, flat);
+      expect(Math.abs(angleDelta(here.pitch, atLanding))).toBeLessThan((2 * Math.PI) / 180);
+      // And that aim is steep, because the camera is still high up.
+      expect(here.pitch).toBeLessThan((-25 * Math.PI) / 180);
+    }
+    // Nearly level with a little of the fall left, exactly level at the end.
+    expect(Math.abs(poseOf(dive, 0.95).pitch)).toBeLessThan((12 * Math.PI) / 180);
+    // Monotonic descent: the bow arcs out over the map, it does not climb back up.
+    let previous = start.y;
+    for (let i = 1; i <= 40; i++) {
+      const here = poseOf(dive, i / 40).y;
+      expect(here).toBeLessThan(previous + 1e-9);
+      previous = here;
+    }
+    expect(dive.metres).toBeGreaterThan(apart(plan.top, plan.landing) - 1e-9);
+  });
+
+  it('hands the top to the dive without a jump, and holds at both ends of time', () => {
+    const plan = planFor('DOM');
+    expect(apart(poseOf(plan.segments[1]!, 0), plan.top)).toBeLessThan(1e-9);
+
+    const a = pose();
+    const b = pose();
+    plan.poseAt(TOP_HOLD_SECONDS - 1e-4, a);
+    plan.poseAt(TOP_HOLD_SECONDS + 1e-4, b);
+    expect(apart(a, b)).toBeLessThan(0.1);
+
+    const before = pose();
+    plan.poseAt(-1, before);
+    expect(apart(before, plan.top)).toBeLessThan(1e-9);
+    const beyond = pose();
+    plan.poseAt(plan.seconds + 5, beyond);
+    expect(apart(beyond, plan.landing)).toBeLessThan(1e-6);
+  });
+});
+
+describe('what the harness checks, on one map', () => {
   it('plans the same path twice from the same input, sample for sample', () => {
     const a = sampleIntro(planFor('DOM'), 0.5);
     const b = sampleIntro(planFor('DOM'), 0.5);
     expect(a.length).toBe(b.length);
-    // Exact equality: the planner is pure `shared/` maths with no clock and no RNG, and the
-    // harness compares its output byte for byte on every map.
+    // Exact equality: the planner is pure `shared/` maths with no clock and no RNG.
     expect(a).toEqual(b);
   });
 
-  it('carries one waypoint list per segment, filled for the travelling ones only', () => {
-    const plan = planFor('DOM');
-    expect(plan.waypoints.length).toBe(plan.segments.length);
-    for (const [i, segment] of plan.segments.entries()) {
-      const points = plan.waypoints[i] ?? [];
-      if (segment.kind === 'approach' || segment.kind === 'whip') expect(points.length).toBeGreaterThan(1);
-      else expect(points).toEqual([]);
-    }
-  });
-
-  it('measures the approach by its own spline and starts and ends on it', () => {
-    const plan = planFor('TDM');
-    const approach = plan.segments.find((s) => s.kind === 'approach')!;
-    expect(approach.metres).toBe(plan.approachMetres);
-    expect(approach.metres).toBeGreaterThan(5);
-    // The pitch is the fixed few degrees down for the whole approach, not a look-at.
-    const start = poseOf(approach, 0);
-    const mid = poseOf(approach, 0.5);
-    expect(start.pitch).toBe(mid.pitch);
-    expect(start.pitch).toBeLessThan(0);
-    expect(apart(start, mid)).toBeGreaterThan(1);
-  });
-
-  it('pulls back from where the approach ended to the overview, and reports that distance', () => {
-    const plan = planFor('TDM');
-    const approach = plan.segments.find((s) => s.kind === 'approach')!;
-    const pullback = plan.segments.find((s) => s.kind === 'pullback')!;
-    const end = poseOf(approach, 1);
-    const top = poseOf(pullback, 1);
-    expect(apart(poseOf(pullback, 0), end)).toBeLessThan(1e-6);
-    expect(pullback.metres).toBe(plan.overviewDistance);
-    expect(apart(end, top)).toBeCloseTo(plan.overviewDistance, 6);
-    // Away and up: the camera rises off what it was looking at.
-    expect(top.y).toBeGreaterThan(end.y + 1);
-  });
-
-  it('ends the pull-back looking at the map rather than past it', () => {
-    const plan = planFor('TDM');
-    const top = poseOf(plan.segments.find((s) => s.kind === 'pullback')!, 1);
-    const b = FOUNDRY_MAP.navBounds;
-    const cx = (b.min.x + b.max.x) / 2;
-    const cz = (b.min.z + b.max.z) / 2;
-    // three's yaw: 0 faces -Z. The 2026-09-20 report was 30 to 150 degrees off-axis.
-    const wanted = Math.atan2(-(cx - top.x), -(cz - top.z));
-    const off = Math.abs(angleDelta(top.yaw, wanted));
-    expect(off).toBeLessThan((25 * Math.PI) / 180);
-    expect(top.pitch).toBeLessThan(0);
-  });
-
-  it('holds the overview motionless, then pulls back in along the way it came', () => {
-    const plan = planFor('DOM');
-    const kinds = plan.segments.map((s) => s.kind);
-    expect(kinds.slice(0, 4)).toEqual(['approach', 'pullback', 'hold', 'snap']);
-
-    const hold = plan.segments[2]!;
-    expect(apart(poseOf(hold, 0), poseOf(hold, 1))).toBe(0);
-    expect(hold.metres).toBe(0);
-
-    const top = poseOf(plan.segments[1]!, 1);
-    const pullIn = plan.segments[3]!;
-    expect(apart(poseOf(pullIn, 0), top)).toBeLessThan(1e-6);
-    // The pull-in is the pull-back reversed, so it lands back where the approach ended.
-    const end = poseOf(plan.segments[0]!, 1);
-    expect(apart(poseOf(pullIn, 1), end)).toBeLessThan(0.01);
-    expect(pullIn.metres).toBe(plan.overviewDistance);
-  });
-
-  it('hands every whip to the hold that follows it, and every hold stands still', () => {
-    const plan = planFor('DOM');
-    for (const [i, segment] of plan.segments.entries()) {
-      if (segment.kind !== 'whip') continue;
-      const hold = plan.segments[i + 1]!;
-      expect(hold.kind).toBe('hold');
-      expect(hold.label).toBe(segment.label);
-      expect(apart(poseOf(segment, 1), poseOf(hold, 0))).toBeLessThan(1e-6);
-      expect(apart(poseOf(hold, 0), poseOf(hold, 1))).toBe(0);
-      expect(segment.metres).toBeGreaterThan(0);
-    }
-  });
-
-  it('blends each whip off the hold it left and onto the objective it arrives at', () => {
-    // The two angle blends are what the shortest-signed-difference helper is here for: the
-    // heading leaves the previous hold's exactly and arrives on the stand-off's exactly, and
-    // in between it is the route's own averaged heading, which on a 30 m whip at whip speed
-    // swings hard (measured: up to 2.0 rad between two thousandths of the segment). The ends
-    // are the contract; the middle is the route's.
-    const plan = planFor('DOM');
-    for (const [i, segment] of plan.segments.entries()) {
-      if (segment.kind !== 'whip') continue;
-      const left = poseOf(plan.segments[i - 1]!, 1);
-      const arrived = poseOf(plan.segments[i + 1]!, 0);
-      expect(poseOf(segment, 0).yaw).toBeCloseTo(left.yaw, 9);
-      expect(poseOf(segment, 1).yaw).toBeCloseTo(arrived.yaw, 9);
-      expect(poseOf(segment, 0).pitch).toBeCloseTo(left.pitch, 9);
-      expect(poseOf(segment, 1).pitch).toBeCloseTo(arrived.pitch, 9);
-    }
-  });
-
-  it('visits the objectives in label order and routes to all of them', () => {
-    const plan = planFor('DOM');
-    const labels = plan.segments.filter((s) => s.kind === 'whip').map((s) => s.label);
-    expect(labels).toEqual(objectivesFor(FOUNDRY_MAP, 'DOM').map((o) => o.label));
-    expect([...labels].sort()).toEqual(labels);
-    // Every leg found a route on this map: the arc is the fallback for a grid that cannot.
-    expect(plan.arcs).toEqual([]);
-    for (const id of plan.arcs) expect(plan.objectives).toContain(id);
-  });
-
-  it('adds up to the seconds it reports, inside the budget it was given', () => {
-    for (const modeId of ['TDM', 'DOM', 'SND'] as const) {
-      const plan = planFor(modeId);
-      const sum = plan.segments.reduce((total, s) => total + s.seconds, 0);
-      expect(plan.seconds).toBeCloseTo(sum, 9);
-      expect(plan.seconds).toBeLessThanOrEqual(introSeconds(FOUNDRY_MAP, modeId) + 1e-6);
-      expect(plan.objectiveSeconds).toBeLessThanOrEqual(plan.seconds);
-    }
-  });
-
-  it('holds the last pose for whatever the budget did not spend', () => {
-    const plan = planFor('DOM');
-    const last = plan.segments[plan.segments.length - 1]!;
-    expect(last.kind).toBe('hold');
-    const held = poseOf(last, 1);
-    const atEnd = pose();
-    plan.poseAt(plan.seconds, atEnd);
-    expect(apart(held, atEnd)).toBeLessThan(1e-6);
-    // Past the end it holds, rather than running off the last segment.
-    const beyond = pose();
-    plan.poseAt(plan.seconds + 5, beyond);
-    expect(apart(held, beyond)).toBeLessThan(1e-6);
-  });
-
-  it('starts at the first pose for t at or before zero', () => {
-    const plan = planFor('TDM');
-    const first = poseOf(plan.segments[0]!, 0);
-    const atZero = pose();
-    plan.poseAt(0, atZero);
-    const before = pose();
-    plan.poseAt(-1, before);
-    expect(apart(first, atZero)).toBeLessThan(1e-6);
-    expect(apart(first, before)).toBeLessThan(1e-6);
-  });
-
-  it('keeps the approach and the overview even when the freeze is far too short', () => {
-    // The budget gates the objective tour and the remainder hold; the approach has a minimum
-    // because shorter than that reads as a cut rather than a move.
-    const plan = planIntro({ ...common, modeId: 'DOM', freezeSeconds: RETURN_SECONDS + COUNTDOWN_SECONDS + 1 });
-    expect(plan.segments.map((s) => s.kind).slice(0, 3)).toEqual(['approach', 'pullback', 'hold']);
-    expect(plan.objectives).toEqual([]);
-    expect(plan.seconds).toBeGreaterThan(2.5);
-  });
-
-  it('samples every segment, and lands exactly on each one’s ends', () => {
+  it('samples both segments and starts exactly on the first pose', () => {
     const plan = planFor('SND');
     const samples = sampleIntro(plan, 0.5);
-    const kinds = new Set(samples.map((s) => s.segment));
-    for (const segment of plan.segments) expect(kinds.has(segment.kind)).toBe(true);
-    // At least 65 per segment, so a motionless hold is still visited.
     for (const segment of plan.segments) {
+      // At least 65 per segment, so the motionless top is still visited.
       expect(samples.filter((s) => s.segment === segment.kind).length).toBeGreaterThanOrEqual(65);
     }
     const first = samples[0]!;
-    const start = poseOf(plan.segments[0]!, 0);
     expect(first.t).toBe(0);
-    expect(Math.hypot(first.x - start.x, first.y - start.y, first.z - start.z)).toBeLessThan(1e-9);
+    expect(Math.hypot(first.x - plan.top.x, first.y - plan.top.y, first.z - plan.top.z)).toBeLessThan(1e-9);
   });
 
-  it('keeps the eye clear of the world in every mode', () => {
+  it('keeps the eye clear of the world from every spawn, in every mode', () => {
     for (const modeId of ['TDM', 'FFA', 'KC', 'DOM', 'SND'] as const) {
-      const plan = planIntro({ ...common, modeId, freezeSeconds: matchStartSeconds(FOUNDRY_MAP, modeId) });
-      expect(collidingSamples(plan, collision, 0.25, EYE_RADIUS)).toEqual([]);
-      expect(plan.nudged).toBeGreaterThanOrEqual(0);
+      for (const spawn of FOUNDRY_MAP.spawns) {
+        const plan = planIntro({
+          ...COMMON,
+          spawn: spawn.position,
+          spawnYaw: spawn.facingYaw,
+          modeId,
+        });
+        expect(collidingSamples(plan, COLLISION, 0.25, EYE_RADIUS)).toEqual([]);
+      }
     }
   });
 
-  it('names no objectives for the modes that have none', () => {
-    for (const modeId of ['TDM', 'FFA', 'KC', 'RANGE'] as const) {
-      expect(objectivesFor(FOUNDRY_MAP, modeId)).toEqual([]);
+  it('is never handed a freeze to fit, so nothing can shrink the camera behind its back', () => {
+    // M17 C2 inverted this: the freeze is derived from the intro, and the planner used to be
+    // told the freeze as well -- a second source for a number it had already decided. The dive
+    // takes the map, the mode, the spawn and the lens, and that is all; a caller whose freeze
+    // disagrees has a bug `matchStartSeconds` would have told it about.
+    const plan = planIntro({ ...COMMON, modeId: 'DOM' });
+    expect(plan.seconds).toBe(TOP_HOLD_SECONDS + DIVE_SECONDS);
+    expect(matchStartSeconds(FOUNDRY_MAP, 'DOM')).toBeGreaterThan(plan.seconds);
+  });
+});
+
+describe('a spawn that stands under a roof', () => {
+  // Depot's six covered spawn zones, the reason `clearEntry` exists: the slab over them is at
+  // six metres, and before it the dive went through the roof 4 to 10 cm deep on thirty of the
+  // harness's 349 plans. Foundry has no such spawn, so the case is pinned here.
+  const collision = loadMapCollision(DEPOT_MAP).collision;
+
+  function planAt(spawn: (typeof DEPOT_MAP.spawns)[number]): IntroPlan {
+    return planIntro({
+      def: DEPOT_MAP,
+      collision,
+      spawn: spawn.position,
+      spawnYaw: spawn.facingYaw,
+      fovDeg: 60,
+      modeId: 'TDM',
+    });
+  }
+
+  const plans = DEPOT_MAP.spawns.map(planAt);
+  const roofed = plans.filter((p) => p.entryMetres > 0);
+  const open = plans.filter((p) => p.entryMetres === 0);
+
+  it('is on this map, and is the minority of it', () => {
+    // If the map changes so that none is covered, this suite is testing nothing and should
+    // say so rather than pass quietly.
+    expect(roofed.length).toBeGreaterThan(0);
+    expect(open.length).toBeGreaterThan(0);
+  });
+
+  it('comes down just outside the roof and ducks in, rather than through it', () => {
+    for (const plan of roofed) {
+      // Just outside the lip, not a detour round the building.
+      expect(plan.entryMetres).toBeLessThan(6);
+      expect(collidingSamples(plan, collision, 0.25, EYE_RADIUS)).toEqual([]);
+      expect(plan.seconds).toBe(TOP_HOLD_SECONDS + DIVE_SECONDS);
     }
-    expect(objectivesFor(FOUNDRY_MAP, 'DOM').length).toBeGreaterThan(1);
-    expect(objectivesFor(FOUNDRY_MAP, 'SND').length).toBe(2);
+  });
+
+  it('is already at eye height when it ducks in, so the last stretch is under the lip', () => {
+    for (const plan of roofed) {
+      const dive = plan.segments[1]!;
+      expect(poseOf(dive, 0.99).y).toBeCloseTo(plan.landing.y, 1);
+      // And it still ends on the player, not beside them.
+      const end = pose();
+      plan.poseAt(plan.seconds, end);
+      expect(apart(end, plan.landing)).toBeLessThan(1e-6);
+    }
+  });
+
+  it('takes no detour at all where there is open sky', () => {
+    for (const plan of open) {
+      expect(collidingSamples(plan, collision, 0.25, EYE_RADIUS)).toEqual([]);
+    }
   });
 });

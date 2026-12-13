@@ -62,6 +62,8 @@ import { logger } from '../shared/core/Log';
 import { applyFrameScale } from './ui/Frame';
 import { viewport } from './ui/Viewport';
 import { LoadingScreen } from './ui/LoadingScreen';
+import { MapGallery, MINIMUM_PICTURES } from './ui/MapGallery';
+import type { MapBuildProgress } from './world/MapRender';
 import { VoteOverlay } from './ui/VoteOverlay';
 import { QuickLoadout } from './ui/QuickLoadout';
 import { MapBuildQueue } from './world/MapBuildQueue';
@@ -282,6 +284,9 @@ export class Game {
   /** The §4.18 fallback, for a client whose build did not finish before the migration. */
   private readonly loadingScreen: LoadingScreen;
 
+  /** The map's own pictures, shown while a launch builds it. Over the fallback above. */
+  private readonly gallery: MapGallery;
+
   /**
    * The map a solo launch is waiting on, or null when none is.
    *
@@ -416,6 +421,7 @@ export class Game {
     this.input = this.createInput(canvas, settings);
     this.fpsCounter = new FpsCounter(uiHost, this.stats);
     this.loadingScreen = new LoadingScreen(uiHost);
+    this.gallery = new MapGallery(uiHost);
     this.quickLoadout = this.createQuickLoadout(uiHost);
     this.voteOverlay = this.createVoteOverlay(uiHost);
     this.buildQueue = this.createBuildQueue();
@@ -1470,7 +1476,7 @@ export class Game {
     }
     this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
-    this.loadingScreen.show(mapId);
+    this.gallery.show(mapId, this.selection.modeId);
   }
 
   /**
@@ -1480,7 +1486,7 @@ export class Game {
    * there is no world to draw. The screen is updated from the queue's own chunk counts; there
    * is no timer anywhere in this, which is the same rule `LoadingScreen` already states.
    */
-  private serviceSoloLaunch(): void {
+  private serviceSoloLaunch(dt: number): void {
     const mapId = this.soloLaunchMapId;
     if (mapId === null) return;
     // The player left while it built. Nothing is adopted and the build is dropped, because a
@@ -1491,12 +1497,16 @@ export class Game {
     }
     const spent = this.buildQueue.pump(SOLO_BUILD_BUDGET_MS);
     if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
-    this.loadingScreen.update(this.buildQueue.progress);
-    if (!this.buildQueue.hasReady(mapId)) return;
+
+    const built = this.buildQueue.hasReady(mapId);
+    this.gallery.update(dt, built ? 1 : ratioOf(this.buildQueue.progress));
+    // The pictures are also how the map and the mode are announced, so a build that lands in
+    // one frame is still looked at. `MapGallery` says why two of them.
+    if (!built || this.gallery.shown < MINIMUM_PICTURES) return;
 
     this.pendingSoloMap = this.buildQueue.take(mapId);
     this.soloLaunchMapId = null;
-    this.loadingScreen.hide();
+    this.gallery.hide();
     this.transitionTo('MATCH');
   }
 
@@ -1505,7 +1515,7 @@ export class Game {
     if (this.soloLaunchMapId === null) return;
     this.soloLaunchMapId = null;
     this.buildQueue.cancel();
-    this.loadingScreen.hide();
+    this.gallery.hide();
   }
 
   private buildWorld(): void {
@@ -1829,7 +1839,7 @@ export class Game {
     // One pump per frame, and the launch's own is the bigger one. Both would run otherwise:
     // 5 ms of background build and then 20 ms of launch, on the same queue, counted twice.
     if (this.soloLaunchMapId === null) this.session.pumpBackgroundBuild();
-    this.serviceSoloLaunch();
+    this.serviceSoloLaunch(dt);
 
     const world = this.world;
     if (world === null) {
@@ -1997,5 +2007,16 @@ function resolveSelection(settings: SettingsV1): MenuSelection {
 
 function clampFov(v: number): number {
   return Math.min(FOV_MAX, Math.max(FOV_MIN, v));
+}
+
+/**
+ * The build's progress as a fraction, or nothing at all before the first chunk reports.
+ *
+ * A build that has not said anything yet is 0, not a guess: the bar's whole promise is that
+ * it is the real chunk count (`LoadingScreen` states the rule, `MapGallery` inherits it).
+ */
+function ratioOf(progress: MapBuildProgress | null): number {
+  if (progress === null || progress.total <= 0) return 0;
+  return Math.min(1, progress.done / progress.total);
 }
 //#endregion

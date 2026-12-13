@@ -533,6 +533,7 @@ const FINISHED = {
   C19: [
     'src/client/ui/Frame.ts',
     'src/client/ui/LoadingScreen.ts',
+    'src/client/ui/MapGallery.ts',
     'src/client/ui/Menus.ts',
     'src/client/ui/PlaySolo.ts',
     'src/client/ui/ScreenChrome.ts',

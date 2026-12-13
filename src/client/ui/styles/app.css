@@ -4098,3 +4098,68 @@ body.op-locked #viewport {
   text-transform: uppercase;
   color: var(--c-text-faint);
 }
+
+/* ---------------------------------------------------------------------------
+ * The map's own pictures, shown while it loads (fix plan §2.4).
+ *
+ * Over `.op-loading`, and opaque for the same reason. The picture covers the frame rather
+ * than fitting inside it: these are 16:9 renders and a letterboxed one on a tall window reads
+ * as a broken image. Cropping a wide view of a map costs nothing.
+ *
+ * The opacity is set per frame by `MapGallery` from the render pass's own `dt`, so there is
+ * no transition on it here -- two clocks on one value fight, and the CSS one keeps running
+ * in a background tab where the build has stopped.
+ * ------------------------------------------------------------------------ */
+
+.op-gallery {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-4);
+  padding-bottom: var(--s-12);
+  background: var(--c-void);
+  z-index: 21;
+}
+
+.op-gallery[hidden] {
+  display: none;
+}
+
+.op-gallery__shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+
+.op-gallery__caption {
+  position: relative;
+  margin: 0;
+  font-size: var(--t-title);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-display);
+  text-transform: uppercase;
+  color: var(--c-text);
+  /* The caption sits on whatever the picture happens to show, which is not a colour we chose. */
+  text-shadow: 0 2px 12px var(--c-void);
+}
+
+.op-gallery__track {
+  position: relative;
+  width: min(420px, 60vw);
+  height: 2px;
+  background: var(--c-line);
+  overflow: hidden;
+}
+
+.op-gallery__fill {
+  height: 100%;
+  width: 0;
+  background: var(--c-accent);
+  transition: width var(--dur-fast) var(--ease);
+}

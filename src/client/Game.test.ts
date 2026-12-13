@@ -710,6 +710,18 @@ function rig(): Rig {
     };
 }
 
+/**
+ * Frames enough for the gallery to have shown its two whole pictures.
+ *
+ * A launch does not enter the match before that, however fast the build was -- the pictures
+ * are also how the map and the mode are announced. One picture a frame at most, so one frame
+ * each, each longer than a picture.
+ */
+function seeTheMinimum(r: Rig): void {
+    r.frame(1500);
+    r.frame(1500);
+}
+
 /** A `Welcome`, with only the fields this file reads spelled out. */
 function welcome(over: Partial<WelcomeInfo> = {}): WelcomeInfo {
     return {
@@ -896,7 +908,7 @@ describe('Game: launching and joining', () => {
         r.runTimers();
         await (flow(r.game)['launchMatch'] as () => Promise<void>).call(flow(r.game));
         buildQueue.ready = 'mp_foundry';
-        r.frame();
+        seeTheMinimum(r);
 
         expect(r.game.currentState).toBe('MATCH');
         expect(lastHandshakeOptions).toBeNull();
@@ -961,7 +973,7 @@ describe('Game: launching and joining', () => {
         flow(r.game)['multiplayerJoin'] = null;
         await (flow(r.game)['launchMatch'] as () => Promise<void>).call(flow(r.game));
         buildQueue.ready = 'mp_foundry';
-        r.frame();
+        seeTheMinimum(r);
 
         expect(lastHandshakeOptions).toBe(before);
         expect(worlds[1]?.deps['server']).toBeNull();
@@ -1612,13 +1624,13 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(worlds.length).toBe(0);
     });
 
-    it('enters the match the frame its map is ready, and hands that map to the world', () => {
+    it('enters the match once its map is ready and its pictures have been seen', () => {
         const r = launched();
         r.frame();
         expect(r.game.currentState).toBe('MENU');
 
         buildQueue.ready = 'mp_foundry';
-        r.frame();
+        seeTheMinimum(r);
 
         expect(r.game.currentState).toBe('MATCH');
         expect(buildQueue.taken).toEqual(['mp_foundry']);
@@ -1630,7 +1642,7 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         // Two worlds holding one map is a dispose the second one does not survive.
         const r = launched();
         buildQueue.ready = 'mp_foundry';
-        r.frame();
+        seeTheMinimum(r);
         r.game.transitionTo('MENU');
         r.game.transitionTo('MATCH');
 
@@ -1643,6 +1655,18 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
 
         // One pump a frame, the launch's. Both would be 5 ms and then 20 on the same queue.
         expect(buildQueue.pumped).toEqual([20]);
+    });
+
+    it('holds on the pictures when the build lands faster than they do', () => {
+        // The announcement is the point, not the waiting: a warm map would otherwise flash
+        // the gallery up and tear it down inside a frame or two.
+        const r = launched();
+        buildQueue.ready = 'mp_foundry';
+
+        r.frame(1500);
+
+        expect(r.game.currentState).toBe('MENU');
+        expect(buildQueue.taken).toEqual([]);
     });
 
     it('goes straight through when the queue already holds the map', () => {

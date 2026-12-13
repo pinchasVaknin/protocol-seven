@@ -42,6 +42,7 @@
 
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
+import type { GameModeId } from '../../modes/GameMode';
 import { simCos, simSin } from '../../core/SimMath';
 import type { Box, MapDef, ObjectiveDef, Vec3Lit } from './types';
 //#endregion
@@ -135,6 +136,41 @@ export const AUTHORED_HERO: Readonly<Partial<Record<string, ShotDef>>> = {};
  * Pure, and that matters: the generator renders with software WebGL so the bytes come out the
  * same on every machine, and a camera that moved between runs would undo that.
  */
+/**
+ * The group a mode's loading pictures come from: the objective it is played over.
+ *
+ * The same three-way split the cameras are derived for. A mode with no objectives of its own
+ * gets the wide views, because the alternative is showing a Team Deathmatch player a flag.
+ */
+export function groupForMode(modeId: GameModeId): GalleryGroup {
+  return modeId === 'DOM' ? 'flags' : modeId === 'SND' ? 'bomb' : 'regular';
+}
+
+/**
+ * Where a loading picture is served from.
+ *
+ * Here rather than in the screen that shows them because `scripts/map-thumbs.mjs` writes to
+ * this shape and the client reads it: one statement of the layout, not two that must agree.
+ */
+export function picturePath(mapId: string, group: GalleryGroup, index: number): string {
+  return `/maps/${mapId}/${group}/${String(index).padStart(2, '0')}.jpg`;
+}
+
+/** The hero picture: the menu's, and the only one a map without a gallery has. */
+export function heroPath(mapId: string): string {
+  return `/maps/${mapId}.jpg`;
+}
+
+/**
+ * Whether this map has a gallery at all.
+ *
+ * The generator shoots groups only for maps with objectives -- the others have nothing to
+ * point a camera at -- so the Shooting Range has its hero and nothing else.
+ */
+export function hasGallery(def: MapDef): boolean {
+  return def.objectives.length > 0;
+}
+
 export function shotsFor(def: MapDef, group: GalleryGroup): readonly ShotDef[] {
   const authored = AUTHORED_SHOTS[def.id]?.[group] ?? [];
   const derived = deriveShots(def, group);

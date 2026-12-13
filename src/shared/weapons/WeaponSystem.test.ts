@@ -158,6 +158,47 @@ describe('the weapon coming up', () => {
   });
 });
 
+describe('a ladder has both hands', () => {
+  it('puts the weapon away for the climb and draws it again at the let-go', () => {
+    // The whole animation the player asked for, and it is one field: `raise` falls to 0 while
+    // the hands are on the rungs and climbs back to 1 when they come off, with the put-away and
+    // the draw being that ramp. No second clock, so the picture cannot disagree with the rules.
+    const r = rig();
+    expect(r.system.weapon.raise).toBe(1);
+
+    r.sim.onLadder = true;
+    r.hold(30);
+    expect(r.system.weapon.raise).toBe(0);
+    expect(r.system.weapon.canFire).toBe(false);
+    r.fired.length = 0;
+    r.hold(10, Btn.Fire);
+    expect(r.fired).toEqual([]);
+
+    r.sim.onLadder = false;
+    r.hold(60);
+    expect(r.system.weapon.raise).toBe(1);
+    expect(r.system.weapon.canFire).toBe(true);
+  });
+
+  it('refuses a magazine change to a player hanging off one', () => {
+    const r = rig();
+    r.raise();
+    r.hold(10, Btn.Fire);
+    r.events.length = 0;
+
+    r.sim.onLadder = true;
+    r.hold(2, Btn.Reload);
+    expect(r.events).toEqual([]);
+    expect(r.system.weapon.reloading).toBe(false);
+
+    r.sim.onLadder = false;
+    r.hold(60, 0);
+    r.hold(2, Btn.Reload);
+    expect(r.events).toEqual(['reload+t']);
+    expect(r.system.weapon.reloading).toBe(true);
+  });
+});
+
 describe('what the trigger is allowed to do', () => {
   it('behaves exactly like a trigger nobody pulled while the hands are busy', () => {
     const r = rig();

@@ -634,11 +634,21 @@ export class WeaponSystem {
     // (2026-09-25, the human). Read off the same `sim` the stance machine owns, so the weapon
     // and the body cannot disagree about what the player is doing — and so a bot, which comes
     // through this same call, obeys it too.
-    wi.reloadBlocked = sim.sprintActive || sim.tacSprintActive || sim.slideActive || sim.mantleActive;
+    wi.reloadBlocked =
+      sim.sprintActive || sim.tacSprintActive || sim.slideActive || sim.mantleActive || sim.onLadder;
     // Anything that puts the weapon out of the fight lowers it. A slide no longer does:
     // M4 playtesting called firing mid-slide missing, and it is — the cost is now a spread
     // penalty in `SpreadContext` rather than a weapon you cannot use.
-    wi.lowering = sim.sprintActive || sim.tacSprintActive || sim.mantleActive || swapLower || this.suspended;
+    // A ladder is both hands too, and the lowering is the whole animation the player sees: the
+    // weapon goes away as they take hold and is drawn again as they let go, because `raise` is
+    // the one authority for the pose and for whether the thing can fire.
+    wi.lowering =
+      sim.sprintActive ||
+      sim.tacSprintActive ||
+      sim.mantleActive ||
+      sim.onLadder ||
+      swapLower ||
+      this.suspended;
     return wi;
   }
 

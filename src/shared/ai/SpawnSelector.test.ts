@@ -214,10 +214,23 @@ describe('choosing a spawn', () => {
     }
   });
 
-  it('draws from an FFA zone for either side', () => {
+  it('keeps an FFA zone for Free-for-All and out of a team mode', () => {
     const r = rig([zone('FFA', 0, 0, 2)]);
+    // Neither side may be born there while there are sides: an author spreads these over the
+    // whole map for a mode with no halves, and half of them stand in somebody's quarter.
+    expect(r.selector.select('A', [], 1, 0, r.out)).toBe(false);
+    expect(r.selector.select('B', [], 1, 0, r.out)).toBe(false);
+    r.selector.freeForAll = true;
     expect(r.selector.select('A', [], 1, 0, r.out)).toBe(true);
     expect(r.selector.select('B', [], 1, 0, r.out)).toBe(true);
+  });
+
+  it('still draws from its own side when an FFA zone is there too', () => {
+    const r = rig([zone('A', -20, 0), zone('B', 20, 0), zone('FFA', 0, 0, 2)]);
+    expect(r.selector.select('A', [], 1, 0, r.out)).toBe(true);
+    expect(r.out.x).toBeLessThan(-10);
+    expect(r.selector.select('B', [], 1, 0, r.out)).toBe(true);
+    expect(r.out.x).toBeGreaterThan(10);
   });
 
   it('swaps which end a side draws from when the sides swap', () => {
@@ -288,7 +301,9 @@ describe('choosing a spawn', () => {
   });
 
   it('scores against everybody in free-for-all, not just the other side', () => {
-    const r = rig([zone('FFA', 0, 0, 2)], 8);
+    // An 'A' zone, not an FFA one: this is about who a candidate is scored against, and an
+    // FFA zone is no longer eligible in the team half of the comparison.
+    const r = rig([zone('A', 0, 0, 2)], 8);
     const sameTeam = combatant(2, 'A', 3, 0);
     r.selector.freeForAll = false;
     r.selector.select('A', [sameTeam], 1, 0, r.out);

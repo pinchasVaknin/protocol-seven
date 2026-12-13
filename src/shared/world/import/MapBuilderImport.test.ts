@@ -251,6 +251,22 @@ describe('importBuilderMap', () => {
     expect(-simSin(alpha?.facingYaw ?? 0)).not.toBeCloseTo(toMidX / Math.abs(toMidX), 2);
   });
 
+  it('imports a Free-for-All spawn as one, with its own radius and facing', () => {
+    const f = fixture();
+    const objects = f['objects'] as Record<string, unknown>[];
+    f['objects'] = [
+      ...objects,
+      object('spawn_ffa', [7, 0, -7], { radius: 4, rotationDeg: [0, 215, 0] }),
+    ];
+    const r = importBuilderMap(f, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.spawns.map((s) => s.team)).toEqual(['A', 'B', 'FFA']);
+    const ffa = r.def.spawns[2];
+    expect(ffa?.position).toEqual({ x: 7, y: 0, z: -7 });
+    expect(ffa?.radius).toBe(4);
+    expect(ffa?.facingYaw).toBeCloseTo((215 * Math.PI) / 180, 6);
+  });
+
   it('lists every problem at once instead of the first', () => {
     const bad = fixture();
     delete bad['environment'];

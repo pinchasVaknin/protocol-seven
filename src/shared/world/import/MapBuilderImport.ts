@@ -34,7 +34,8 @@ import {
  *   is not drawn. Boxes that are identical to one already taken are dropped.
  * - `objects` of type `custom_model` become `models`, drawn from their file with no collision.
  * - the game points become spawns, objectives and supply points, from `radius` and `label`.
- *   A spawn keeps the facing the author gave it. The studio used to draw a spawn as a disc with
+ *   A Free-for-All spawn is imported as one: it belongs to no side and is drawn from in that
+ *   mode alone. A spawn keeps the facing the author gave it. The studio used to draw a spawn as a disc with
  *   no front, so the import turned every one of them to look at the middle of the map; now the
  *   studio has a front and the author aims it, and overriding that threw away the one thing
  *   they had said about which way the fight is.
@@ -484,6 +485,12 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
       case 'spawn_alpha':
       case 'spawn_bravo':
         out.spawns.push({ team: type === 'spawn_alpha' ? 'A' : 'B', position, facingYaw: yaw, radius: radius ?? 6 });
+        return;
+      case 'spawn_ffa':
+        // Free-for-All only, which is what the author drew it for: `SpawnSelector.eligible`
+        // keeps an FFA zone out of a team mode, so these may sit anywhere, including the
+        // middle and the far side, without becoming a place Alpha can be born in Domination.
+        out.spawns.push({ team: 'FFA', position, facingYaw: yaw, radius: radius ?? 6 });
         return;
       case 'flag':
       case 'bomb_zone': {

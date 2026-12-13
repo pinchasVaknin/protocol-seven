@@ -342,10 +342,18 @@ export class SpawnSelector {
    * next to somebody. There are no sides in FFA, so there is no reason to hold half the
    * candidates back, and opening them up roughly doubles the pool the scorer gets to choose
    * from before any of the scoring changes are considered.
+   *
+   * **And an FFA zone belongs to that mode alone.** It used to be drawn from by both sides,
+   * on the reading that a zone with no side is a zone for anybody. An author placing them
+   * means the other thing: Crownstone's ten are spread across the whole map for a mode with
+   * no halves, and two of them stand deep in Bravo's quarter. Open to a team mode they are
+   * somewhere Alpha may be born behind the enemy, which the scorer would avoid but no longer
+   * forbid. A map whose only spawns were FFA would now seat nobody in a team mode; the
+   * importer already refuses one without an Alpha and a Bravo.
    */
   private eligible(candidate: Candidate, drawFrom: BotTeam): boolean {
     if (this.freeForAll) return true;
-    return candidate.team === drawFrom || candidate.team === 'FFA';
+    return candidate.team === drawFrom;
   }
 
   /** Nothing in the running. Called before the scorer so no selection can read the last one's. */

@@ -284,7 +284,7 @@ describe('the map ballot', () => {
         r.overlay.apply(info(MAP));
         expect(heading(r)).toBe('VOTE \u2014 MAP');
         expect(rows(r)).toHaveLength(MAP_BALLOT.length);
-        expect(names(r)).toEqual(['1  FOUNDRY', '2  DUNES', '3  DEPOT', '4  MAP 1']);
+        expect(names(r)).toEqual(['1  FOUNDRY', '2  DUNES', '3  DEPOT', '4  Crownstone']);
     });
 
     it('keeps the decided mode on screen through it', () => {

@@ -19,11 +19,12 @@ const imported = importBuilderMap(MAP1_RAW, { id: 'mp_map1' });
 if (!imported.ok) throw new Error(`map 1 does not import: ${imported.errors.join('; ')}`);
 
 /**
- * The file's name is Hebrew; the game's menus are English capitals.
+ * The name is the export's, which is what the override above this used to stop.
  *
- * Temporary. `importBuilderMap` already prefers a `displayName` field, so the day the studio
- * exports one this override comes out and the name arrives with the map. Map 2 should not be
- * given a line of its own here.
+ * The studio now sends `displayName`, so the map is called what its author called it and a
+ * rename in the studio is the whole of renaming it in the game. The id stays `mp_map1`: it
+ * is what the saved settings, the gallery's folders and the menu's picture are keyed on, and
+ * a map that changed its name has not become a different map.
  */
-export const MAP1: MapDef = { ...imported.def, name: 'MAP 1' };
+export const MAP1: MapDef = imported.def;
 //#endregion

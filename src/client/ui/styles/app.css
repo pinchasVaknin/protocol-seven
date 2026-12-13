@@ -4038,6 +4038,18 @@ body.op-locked #viewport {
   position: relative;
 }
 
+/*
+ * The ballot capitalises the name rather than trusting the map to arrive capitalised.
+ *
+ * The hand-written maps spell theirs in capitals in the def; a map from the studio is called
+ * whatever its author typed, and "Crownstone" beside FOUNDRY and DUNES reads as a bug. This
+ * is the rule `MapBuilderImport` already describes: `displayName` is the Latin name "the
+ * menus set in capitals".
+ */
+.op-vote__option-name {
+  text-transform: uppercase;
+}
+
 .op-vote__option-count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

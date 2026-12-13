@@ -414,6 +414,29 @@ describe('ProceduralAudio: the UI vocabulary', () => {
 // ================================== the splash and the debrief ================================
 
 describe('ProceduralAudio: the splash', () => {
+  it('opens on a hum that swells rather than starts', () => {
+    const r = recorder();
+    r.audio.playSplashHum();
+    const hum = r.oscs[0]?.spec as OscSpec;
+    // The rise is the sound: a long attack is what makes it a swell and not a thump, and it
+    // is most of stage 0's length in `Splash`.
+    expect(hum.attack).toBeGreaterThan(0.5);
+    // And it has to outlast the attack, because `oscHit` stops the oscillator at `decay`.
+    expect(hum.decay).toBeGreaterThan(hum.attack);
+    // Low, and under the three hits rather than over them.
+    expect(hum.freq).toBeLessThan(60);
+    expect(hum.level).toBeLessThan(0.2);
+  });
+
+  it('puts the hum under the first bass hit, not over it', () => {
+    const hum = recorder();
+    hum.audio.playSplashHum();
+    const first = recorder();
+    first.audio.playSplashHit(0);
+    expect((hum.oscs[0]?.spec as OscSpec).level)
+      .toBeLessThan((first.oscs[0]?.spec as OscSpec).level);
+  });
+
   it('lands each of the three hits a little harder, and stops growing after the third', () => {
     const levelAt = (index: number): number => {
       const r = recorder();

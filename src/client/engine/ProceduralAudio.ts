@@ -482,6 +482,36 @@ export class ProceduralAudio extends AudioGraph {
   // -- the splash (M17, C6) ----------------------------------------------------
 
   /**
+   * The splash's opening hum: the floor the three bass hits land on.
+   *
+   * Stage 2 used to begin on the gesture whether or not the logo's four cuts had decoded, so
+   * the first *boom* could arrive out of silence over an empty screen. The hum is what stage 0
+   * holds while they decode: a low sine swelling over most of a second, so the first hit comes
+   * out of something rather than out of nothing.
+   *
+   * One burst and not a sustained source. `oscHit` stops its oscillator at `decay` without
+   * counting `attack`, so the envelope is cut before it has finished falling -- but an
+   * exponential ramp is 42 dB down by then, which is silence. A second sustained bed for this
+   * would be a new kind of voice in the graph for one sound at the title screen.
+   */
+  playSplashHum(): void {
+    if (!this.hasContext) return;
+
+    const hum = this.uiOsc();
+    hum.type = 'sine';
+    hum.freq = 44;
+    hum.freqEnd = 58;
+    hum.level = 0.1;
+    // The rise is the point, and it is most of stage 0. See `STAGE_ZERO_SECONDS` in `Splash`.
+    hum.attack = 0.8;
+    hum.decay = 2.6;
+    hum.wet = 0.3;
+    hum.filterFreq = 160;
+    hum.filterQ = 0.7;
+    this.oscHit(hum);
+  }
+
+  /**
    * One of the splash's bass hits: the word striking the skull.
    *
    * A sine dropping an octave and a half from a low fundamental, with a short click of noise

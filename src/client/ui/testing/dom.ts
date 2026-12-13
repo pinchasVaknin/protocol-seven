@@ -458,6 +458,34 @@ export class FakeElement {
     this.blurCount++;
   }
 
+  /**
+   * `HTMLImageElement.decode`. Keeps at once unless the test is holding this picture back.
+   *
+   * Resolved by default because almost nothing waits on a picture, and a double that made
+   * every suite settle one would be a double that hangs them. A test that wants to be in the
+   * middle of decoding sets `decodeHeld` before the code under test asks, and calls
+   * `settleDecode` when it wants the picture to arrive.
+   */
+  decodeHeld = false;
+
+  decodeCalls = 0;
+
+  decode(): Promise<void> {
+    this.decodeCalls++;
+    if (!this.decodeHeld) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.decodeWaiters.push(resolve);
+    });
+  }
+
+  /** Let every held `decode` on this element keep. */
+  settleDecode(): void {
+    const waiting = this.decodeWaiters;
+    this.decodeWaiters = [];
+    this.decodeHeld = false;
+    for (const resolve of waiting) resolve();
+  }
+
   /** One class token, searched over the subtree. See the overview on what this is not. */
   querySelector(selector: string): FakeElement | null {
     return this.queryAll(selector)[0] ?? null;
@@ -470,6 +498,8 @@ export class FakeElement {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  private decodeWaiters: (() => void)[] = [];
+
   private queryAll(selector: string): FakeElement[] {
     const token = selector.replace(/^\./, '');
     const out: FakeElement[] = [];

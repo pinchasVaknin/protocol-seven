@@ -1,13 +1,20 @@
 /**
  * The splash (M17, C6): the logo assembled on black before the menu, once per page load.
  *
- * ## The four stages, as the brief wrote them
+ * ## The stages, as the brief wrote them
  *
+ *  0. **The hum, while the artwork decodes.** The gesture does not start the collision: the
+ *     four cuts of the logo may not have decoded yet, and stage 2 used to run anyway, so the
+ *     first bass hit could land on an empty screen with the audio arriving out of silence.
+ *     That was read as two faults -- "the logo is late" and "the audio bursts" -- and is one.
+ *     Stage 0 holds black with a hum swelling under it for `STAGE_ZERO_SECONDS`, and longer if
+ *     the pictures need longer, up to `DECODE_CAP_SECONDS`. Past the cap it goes on without
+ *     them, because a splash that never starts is worse than a cut that arrives a frame late.
  *  1. **Black, and the skull.** The skull fades in at the centre of the screen. PRESS ANY KEY
  *     stands under it, because the rest needs a user gesture (decision 1): the browser will
  *     not run an `AudioContext` before one, and a splash with its sounds missing is worse
  *     than a splash that waits. The key or the click is the gesture; `onGesture` starts the
- *     audio graph, and stage 2 runs from it.
+ *     audio graph, and stage 0 runs from it.
  *  2. **The collision.** PROTOCOL is thrown in from the right, strikes the skull and pushes it
  *     from the screen's centre to its place in the logo; SEVEN follows and joins under it;
  *     the rule between them snaps in. Three bass hits, one to each — *"boom boom boom"*.
@@ -103,6 +110,24 @@ const PUSH_MS = 260;
 const SHAKE_MS = 240;
 const SKIP_FADE_MS = 450;
 
+/**
+ * Stage 0: how long the hum holds black before the collision, seconds.
+ *
+ * Long enough to cover decoding four PNGs off a warm cache, which is most of what it is for,
+ * and short enough that somebody who has seen it twice is not waiting on it. The hum's own
+ * rise is set to match -- see `playSplashHum`.
+ */
+const STAGE_ZERO_SECONDS = 0.8;
+
+/**
+ * And the longest stage 0 will hold for pictures that have not arrived, seconds.
+ *
+ * The same rule the map loader uses for a model that fails: counted, not waited on forever. A
+ * cut that misses its moment is a worse picture of the same splash; a splash that never begins
+ * is a game that never starts.
+ */
+const DECODE_CAP_SECONDS = 2.5;
+
 /** How far the fade-out starts after the reveal, so the menu is up before the layer goes. */
 const FADE_LAG_SECONDS = 0.1;
 
@@ -195,6 +220,16 @@ export class Splash {
   private revealed = false;
   private finished = false;
   private listening = false;
+  private disposed = false;
+
+  /**
+   * Resolves when every picture in the layer has decoded, or has failed to.
+   *
+   * Started in the constructor, which is where the `src` attributes are set, so the decoding
+   * overlaps stage 1 rather than beginning after it. A rejection is a picture that will never
+   * arrive and is swallowed: `decode` rejects on a 404, and the splash still has to run.
+   */
+  private readonly decoded: Promise<void>;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -228,6 +263,17 @@ export class Splash {
     this.box.append(this.ring, this.ring2, this.halo, ...this.sparks, skull, protocol, rule, seven);
     this.layer.append(this.box, this.prompt);
     deps.host.appendChild(this.layer);
+
+    // By the class every cut carries, not by the tag: `.splash__img` is the five pictures the
+    // logo is assembled from, and nothing else the layer holds is one.
+    const pictures = Array.from(this.layer.querySelectorAll<HTMLImageElement>('.splash__img'));
+    this.decoded = Promise.all(pictures.map(async (i) => {
+      try {
+        await i.decode();
+      } catch {
+        // A cut that cannot be decoded is a cut that will not be drawn. Stage 0 is not for it.
+      }
+    })).then(() => undefined);
   }
   //#endregion
 
@@ -261,6 +307,7 @@ export class Splash {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.dropTimers();
     for (const a of this.live) a.cancel();
     this.live.length = 0;
@@ -300,14 +347,30 @@ export class Splash {
 
   // -- stages 2 to 4 -----------------------------------------------------------
 
-  /** The whole timeline, scheduled from the gesture. One line per moment. */
+  /**
+   * Stage 0, and then the whole timeline from the end of it. One line per moment.
+   *
+   * The `await` is why a skip has to be checked for afterwards: a key pressed during stage 0
+   * runs `skip`, which drops the timers and fades the layer, and this method then wakes up
+   * with a timeline to schedule onto a splash that has already ended. `stillRunning` is that
+   * check, and it is the only thing between the two.
+   */
   private async run(): Promise<void> {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.prompt.animate(PROMPT_OUT, { duration: 200, fill: 'forwards' });
+
+    // Reduced motion has nothing to stage: no hum and no floor, only the wait for a picture
+    // that would otherwise pop in under the fade.
     if (reduced) {
+      await this.stageZero(false);
+      if (!this.stillRunning()) return;
       this.runReduced();
       return;
     }
+
+    this.deps.audio.playSplashHum();
+    await this.stageZero(true);
+    if (!this.stillRunning()) return;
 
     // PROTOCOL: in from the right; on impact the skull is pushed to its place, a little past
     // it and back, the screen shakes and the word flashes.
@@ -332,6 +395,36 @@ export class Splash {
     this.at(AT.reveal + FADE_LAG_SECONDS, () => {
       this.fadeOut((AT.fadeEnd - AT.reveal - FADE_LAG_SECONDS) * 1000);
     });
+  }
+
+  /**
+   * Hold until the pictures are in, and -- when there is a hum over it -- for its own length.
+   *
+   * `floor` is what makes stage 0 a stage rather than a hitch: without it a warm cache would
+   * decode in a frame or two and the hum would be cut off by the first bass hit.
+   */
+  private async stageZero(floor: boolean): Promise<void> {
+    // Its own timers, cleared on the way out whichever of them won. They are not steps -- a
+    // step is a moment on the timeline and `dropTimers` is for those -- but a timer left
+    // pending is still a timer left pending, and a skip is meant to leave none.
+    const held: number[] = [];
+    const hold = async (seconds: number): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        held.push(window.setTimeout(resolve, seconds * 1000));
+      });
+    };
+    try {
+      const art = Promise.race([this.decoded, hold(DECODE_CAP_SECONDS)]);
+      if (floor) await Promise.all([art, hold(STAGE_ZERO_SECONDS)]);
+      else await art;
+    } finally {
+      for (const t of held) window.clearTimeout(t);
+    }
+  }
+
+  /** Whether there is still a splash to schedule onto, after anything that waited. */
+  private stillRunning(): boolean {
+    return !this.finished && !this.disposed;
   }
 
   /** `prefers-reduced-motion`: the chime, the menu, the fade, and nothing that moves. */

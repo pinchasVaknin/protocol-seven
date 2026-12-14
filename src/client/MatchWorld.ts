@@ -252,7 +252,7 @@ export interface NetworkedMatchOptions {
    */
   readonly prebuiltMap?: LoadedMap | null;
 
-  /** Its scenery, if the launch read it. See `MatchWorldDeps.prebuiltModels`. */
+  /** Its scenery, read with it: in the arena online, by the launch solo. See `MatchWorldDeps.prebuiltModels`. */
   readonly prebuiltModels?: MapModels | null;
 }
 //#endregion
@@ -353,7 +353,10 @@ export class MatchWorld {
     // waited. Without one -- the networked path, or a launch that gave up on a file -- this
     // reads them here, not awaited because a constructor cannot be, but no longer dropped:
     // every file is a task on `assets`, so a screen can wait and a failure still counts.
-    const handed = deps.prebuiltModels ?? null;
+    // The networked scenery sits in the root of the map it was read for, so it counts only if
+    // that map is the one taken.
+    const fromServer = map === deps.server?.prebuiltMap ? (deps.server.prebuiltModels ?? null) : null;
+    const handed = deps.prebuiltModels ?? fromServer;
     this.mapModels = handed ?? new MapModels();
     if (handed === null && (map.def.models?.length ?? 0) > 0) {
       void this.mapModels.load(map.root, map.def, this.assets);

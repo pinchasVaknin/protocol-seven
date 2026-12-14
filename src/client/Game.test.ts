@@ -278,12 +278,12 @@ vi.mock('./MatchWorld', async (importOriginal) => ({
 
 vi.mock('./world/MapModels', () => ({
     MapModels: class {
-        load(_root: unknown, _def: unknown, sink: { add: (n: string, t: Promise<unknown>) => void }): Promise<number> {
+        load(_root: unknown, _def: unknown, sink?: { add: (n: string, t: Promise<unknown>) => void }): Promise<number> {
             scenery.reads += 1;
             const task = new Promise<void>((resolve) => {
                 scenery.settle = resolve;
             });
-            sink.add('scenery', task);
+            sink?.add('scenery', task);
             return task.then(() => 1);
         }
 
@@ -795,6 +795,11 @@ function seeOneMore(r: Rig): void {
     r.frame(PICTURE_SECONDS * 1000 + 1);
 }
 
+/** A map as the queue hands it over, placing `models` model files. */
+function builtMap(id: string, models = 0): unknown {
+    return { def: { id, models: Array.from({ length: models }, (_, i) => ({ url: `/m${i}.glb` })) }, root: { traverse: (): void => undefined }, dispose: (): void => undefined };
+}
+
 /** Whether the launch's pictures are still over the screen, whatever is built under them. */
 function picturesUp(r: Rig): boolean {
     return (r.game as unknown as { gallery: { visible: boolean } }).gallery.visible;
@@ -1078,12 +1083,32 @@ describe('Game: the skirmish sink', () => {
         search = '?server=127.0.0.1:8080';
         await connect(r);
         sinkOf().onPrepare?.(9 as never, 'mp_dunes' as never);
-        buildQueue.complete?.('mp_dunes', null, { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
+        buildQueue.complete?.('mp_dunes', builtMap('mp_dunes'), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
         expect(worlds[0]?.net?.client.sent).toContain('ready(9)');
 
         sinkOf().onPrepare?.(WARMUP_MATCH_ID as never, 'mp_foundry' as never);
-        buildQueue.complete?.('mp_foundry', null, { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
+        buildQueue.complete?.('mp_foundry', builtMap('mp_foundry'), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
         expect(worlds[0]?.net?.client.sent.filter((s) => s.startsWith('ready'))).toEqual(['ready(9)']);
+    });
+
+    it('does not say ready until the map\'s scenery has been read into it', async () => {
+        // Built was reported as ready, so the buildings arrived after the move (the human).
+        scenery.places = 2;
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        search = '?server=127.0.0.1:8080';
+        await connect(r);
+        sinkOf().onPrepare?.(9 as never, 'mp_map1' as never);
+        buildQueue.complete?.('mp_map1', builtMap('mp_map1', 2), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
+        r.frame(16);
+        expect(worlds[0]?.net?.client.sent).not.toContain('ready(9)');
+
+        scenery.settle?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        r.frame(16);
+        expect(worlds[0]?.net?.client.sent).toContain('ready(9)');
     });
 
     it('onMigrated discards the streaks, the projectiles and the ballot before deferring', async () => {

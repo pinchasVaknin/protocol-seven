@@ -51,6 +51,9 @@ import type { GameScreens } from './GameScreens';
 import type { LoadingScreen } from './ui/LoadingScreen';
 import type { VoteOverlay } from './ui/VoteOverlay';
 import type { MapBuildQueue, BuildReport } from './world/MapBuildQueue';
+import { MapDressing } from './world/MapDressing';
+import type { MapModels } from './world/MapModels';
+import type { LoadedMap } from './world/MapRender';
 import type { MatchWorld, NetworkedMatchOptions } from './MatchWorld';
 import type { NetSession } from './net/NetSession';
 //#endregion
@@ -125,6 +128,9 @@ const netLog = logger('join');
  * noticed; this one optimises for being over.
  */
 const LOADING_DRAIN_BUDGET_MS = 200;
+
+/** Of one frame in the arena, how long may go on uploading the next map's textures. */
+const ARENA_UPLOAD_BUDGET_MS = 4;
 
 /** The §7 window: *"misprediction count in the first 60 ticks after migration"*. */
 const POST_MIGRATION_WINDOW_TICKS = 60;
@@ -205,6 +211,9 @@ export class GameSession {
    * world down from there is a null dereference in the middle of an event dispatch.
    */
   private pendingMigration: WelcomeInfo | null = null;
+  /** The next online map's scenery being read in, and whether the server is still owed a ready. */
+  private dressing: MapDressing | null = null;
+  private readyOwed = false;
 
   /** The most recent summary from a live match, held until SUMMARY renders it (§6.9). */
   private pendingNetSummary: SummaryInfo | null = null;
@@ -410,10 +419,31 @@ export class GameSession {
   }
 
   /** What the background build reported, and who to tell. Bound by `Game`'s queue. */
-  onBackgroundBuildComplete(mapId: string, report: BuildReport): void {
+  onBackgroundBuildComplete(mapId: string, built: LoadedMap, report: BuildReport): void {
     this.lastBuildReport = report;
-    // Report ready the moment the build lands, which is what `READY_WAIT` is waiting on.
+    netLog.info(
+      `background build for ${mapId}: ${report.elapsedMs}ms wall, ${report.workMs}ms work, ` +
+        `${report.chunks} chunks, worst chunk ${report.worstChunkMs}ms.`,
+    );
+    // A solo launch reads its own scenery; only an online map is dressed and reported here.
     // The map itself is held by the queue until the migration that needs it arrives.
+    if (this.deps.world()?.net?.client === undefined) return;
+    this.dressing?.dispose();
+    this.dressing = new MapDressing(built);
+    this.readyOwed = true;
+    this.serviceDressing();
+  }
+
+  /**
+   * Read the next map's scenery in, a little a frame, and say ready once it is all there: what
+   * `READY_WAIT` waits on is a map that can be shown, not only one that has been built.
+   */
+  private serviceDressing(): void {
+    const dressing = this.dressing;
+    if (dressing === null || !this.readyOwed) return;
+    dressing.pump(ARENA_UPLOAD_BUDGET_MS);
+    if (!dressing.done) return;
+    this.readyOwed = false;
     const client = this.deps.world()?.net?.client;
     /**
      * Addressed to the match being prepared, not the one we are seated in — the whole point
@@ -430,10 +460,6 @@ export class GameSession {
      * between the two paths, and it is one condition rather than a second code path.
      */
     if (!isArenaInstance(this.pendingMatchId)) client?.sendReady(this.pendingMatchId);
-    netLog.info(
-      `background build for ${mapId}: ${report.elapsedMs}ms wall, ${report.workMs}ms work, ` +
-        `${report.chunks} chunks, worst chunk ${report.worstChunkMs}ms.`,
-    );
   }
 
   /** The mode declared the match over. SUMMARY is entered from the render pass. */
@@ -561,6 +587,7 @@ export class GameSession {
   pumpBackgroundBuild(): void {
     const buildMs = this.deps.buildQueue.pump();
     if (buildMs > 0) this.deps.stats.noteBackgroundBuildMs(buildMs);
+    this.serviceDressing();
   }
 
   /**
@@ -708,6 +735,14 @@ export class GameSession {
    */
   leaveSession(keep: boolean): void {
     if (!keep) this.server = null;
+    // A dressed map nobody will now take: the queue must not hand it to a solo launch,
+    // which would read its scenery into it a second time.
+    if (!keep && this.dressing !== null) {
+      this.dressing.dispose();
+      this.dressing = null;
+      this.readyOwed = false;
+      this.deps.buildQueue.cancel();
+    }
     /**
      * The ballot goes with the socket (2026-09-14, reported as "NEXT VOTE IN 447.4" over a solo
      * match).
@@ -1035,7 +1070,17 @@ export class GameSession {
       receivedAtMs: performance.now(),
       pending: undefined,
       prebuiltMap,
+      prebuiltModels: this.takeScenery(prebuiltMap),
     };
+  }
+
+  /** The scenery read for `map`, handed over with it. Null when none was read for this one. */
+  private takeScenery(map: LoadedMap | null): MapModels | null {
+    const dressing = this.dressing;
+    if (map === null || dressing === null || dressing.map !== map) return null;
+    this.dressing = null;
+    this.readyOwed = false;
+    return dressing.models;
   }
 
   /** In MATCH the world is rebuilt in place; from SUMMARY or PAUSED the state's own handler does it. */

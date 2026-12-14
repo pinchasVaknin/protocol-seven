@@ -809,7 +809,7 @@ export class Game {
       shadowQuality: () => this.profile.settings.shadowQuality,
       // The report, and the readiness it may be worth telling the server about, are the
       // session's: the whole point of a background build is that it spans the transition.
-      onComplete: (mapId, _built, report) => this.session.onBackgroundBuildComplete(mapId, report),
+      onComplete: (mapId, built, report) => this.session.onBackgroundBuildComplete(mapId, built, report),
     });
   }
 

@@ -55,8 +55,10 @@ function shot(r: Rig): FakeElement {
     return find(r.root, 'op-gallery__shot');
 }
 
+/** How much of the picture shows: what the blades are not covering. */
 function opacity(r: Rig): number {
-    return Number(shot(r).style['opacity'] ?? '0');
+    const blade = find(r.root, 'op-gallery__blade--top').style['transform'] ?? '';
+    return 1 - Number(blade.replace(/[^0-9.]/g, ''));
 }
 
 /** Where the round has flown to, as the style says it. */
@@ -82,6 +84,9 @@ describe('MapGallery: the surface it builds', () => {
         expect(r.root.children.map((c) => c.className)).toEqual([
             'op-gallery__shot',
             'op-gallery__ahead',
+            'op-gallery__blade op-gallery__blade--top',
+            'op-gallery__blade op-gallery__blade--bottom',
+            'op-gallery__seam',
             'op-gallery__caption',
             'op-gallery__range',
         ]);

@@ -1,7 +1,8 @@
 /**
  * The map's own pictures, shown while it loads (fix plan §2.4).
  *
- * One picture up out of the black, held, back down to black, then the next. The pictures are
+ * A camera's shutter opens on a picture, holds, closes to black on a line of light, and opens
+ * on the next. The pictures are
  * the ones `scripts/map-thumbs.mjs` shot of this map through the game's own renderer, from
  * the group the mode is played over -- Domination's flags, Search & Destroy's sites, the wide
  * views for everything else. A player waiting for map 1 is looking at map 1.
@@ -119,6 +120,10 @@ export class MapGallery {
   /** Off screen, one picture ahead: fetched and decoded before it is wanted. */
   private readonly ahead: HTMLImageElement;
   private readonly caption: HTMLElement;
+
+  /** The two black blades over the picture, and the line of light where they meet. */
+  private readonly blades: readonly HTMLElement[];
+  private readonly seam: HTMLElement;
   private readonly range: HTMLElement;
   private readonly round: SVGSVGElement;
   private readonly trail: HTMLElement;
@@ -138,8 +143,8 @@ export class MapGallery {
   /** Where the round was when it did. */
   private strikeFrom = 0;
 
-  /** The picture's opacity, kept so a fading last picture can come back from where it is. */
-  private opacity = 0;
+  /** How far the shutter is open, 0 to 1, kept so a closing last picture opens from where it is. */
+  private open = 0;
 
   /** Asked to end: the gallery closes at the end of a picture, never inside one. */
   private closing = false;
@@ -169,6 +174,8 @@ export class MapGallery {
     this.picture.alt = '';
 
     this.caption = el('p', 'op-gallery__caption');
+    this.blades = [el('div', 'op-gallery__blade op-gallery__blade--top'), el('div', 'op-gallery__blade op-gallery__blade--bottom')];
+    this.seam = el('div', 'op-gallery__seam');
 
     // The meter is a rifle, a round in flight and a target: how far the round has flown is
     // how much of the *world* is up, and the hit is the end of the loading. Two text glyphs
@@ -191,7 +198,7 @@ export class MapGallery {
 
     // The name goes above the picture and the meter below it: the first thing read and the
     // last thing checked, with the map itself between them.
-    this.root.append(this.picture, this.ahead, this.caption, this.range);
+    this.root.append(this.picture, this.ahead, ...this.blades, this.seam, this.caption, this.range);
     host.appendChild(this.root);
   }
   //#endregion
@@ -234,7 +241,7 @@ export class MapGallery {
     this.flown = 0;
     this.strikeAt = null;
     this.strikeFrom = 0;
-    this.opacity = 0;
+    this.open = 0;
     this.closing = false;
     this.ended = false;
     this.caption.textContent = nameOf(mapId);
@@ -244,7 +251,7 @@ export class MapGallery {
     this.round.style.left = '0%';
     this.picture.src = this.paths[0] ?? '';
     this.readAhead();
-    this.picture.style.opacity = '0';
+    this.drawShutter();
     this.picture.style.transform = 'scale(1)';
     this.root.hidden = false;
   }
@@ -295,15 +302,26 @@ export class MapGallery {
     this.root.remove();
   }
 
-  /** The picture's fade and push. The last one does not go to black: the cut is from it. */
+  /** The shutter and the picture's push. The last one stays open: the cut is from it. */
   private drawPicture(step: number): void {
     const last = this.strikeAt !== null && this.elapsed >= FADE_IN_SECONDS;
-    this.opacity = last ? Math.min(1, this.opacity + step / RECOVER_SECONDS) : opacityAt(this.elapsed);
-    this.picture.style.opacity = String(this.opacity);
+    this.open = last ? Math.min(1, this.open + step / RECOVER_SECONDS) : openAt(this.elapsed);
+    this.drawShutter();
     // Driven from the rotation's own elapsed seconds rather than a CSS animation, for the
-    // same reason the fade is: a tab nobody is looking at must not be running this.
+    // same reason the shutter is: a tab nobody is looking at must not be running this.
     const through = clamp01(this.elapsed / PICTURE_SECONDS);
     this.picture.style.transform = `scale(${(1 + PUSH * through).toFixed(4)})`;
+  }
+
+  /** The blades cover what the shutter is not open, eased so they land softly. */
+  private drawShutter(): void {
+    const shut = 1 - this.open;
+    const eased = shut * shut * (3 - 2 * shut);
+    for (const blade of this.blades) blade.style.transform = `scaleY(${eased.toFixed(4)})`;
+    // Only as the blades come together, and brightest when they meet.
+    const lit = eased ** 6;
+    this.seam.style.opacity = lit.toFixed(4);
+    this.seam.style.transform = `scaleX(${eased.toFixed(4)})`;
   }
 
   /**
@@ -357,8 +375,8 @@ function pathsFor(mapId: string, modeId: GameModeId): readonly string[] {
   return out;
 }
 
-/** The curve one picture rides: up, held, down. */
-function opacityAt(seconds: number): number {
+/** The curve one picture rides: the shutter opening, open, closing. */
+function openAt(seconds: number): number {
   if (seconds < FADE_IN_SECONDS) return clamp01(seconds / FADE_IN_SECONDS);
   const held = seconds - FADE_IN_SECONDS;
   if (held < HOLD_SECONDS) return 1;

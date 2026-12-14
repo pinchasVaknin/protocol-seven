@@ -4118,7 +4118,7 @@ body.op-locked #viewport {
  * than fitting inside it: these are 16:9 renders and a letterboxed one on a tall window reads
  * as a broken image. Cropping a wide view of a map costs nothing.
  *
- * The opacity is set per frame by `MapGallery` from the render pass's own `dt`, so there is
+ * The shutter is set per frame by `MapGallery` from the render pass's own `dt`, so there is
  * no transition on it here -- two clocks on one value fight, and the CSS one keeps running
  * in a background tab where the build has stopped.
  * ------------------------------------------------------------------------ */
@@ -4157,17 +4157,52 @@ body.op-locked #viewport {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0;
   /* A still held for seconds reads as a freeze; a slow push reads as a shot. The scale is
      set per frame from the rotation's own clock, so it cannot run on in a background tab
      the way a CSS animation would. */
   transform-origin: center;
-  will-change: opacity, transform;
+  will-change: transform;
+}
+
+/* The shutter between pictures: two blades in from the top and bottom, each edged in light. */
+.op-gallery__blade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* A hair past half, so the shut blades leave no line of the picture between them. */
+  height: 50.5%;
+  background: #000;
+  will-change: transform;
+}
+
+.op-gallery__blade--top {
+  top: 0;
+  transform-origin: top;
+  border-bottom: 2px solid var(--c-accent);
+}
+
+.op-gallery__blade--bottom {
+  bottom: 0;
+  transform-origin: bottom;
+  border-top: 2px solid var(--c-accent);
+}
+
+.op-gallery__seam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  margin-top: -1px;
+  background: linear-gradient(to right, transparent, #fff 50%, transparent);
+  box-shadow: 0 0 24px 4px var(--c-accent);
+  opacity: 0;
 }
 
 /* The map's name, big, at the top: the gallery is also where the map is announced. */
 .op-gallery__caption {
   position: relative;
+  z-index: 1;
   margin: 0;
   font-size: clamp(2.5rem, 7vw, 5.5rem);
   line-height: 1;

@@ -144,6 +144,7 @@ describe('makeTacticalState', () => {
       breath: 1,
       breathHeld: false,
       hasScope: false,
+      scopeZoom: 0,
       fieldUpgradeName: '',
       fieldUpgradeCharge: 0,
     });

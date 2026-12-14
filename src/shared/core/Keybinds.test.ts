@@ -51,7 +51,7 @@ describe('bitsFor', () => {
     expect(kb.bitsFor('KeyW')).toBe(LocalBtn.Forward);
     expect(kb.bitsFor('KeyD')).toBe(LocalBtn.Right);
     expect(LocalBtn.Forward).toBeGreaterThan(0xffffff);
-    expect(kb.bitsFor('KeyZ')).toBe(0);
+    expect(kb.bitsFor('KeyB')).toBe(0);
   });
 
   it('ADS is the right mouse button, as the DOM numbers it', () => {
@@ -224,6 +224,7 @@ describe('boundKeyCodes', () => {
       'ControlLeft',
       'KeyC',
       'ShiftLeft',
+      'KeyZ',
       'KeyR',
       'KeyQ',
       'Digit1',
@@ -251,10 +252,10 @@ describe('boundKeyCodes', () => {
 
   it('follows a rebind', () => {
     const kb = new Keybinds();
-    kb.rebind('jump', 0, 'KeyZ');
+    kb.rebind('jump', 0, 'KeyB');
 
     const codes = kb.boundKeyCodes();
-    expect(codes).toContain('KeyZ');
+    expect(codes).toContain('KeyB');
     expect(codes).not.toContain('Space');
   });
 });
@@ -262,13 +263,13 @@ describe('boundKeyCodes', () => {
 describe('resetToDefaults', () => {
   it('puts every action back, after rebinding and clearing', () => {
     const kb = new Keybinds();
-    kb.rebind('jump', 0, 'KeyZ');
+    kb.rebind('jump', 0, 'KeyB');
     kb.clear('crouch', 0);
 
     kb.resetToDefaults();
 
     expect(kb.snapshot()).toEqual(defaultBindings());
     expect(kb.bitsFor('Space')).toBe(Btn.Jump);
-    expect(kb.bitsFor('KeyZ')).toBe(0);
+    expect(kb.bitsFor('KeyB')).toBe(0);
   });
 });

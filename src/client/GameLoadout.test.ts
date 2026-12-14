@@ -111,7 +111,7 @@ describe('applying the equipped class', () => {
     /** A scope is optional, so it is deleted rather than left over from the last class. */
     it('clears a scope the new class does not have', () => {
         const t = targets();
-        t.primary.scope = { magnification: 4, glint: false } as never;
+        t.primary.scope = { zoomHigh: 4, glint: false } as never;
         applyEquippedLoadout(profile(), 'TDM', t);
         const hasScope = WEAPON_DEFS[t.primary.id]!.scope !== undefined;
         expect(t.primary.scope === undefined).toBe(!hasScope);

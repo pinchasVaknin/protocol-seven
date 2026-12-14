@@ -150,8 +150,9 @@ export interface ScopeProfile {
   breathRecovery: number;
   /** Sway multiplier while the breath is held. */
   breathHoldScale: number;
-  /** Magnification, for the FOV pull and the scope overlay. */
-  magnification: number;
+  /** The two magnifications the zoom binding switches between, against the player's own FOV. */
+  zoomLow: number;
+  zoomHigh: number;
   /** Whether the objective lens throws a glint an enemy can see. */
   glint: boolean;
 }

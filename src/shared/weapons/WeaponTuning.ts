@@ -9,7 +9,7 @@
  * metadata is a type error at `WEAPON_TUNABLES`, and a key that no accessor handles is a
  * type error at `WEAPON_NUMBERS`. The panel cannot drift out of date with the weapon.
  *
- * **One table rather than two switches.** This was a pair of 63-case `switch` statements, one
+ * **One table rather than two switches.** This was a pair of then 63-case `switch` statements, one
  * reading and one writing: 320 lines of machinery whose only real property was that the two
  * agreed. They agreed by inspection, and only halfway — `readWeaponNumber` returns a `number`,
  * so `noImplicitReturns` caught a missing case, but `writeWeaponNumber` returns `void`, and a
@@ -157,7 +157,8 @@ export const WEAPON_TUNABLES: Readonly<Record<WeaponNumberKey, TunableMeta>> = {
   'scope.breathSeconds': { label: 'Hold', group: 'Scope', min: 0.5, max: 8, step: 0.1, unit: 's' },
   'scope.breathRecovery': { label: 'Recover', group: 'Scope', min: 0.5, max: 12, step: 0.1, unit: 's' },
   'scope.breathHoldScale': { label: 'Held sway x', group: 'Scope', min: 0, max: 1, step: 0.01, unit: 'x' },
-  'scope.magnification': { label: 'Magnification', group: 'Scope', min: 1, max: 10, step: 0.1, unit: 'x' },
+  'scope.zoomLow': { label: 'Zoom, low', group: 'Scope', min: 1, max: 10, step: 0.1, unit: 'x' },
+  'scope.zoomHigh': { label: 'Zoom, high', group: 'Scope', min: 1, max: 10, step: 0.1, unit: 'x' },
 };
 
 export const WEAPON_NUMBER_KEYS = Object.keys(WEAPON_TUNABLES) as WeaponNumberKey[];
@@ -233,7 +234,8 @@ const WEAPON_NUMBERS = {
   'scope.breathSeconds':    scopeField('breathSeconds', 0),
   'scope.breathRecovery':   scopeField('breathRecovery', 0),
   'scope.breathHoldScale':  scopeField('breathHoldScale', 0),
-  'scope.magnification':    scopeField('magnification', 1),
+  'scope.zoomLow':          scopeField('zoomLow', 1),
+  'scope.zoomHigh':         scopeField('zoomHigh', 1),
 } satisfies Record<WeaponNumberKey, WeaponNumberAccessor>;
 //#endregion
 

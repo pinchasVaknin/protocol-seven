@@ -67,6 +67,8 @@ export interface TacticalState {
   breath: number;
   breathHeld: boolean;
   hasScope: boolean;
+  /** The picked magnification, or 0 without a scope. Written on the overlay. */
+  scopeZoom: number;
 
   // -- M6 --------------------------------------------------------------------
   /** The equipped field upgrade's short name, and 0..1 of its charge. */
@@ -174,6 +176,8 @@ export class HudTactical {
   private lastTactical = '';
   private lastFlash = -1;
   private lastScope = -1;
+  private lastZoom = -1;
+  private readonly zoomLabel = el('span', 'hud-scope__zoom');
   private cookShown = false;
   private breathShown = false;
   //#endregion
@@ -278,11 +282,13 @@ export class HudTactical {
     this.objectiveArrow.update(state.objectiveActive, state.objectiveBearingRad);
     this.updateFlash(state.flash);
     this.updateScope(state.scopeFraction);
+    this.updateZoomLabel(state.scopeZoom);
   }
 
   reset(): void {
     this.lastFlash = -1;
     this.lastScope = -1;
+    this.lastZoom = -1;
     this.flashElement.style.opacity = '0';
     this.scopeElement.style.opacity = '0';
     this.threatArrow.reset();
@@ -343,6 +349,7 @@ export class HudTactical {
     node.style.opacity = '0';
     const reticle = el('i', 'hud-scope__reticle');
     node.appendChild(reticle);
+    node.appendChild(this.zoomLabel);
     return node;
   }
 
@@ -382,6 +389,12 @@ export class HudTactical {
     if (Math.abs(value - this.lastFlash) < 0.01) return;
     this.lastFlash = value;
     this.flashElement.style.opacity = value.toFixed(3);
+  }
+
+  private updateZoomLabel(zoom: number): void {
+    if (zoom === this.lastZoom) return;
+    this.lastZoom = zoom;
+    this.zoomLabel.textContent = zoom > 0 ? `x${zoom}` : '';
   }
 
   private updateScope(fraction: number): void {
@@ -424,6 +437,7 @@ export function makeTacticalState(): TacticalState {
     breath: 1,
     breathHeld: false,
     hasScope: false,
+    scopeZoom: 0,
     fieldUpgradeName: '',
     fieldUpgradeCharge: 0,
   };

@@ -167,7 +167,7 @@ describe('keys become bits', () => {
     expect(keyDown('F1').defaultPrevented).toBe(true);
     expect(keyDown('ArrowUp').defaultPrevented).toBe(true);
     // Nothing is bound to it and the page may have its own use for it.
-    expect(keyDown('KeyZ').defaultPrevented).toBe(false);
+    expect(keyDown('KeyB').defaultPrevented).toBe(false);
   });
 
   it('drops everything on blur', () => {

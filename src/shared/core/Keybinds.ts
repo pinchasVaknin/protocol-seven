@@ -59,6 +59,7 @@ export type ActionId =
   | 'sprint'
   | 'fire'
   | 'ads'
+  | 'zoom'
   | 'reload'
   | 'swapWeapon'
   | 'slot1'
@@ -97,6 +98,8 @@ export const LocalBtn = {
   Back: 1 << 25,
   Left: 1 << 26,
   Right: 1 << 27,
+  /** Scope zoom level. A press rather than a level, and presentation only: see `Input`. */
+  Zoom: 1 << 28,
 } as const;
 
 /**
@@ -123,6 +126,7 @@ export const ACTIONS: readonly ActionDef[] = [
 
   { id: 'fire', label: 'Fire', group: 'Combat', bit: Btn.Fire, defaults: ['Mouse0'] },
   { id: 'ads', label: 'Aim down sights', group: 'Combat', bit: Btn.Ads, defaults: ['Mouse2'] },
+  { id: 'zoom', label: 'Scope zoom', group: 'Combat', bit: LocalBtn.Zoom, defaults: ['KeyZ'] },
   { id: 'reload', label: 'Reload', group: 'Combat', bit: Btn.Reload, defaults: ['KeyR'] },
   { id: 'swapWeapon', label: 'Swap weapon', group: 'Combat', bit: Btn.SwapWeapon, defaults: ['KeyQ', 'WheelUp'] },
   { id: 'slot1', label: 'Primary', group: 'Combat', bit: Btn.Slot1, defaults: ['Digit1'] },

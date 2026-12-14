@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { DEG2RAD } from '../shared/core/MathUtil';
 import { isHostile } from '../shared/combat/Hostility';
 import { makeSnapshot, type PlayerSnapshot } from '../shared/player/PlayerState';
+import { scopeZoomOf } from '../shared/weapons/Scope';
 import type { WeaponDef } from '../shared/weapons/WeaponDefs';
 import { ChopperCamera } from './streaks/ChopperCamera';
 import { IntroCamera } from './cinematic/IntroCamera';
@@ -48,8 +49,6 @@ export interface GameFrameDeps {
   readonly input: Input;
   readonly backdrop: MenuBackdrop;
   readonly cameraConfig: CameraConfig;
-  /** The live primary, whose ADS scales drive the camera's. */
-  readonly weaponDef: WeaponDef;
   /** The intro camera's movement config, read once when it is built. */
   readonly introCamera: IntroCamera;
 }
@@ -89,6 +88,7 @@ export class GameFrame {
     slide: false,
     adsFraction: 0,
     adsFovScale: 1,
+    adsZoom: 0,
     adsViewmodelFovScale: 1,
   };
 
@@ -98,6 +98,7 @@ export class GameFrame {
     slide: false,
     adsFraction: 0,
     adsFovScale: 1,
+    adsZoom: 0,
     adsViewmodelFovScale: 1,
   };
 
@@ -166,7 +167,9 @@ export class GameFrame {
   /** This frame's camera drive, from the player's own stance and their weapon's sights. */
   private updateDrive(world: MatchWorld, adsFraction: number): void {
     const sim = world.player.sim;
-    const def = this.deps.weaponDef;
+    // The weapon in hand, not `deps.weaponDef`: that one is always the primary, so a sidearm
+    // aimed through its owner's scope.
+    const def = world.match.weapons.definition;
     this.drive.sprint = sim.sprintActive;
     this.drive.tacSprint = sim.tacSprintActive;
     this.drive.slide = sim.slideActive;
@@ -176,6 +179,22 @@ export class GameFrame {
     this.deps.input.setAdsFraction(adsFraction);
     this.drive.adsFovScale = def.adsFovScale;
     this.drive.adsViewmodelFovScale = def.adsViewmodelFovScale;
+    this.updateZoom(world, def);
+  }
+
+  /**
+   * The scope's zoom level: the press that switches it, the lens, and the sensitivity to match.
+   *
+   * 2 / zoom leaves the low level turning as fast as a scope always has and halves it at twice
+   * the magnification, so the picture crosses the screen at the same speed on both.
+   */
+  private updateZoom(world: MatchWorld, def: WeaponDef): void {
+    const { input } = this.deps;
+    const match = world.match;
+    if (input.consumeZoomPress() && def.scope !== undefined) match.scopeZoomHigh = !match.scopeZoomHigh;
+    const zoom = scopeZoomOf(def.scope, match.scopeZoomHigh);
+    this.drive.adsZoom = zoom;
+    input.setScopeSensitivity(zoom > 0 ? 2 / zoom : 1);
   }
 
   /**

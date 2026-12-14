@@ -43,6 +43,7 @@ import { sentryInDismantleReach } from '../shared/streaks/SentryGun';
 import { streakDef, type StreakConfig } from '../shared/streaks/StreakDefs';
 import type { ObjectiveKind } from '../shared/world/maps/types';
 import { NO_SUPPLY_POINT } from '../shared/world/SupplySystem';
+import { scopeZoomOf } from '../shared/weapons/Scope';
 import type { StreakHudState } from './ui/HudStreaks';
 import type { Minimap } from './ui/Minimap';
 import type { Match } from './ClientMatch';
@@ -186,6 +187,7 @@ export class MatchSurfaces {
     tac.scopeFraction = tac.hasScope ? this.match.visual.adsFraction : 0;
     tac.breath = this.match.weapons.scope.breath;
     tac.breathHeld = this.match.weapons.scope.holding;
+    tac.scopeZoom = scopeZoomOf(def.scope, this.match.scopeZoomHigh);
 
     tac.fieldUpgradeName = this.match.meta.fieldUpgrade.name;
     tac.fieldUpgradeCharge = this.match.meta.fieldUpgrade.charge;

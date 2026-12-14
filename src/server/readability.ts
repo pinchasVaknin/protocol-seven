@@ -176,7 +176,7 @@ function scopedWeapons(): void {
       '  %s %s  def.scope %s',
       pad(def.id, 16),
       pad(def.class, 8),
-      scoped ? `yes (${def.scope?.magnification.toFixed(1)}x)` : 'no',
+      scoped ? `yes (${def.scope?.zoomLow}x / ${def.scope?.zoomHigh}x)` : 'no',
     );
   }
   const scoped = ALL_WEAPONS.filter((d) => d.scope !== undefined).length;

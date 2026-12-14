@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA_CONFIG, type CameraConfig } from '../player/CameraConfig';
 import type { PlayerSnapshot } from '../../shared/player/PlayerState';
 import type { ViewmodelLayer } from '../player/Viewmodel';
-import { CameraRig, type CameraDrive } from './CameraRig';
+import { CameraRig, zoomedFov, type CameraDrive } from './CameraRig';
 import { ACTOR_INDICATOR_LAYER, SKY_LAYER } from './Renderer';
 
 /**
@@ -59,6 +59,7 @@ function drive(over: Partial<CameraDrive> = {}): CameraDrive {
     slide: false,
     adsFraction: 0,
     adsFovScale: 1,
+    adsZoom: 0,
     adsViewmodelFovScale: 1,
     ...over,
   };
@@ -515,5 +516,16 @@ describe('CameraRig: the viewmodel camera', () => {
   it('runs a frame with no viewmodel at all', () => {
     const rig = new CameraRig(config(), WIDE, RADIUS);
     expect(() => step(rig, { viewmodel: null })).not.toThrow();
+  });
+});
+
+describe('the scope lens', () => {
+  it('magnifies by the tangent, so a zoom is the same size at any FOV', () => {
+    for (const fov of [60, 90, 120]) {
+      for (const zoom of [2, 4]) {
+        const tan = (deg: number): number => Math.tan((deg * Math.PI) / 360);
+        expect(tan(fov) / tan(zoomedFov(fov, zoom))).toBeCloseTo(zoom, 10);
+      }
+    }
   });
 });

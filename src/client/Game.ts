@@ -847,7 +847,6 @@ export class Game {
       input: this.input,
       backdrop: this.backdrop,
       cameraConfig: this.cameraConfig,
-      weaponDef: this.weaponDef,
       introCamera: this.introCamera,
     });
   }

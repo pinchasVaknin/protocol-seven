@@ -984,6 +984,14 @@
     linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(232, 234, 238, 0.5) calc(50% - 0.5px), rgba(232, 234, 238, 0.5) calc(50% + 0.5px), transparent calc(50% + 0.5px));
 }
 
+.hud-scope__zoom {
+  position: absolute;
+  left: calc(50% + 14vh);
+  top: calc(50% + 14vh);
+  font: 600 2.2vh var(--font-mono, monospace);
+  color: rgba(232, 234, 238, 0.85);
+}
+
 /* ---- M7: killstreaks, the objective banner and the mortar overlay ------- */
 
 /*

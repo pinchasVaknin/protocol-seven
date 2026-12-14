@@ -34,6 +34,12 @@ const SCOPED_THRESHOLD = 0.5;
 const GLINT_THRESHOLD = 0.85;
 //#endregion
 
+/** The magnification the zoom binding has picked, or 0 for a weapon without a scope. */
+export function scopeZoomOf(scope: ScopeProfile | undefined, high: boolean): number {
+  if (scope === undefined) return 0;
+  return high ? scope.zoomHigh : scope.zoomLow;
+}
+
 // ====================================== CLASS ScopeState ====================================== \\
 //#region Class ScopeState
 export class ScopeState {

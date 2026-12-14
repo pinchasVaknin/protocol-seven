@@ -432,6 +432,9 @@ export class Match {
         swapFraction: 1,
     };
 
+    /** Which of the scope's two magnifications is picked. Lasts the match; a new one starts high. */
+    scopeZoomHigh = true;
+
     /** Wall time inside the last `flow.simulate`, ms. Reported in F1 (S7). */
     lastModeMs = 0;
 

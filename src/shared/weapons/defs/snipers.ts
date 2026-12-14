@@ -104,7 +104,8 @@ export const SNIPER_KESTREL: WeaponDef = {
     breathSeconds: 3.2,
     breathRecovery: 4.5,
     breathHoldScale: 0.08,
-    magnification: 4.5,
+    zoomLow: 2,
+    zoomHigh: 4,
     glint: true,
   },
 
@@ -214,7 +215,8 @@ export const SNIPER_VANTAGE: WeaponDef = {
     breathSeconds: 2.6,
     breathRecovery: 4.0,
     breathHoldScale: 0.12,
-    magnification: 3.2,
+    zoomLow: 2,
+    zoomHigh: 4,
     glint: true,
   },
 

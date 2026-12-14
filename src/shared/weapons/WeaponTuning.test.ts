@@ -33,12 +33,12 @@ const SCOPE_KEYS = WEAPON_NUMBER_KEYS.filter((key) => key.startsWith('scope.'));
 const PLAIN_KEYS = WEAPON_NUMBER_KEYS.filter((key) => !key.startsWith('scope.'));
 
 describe('the tunable key set', () => {
-  it('is the sixty-three numbers the panel offers', () => {
-    expect(WEAPON_NUMBER_KEYS.length).toBe(63);
+  it('is the sixty-four numbers the panel offers', () => {
+    expect(WEAPON_NUMBER_KEYS.length).toBe(64);
     // The keys and the slider table are the same set, in the same order: the array is derived
     // from the table by `Object.keys`, and the panel walks the array.
     expect(WEAPON_NUMBER_KEYS).toEqual(Object.keys(WEAPON_TUNABLES));
-    expect(SCOPE_KEYS.length).toBe(6);
+    expect(SCOPE_KEYS.length).toBe(7);
   });
 
   it('groups them the way the panel lays them out', () => {
@@ -91,7 +91,7 @@ describe('the tunable key set', () => {
 });
 
 describe('reading and writing every key', () => {
-  it('round-trips all sixty-three on a scoped weapon', () => {
+  it('round-trips all sixty-four on a scoped weapon', () => {
     // The whole contract in one assertion: write a distinct value through every key, read it
     // back through the same key, and name any that did not survive.
     const def = cloneWeaponDef(requireWeapon('sniper_kestrel'));
@@ -128,7 +128,7 @@ describe('reading and writing every key', () => {
 
   it('gives every key its own field, so no two keys are the same number', () => {
     const def = cloneWeaponDef(requireWeapon('sniper_kestrel'));
-    // Stamp them all, then check that reading them back gives 63 distinct values: two keys
+    // Stamp them all, then check that reading them back gives 64 distinct values: two keys
     // pointing at one field would collide.
     WEAPON_NUMBER_KEYS.forEach((key, index) => writeWeaponNumber(def, key, probeValue(index + 1)));
     const values = WEAPON_NUMBER_KEYS.map((key) => readWeaponNumber(def, key));
@@ -137,10 +137,10 @@ describe('reading and writing every key', () => {
 });
 
 describe('a weapon with no scope', () => {
-  it('reads zero from the scope sliders, and one for magnification', () => {
+  it('reads zero from the scope sliders, and one for each zoom level', () => {
     // `WeaponDebug` hides the whole group when `def.scope` is undefined rather than showing
     // sliders that do nothing, so these are the values behind a group nobody sees.
-    expect(SCOPE_KEYS.map((key) => readWeaponNumber(AR_DEFAULT, key))).toEqual([0, 0, 0, 0, 0, 1]);
+    expect(SCOPE_KEYS.map((key) => readWeaponNumber(AR_DEFAULT, key))).toEqual([0, 0, 0, 0, 0, 1, 1]);
   });
 
   it('swallows a write to them rather than inventing a scope', () => {
@@ -148,12 +148,12 @@ describe('a weapon with no scope', () => {
     for (const key of SCOPE_KEYS) writeWeaponNumber(def, key, 7.5);
     // No scope was created, and nothing else moved either.
     expect(def.scope).toBeUndefined();
-    expect(SCOPE_KEYS.map((key) => readWeaponNumber(def, key))).toEqual([0, 0, 0, 0, 0, 1]);
+    expect(SCOPE_KEYS.map((key) => readWeaponNumber(def, key))).toEqual([0, 0, 0, 0, 0, 1, 1]);
   });
 
   it('reads the real numbers on a weapon that has one', () => {
     expect(SCOPE_KEYS.map((key) => readWeaponNumber(requireWeapon('sniper_kestrel'), key))).toEqual([
-      0.55, 0.42, 3.2, 4.5, 0.08, 4.5,
+      0.55, 0.42, 3.2, 4.5, 0.08, 2, 4,
     ]);
   });
 });
@@ -246,9 +246,9 @@ describe('serialising a tuned weapon back to source', () => {
 
     const sniper = weaponDefToSource(requireWeapon('sniper_kestrel'));
     expect(sniper).toContain('  // -- scope --');
-    expect(sniper).toContain("  'scope.magnification': 4.5,");
+    expect(sniper).toContain("  'scope.zoomHigh': 4,");
     // Eight more lines: the blank, the header and the six sliders.
-    expect(sniper.split('\n').length).toBe(79);
+    expect(sniper.split('\n').length).toBe(80);
   });
 
   it('rounds to four places, so a dragged slider does not paste a float artefact', () => {

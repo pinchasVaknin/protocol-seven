@@ -35,6 +35,8 @@ export interface CameraDrive {
   adsFraction: number;
   /** World FOV multiplier at full ADS, from the equipped weapon. */
   adsFovScale: number;
+  /** Magnification of the scope in hand, or 0 for a weapon without one. Overrides the scale. */
+  adsZoom: number;
   /** Viewmodel FOV multiplier at full ADS, from the equipped weapon. */
   adsViewmodelFovScale: number;
 }
@@ -65,6 +67,15 @@ const NEAR_MIN = 0.01;
  */
 const NEAR_MAX = 0.12;
 //#endregion
+
+/**
+ * The lens that magnifies `zoom` times over `fovDeg`. By the tangent, not by dividing the angle:
+ * a 4x picture is four times the size at any FOV the player has chosen.
+ */
+export function zoomedFov(fovDeg: number, zoom: number): number {
+  const half = (fovDeg * Math.PI) / 360;
+  return (Math.atan(Math.tan(half) / zoom) * 360) / Math.PI;
+}
 
 // ====================================== CLASS CameraRig ======================================= \\
 //#region Class CameraRig
@@ -246,7 +257,8 @@ export class CameraRig {
     else if (drive.sprint) targetFov += cfg.fovSprintAdd;
     if (drive.slide) targetFov += cfg.fovSlideAdd;
     const ads = drive.adsFraction < 0 ? 0 : drive.adsFraction > 1 ? 1 : drive.adsFraction;
-    targetFov *= lerp(1, drive.adsFovScale, ads);
+    const aimed = drive.adsZoom > 0 ? zoomedFov(cfg.fov, drive.adsZoom) : targetFov * drive.adsFovScale;
+    targetFov = lerp(targetFov, aimed, ads);
     this.fov = damp(this.fov, targetFov, cfg.fovRate, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;

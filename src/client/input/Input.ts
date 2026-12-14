@@ -112,6 +112,10 @@ export class Input {
    */
   private adsSensitivity = 1;
   private adsFraction = 0;
+  /** The zoom level's share of the aimed sensitivity. 1 on everything without a scope. */
+  private scopeSensitivity = 1;
+  /** A press of the zoom binding that no frame has taken yet. */
+  private zoomPressed = false;
   private invertY: boolean;
 
   private seq = 0;
@@ -193,7 +197,9 @@ export class Input {
     if (this.offerDigit(e)) return;
 
     this.held.add(e.code);
-    this.buttons |= this.keybinds.bitsFor(e.code);
+    const bits = this.keybinds.bitsFor(e.code);
+    this.buttons |= bits;
+    this.latchPresses(bits);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
@@ -216,7 +222,7 @@ export class Input {
     const dy = clamp(e.movementY, -MAX_DELTA_PER_EVENT, MAX_DELTA_PER_EVENT);
     // M8: the ADS multiplier is blended in by how far the sights are up, so the change
     // arrives with the picture rather than a tenth of a second before it.
-    const adsScale = 1 + (this.adsSensitivity - 1) * this.adsFraction;
+    const adsScale = 1 + (this.adsSensitivity * this.scopeSensitivity - 1) * this.adsFraction;
     const scale = RAD_PER_COUNT * this.sensitivity * adsScale;
     this.yawRad = wrapAngle(this.yawRad - dx * scale);
     const pitchDelta = (this.invertY ? dy : -dy) * scale;
@@ -244,6 +250,7 @@ export class Input {
     }
     const bits = this.keybinds.bitsFor(mouseInput(e.button));
     this.mouseButtons |= bits;
+    this.latchPresses(bits);
     // Stamped here, at the DOM edge, so the latency probe measures the whole path. Keyed
     // off the *bit* rather than off button 0, so a player who moved fire onto another
     // button still gets a latency reading.
@@ -270,6 +277,7 @@ export class Input {
     if (bits === 0) return;
     e.preventDefault();
     this.wheelBits = bits;
+    this.latchPresses(bits);
     this.wheelUntilMs = performance.now() + WHEEL_HOLD_MS;
   };
 
@@ -488,6 +496,18 @@ export class Input {
     this.adsFraction = Math.max(0, Math.min(1, value));
   }
 
+  /** Multiplies the aimed sensitivity while a scope is up, so a longer zoom turns slower. */
+  setScopeSensitivity(value: number): void {
+    this.scopeSensitivity = value;
+  }
+
+  /** Whether the zoom binding was pressed since the last call. Takes the press. */
+  consumeZoomPress(): boolean {
+    const pressed = this.zoomPressed;
+    this.zoomPressed = false;
+    return pressed;
+  }
+
   /**
    * Turn the binding table on or off at the DOM edge. See `bindingsActive`.
    *
@@ -620,6 +640,7 @@ export class Input {
     this.wheelBits = 0;
     this.wheelUntilMs = 0;
     this.firePressMs = -1;
+    this.zoomPressed = false;
   }
   //#endregion
 
@@ -685,6 +706,10 @@ export class Input {
     if (ALWAYS_PREVENT.has(code)) return true;
     for (const arrow of ALSO_PREVENT) if (code === arrow) return true;
     return this.keybinds.bitsFor(code) !== 0;
+  }
+
+  private latchPresses(bits: number): void {
+    if ((bits & LocalBtn.Zoom) !== 0) this.zoomPressed = true;
   }
 
   private recomputeKeyButtons(): number {

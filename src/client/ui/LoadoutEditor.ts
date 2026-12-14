@@ -1667,11 +1667,19 @@ function equipmentGlyph(id: EquipmentId, slot: 'lethal' | 'tactical'): CategoryI
     return slot === 'lethal' ? 'lethal' : 'tactical';
 }
 
-/** Fit an attachment, or take it off again: a bar is a toggle, not a radio. */
+/**
+ * Fit an attachment, or take it off again. A bar is a toggle, and fitting one takes off
+ * whatever held its slot: the sanitiser keeps the first of two, which would drop the new one.
+ */
 function toggleAttachment(held: AttachmentId[], id: AttachmentId): void {
     const at = held.indexOf(id);
-    if (at >= 0) held.splice(at, 1);
-    else held.push(id);
+    if (at >= 0) {
+        held.splice(at, 1);
+        return;
+    }
+    const taken = held.findIndex((other) => attachmentDef(other).slot === attachmentDef(id).slot);
+    if (taken >= 0) held.splice(taken, 1);
+    held.push(id);
 }
 
 /**

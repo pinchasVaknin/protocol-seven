@@ -30,16 +30,17 @@ import { ALL_WEAPONS, AR_DEFAULT, cloneWeaponDef, PISTOL_DEFAULT, requireWeapon 
  */
 
 describe('the attachment table', () => {
-  it('is the five from S6.2, each in its own slot', () => {
+  it('is the five from S6.2 and the x8 scope, one to a slot but for the two optics', () => {
     expect(ATTACHMENT_IDS).toEqual([
       'optic_reflex',
+      'optic_x8',
       'muzzle_suppressor',
       'mag_extended',
       'grip_foregrip',
       'laser_tactical',
     ]);
-    // One per slot, so no two can contend for the same place on the weapon.
-    const slots = ATTACHMENT_IDS.map((id) => ATTACHMENTS[id].slot);
+    // One per slot, but for the two optics, of which a weapon carries one or the other.
+    const slots = ATTACHMENT_IDS.filter((id) => id !== 'optic_x8').map((id) => ATTACHMENTS[id].slot);
     expect(new Set(slots).size).toBe(slots.length);
   });
 
@@ -67,6 +68,7 @@ describe('the attachment table', () => {
     ]);
     expect(ATTACHMENT_IDS.map((id) => fitsWeapon(AR_DEFAULT, id))).toEqual([
       true,
+      false,
       true,
       true,
       true,
@@ -76,6 +78,7 @@ describe('the attachment table', () => {
     expect(PISTOL_DEFAULT.attachmentSlots).toEqual(['optic', 'muzzle', 'magazine', 'laser']);
     expect(ATTACHMENT_IDS.map((id) => fitsWeapon(PISTOL_DEFAULT, id))).toEqual([
       true,
+      false,
       true,
       true,
       false,
@@ -244,5 +247,23 @@ describe('measuring one attachment', () => {
     const delta = measureAttachment(PISTOL_DEFAULT, 'grip_foregrip');
     expect(delta.adsDeltaMs).toBe(0);
     expect(delta.recoilVertical).toBe(PISTOL_DEFAULT.recoil.verticalScale);
+  });
+});
+
+describe('the x8 scope', () => {
+  const kestrel = requireWeapon('sniper_kestrel');
+
+  it('trades the sniper\'s zoom pair for x4 and x8, and aims 15% slower', () => {
+    const on = resolveWeaponDef(kestrel, ['optic_x8']);
+    expect([on.scope?.zoomLow, on.scope?.zoomHigh]).toEqual([4, 8]);
+    expect(on.adsTime).toBeCloseTo(kestrel.adsTime * 1.15, 10);
+    expect([kestrel.scope?.zoomLow, kestrel.scope?.zoomHigh]).toEqual([2.5, 4]);
+  });
+
+  it('fits only a weapon with a scope', () => {
+    expect(fitsWeapon(kestrel, 'optic_x8')).toBe(true);
+    const carbine = requireWeapon('ar_carbine');
+    expect(fitsWeapon(carbine, 'optic_x8')).toBe(false);
+    expect(resolveWeaponDef(carbine, ['optic_x8']).adsTime).toBe(carbine.adsTime);
   });
 });

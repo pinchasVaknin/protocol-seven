@@ -99,6 +99,7 @@ const ATTACHMENT_KILL_THRESHOLDS: Readonly<Record<AttachmentId, number>> = {
   laser_tactical: 5,
   optic_reflex: 12,
   mag_extended: 25,
+  optic_x8: 30,
   grip_foregrip: 40,
   muzzle_suppressor: 60,
 };

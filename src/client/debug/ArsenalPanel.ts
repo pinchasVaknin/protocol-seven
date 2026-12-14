@@ -176,7 +176,12 @@ export class ArsenalPanel {
       chip.dataset['attachment'] = id;
       chip.addEventListener('click', () => {
         if (this.attachments.has(id)) this.attachments.delete(id);
-        else this.attachments.add(id);
+        else {
+          for (const held of this.attachments) {
+            if (ATTACHMENTS[held].slot === def.slot) this.attachments.delete(held);
+          }
+          this.attachments.add(id);
+        }
         this.markAttachments(row);
         this.applyLoadout();
       });

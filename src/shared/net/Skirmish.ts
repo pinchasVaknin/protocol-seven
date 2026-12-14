@@ -654,7 +654,9 @@ function legalAttachments(raw: readonly string[] | undefined): AttachmentId[] {
   for (const id of source) {
     if (attachments.length >= MAX_ATTACHMENTS_PER_WEAPON) break;
     if (typeof id !== 'string' || !ATTACHMENT_IDS.has(id)) continue;
-    if (attachments.includes(id as AttachmentId)) continue;
+    // One to a slot, which covers a duplicate: the second of two optics would overwrite the first.
+    const { slot } = ATTACHMENTS[id as AttachmentId];
+    if (attachments.some((held) => ATTACHMENTS[held].slot === slot)) continue;
     attachments.push(id as AttachmentId);
   }
   return attachments;

@@ -178,6 +178,8 @@ export function mountAttachments(
       continue;
     }
     if (id === 'optic_reflex' && spec.optic === 'scope') continue;
+    // Glass, not a part: it goes on a rifle that already carries its own scope.
+    if (id === 'optic_x8') continue;
     const partId = ATTACHMENT_PARTS[id];
     const part = assets.part(partId);
     const socket = root.getObjectByName(ATTACHMENT_PART_SOCKETS[partId]);

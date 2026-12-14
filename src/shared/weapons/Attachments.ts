@@ -47,6 +47,8 @@ export interface AttachmentEffects {
   readonly hipSpreadMult?: number;
   /** Multiplies `spread.ads`. */
   readonly adsSpreadMult?: number;
+  /** Replaces a scope's two magnifications. Fits nothing without a scope (see `fitsWeapon`). */
+  readonly scopeZoom?: { readonly low: number; readonly high: number };
   /** Multiplies the scope's idle breath sway. No effect on an unscoped weapon. */
   readonly scopeSwayMult?: number;
   readonly sprintOutMult?: number;
@@ -74,6 +76,7 @@ export interface AttachmentDef {
 
 export type AttachmentId =
   | 'optic_reflex'
+  | 'optic_x8'
   | 'muzzle_suppressor'
   | 'mag_extended'
   | 'grip_foregrip'
@@ -105,7 +108,7 @@ export interface AttachmentDelta {
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
 /**
- * The five from S6.2's table.
+ * The five from S6.2's table, and the snipers' x8 scope (2026-12-14).
  *
  * The numbers were chosen so that the *cost* is measurable in the same units the benefit
  * is. An optic that cost "a bit of ADS" would be untestable; +14% of a 0.28 s ADS is 39 ms,
@@ -120,6 +123,14 @@ export const ATTACHMENTS: Readonly<Record<AttachmentId, AttachmentDef>> = {
     benefit: 'Cleaner sight picture: -28% aimed spread, -15% scope sway',
     cost: '+14% ADS time',
     effects: { adsSpreadMult: 0.72, scopeSwayMult: 0.85, adsTimeMult: 1.14 },
+  },
+  optic_x8: {
+    id: 'optic_x8',
+    name: 'X8 SCOPE',
+    slot: 'optic',
+    benefit: 'Zoom switches between x4 and x8',
+    cost: '+15% ADS time, no x2.5',
+    effects: { scopeZoom: { low: 4, high: 8 }, adsTimeMult: 1.15 },
   },
   muzzle_suppressor: {
     id: 'muzzle_suppressor',
@@ -166,6 +177,7 @@ export const ATTACHMENT_IDS = Object.keys(ATTACHMENTS) as AttachmentId[];
  */
 const APPLY_ORDER: readonly AttachmentId[] = [
   'optic_reflex',
+  'optic_x8',
   'muzzle_suppressor',
   'mag_extended',
   'grip_foregrip',
@@ -181,7 +193,9 @@ export function attachmentDef(id: AttachmentId): AttachmentDef {
 
 /** Whether the weapon has a slot this attachment could go in. */
 export function fitsWeapon(def: WeaponDef, id: AttachmentId): boolean {
-  return def.attachmentSlots.includes(ATTACHMENTS[id].slot);
+  const { slot, effects } = ATTACHMENTS[id];
+  if (effects.scopeZoom !== undefined && def.scope === undefined) return false;
+  return def.attachmentSlots.includes(slot);
 }
 
 /**
@@ -215,7 +229,7 @@ export function resolveWeaponDef(
   for (const id of APPLY_ORDER) {
     if (!attachments.includes(id)) continue;
     const attachment = ATTACHMENTS[id];
-    if (!base.attachmentSlots.includes(attachment.slot)) continue;
+    if (!fitsWeapon(base, id)) continue;
     applyEffects(out, attachment.effects);
   }
   // Attachments first, then perks. Multiplication is commutative in exact arithmetic and
@@ -331,6 +345,10 @@ function applyEffects(def: WeaponDef, fx: AttachmentEffects): void {
     def.spread.hipMove *= fx.hipSpreadMult;
   }
   if (fx.adsSpreadMult !== undefined) def.spread.ads *= fx.adsSpreadMult;
+  if (fx.scopeZoom !== undefined && def.scope !== undefined) {
+    def.scope.zoomLow = fx.scopeZoom.low;
+    def.scope.zoomHigh = fx.scopeZoom.high;
+  }
   if (fx.scopeSwayMult !== undefined && def.scope !== undefined) def.scope.swayDeg *= fx.scopeSwayMult;
   if (fx.sprintOutMult !== undefined) def.sprintOutTime *= fx.sprintOutMult;
   if (fx.swapMult !== undefined) {

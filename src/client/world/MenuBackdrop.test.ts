@@ -57,6 +57,25 @@ function caseMap(
 }
 
 /**
+ * A map's model files, standing in: in at once, so the geometry below is driven frame by frame,
+ * unless a case holds them back.
+ */
+const modelFiles = { held: false, land: (): void => undefined };
+vi.mock('./MapModels', () => ({
+  MapModels: class {
+    load(): { then: (done: () => void) => void } {
+      return {
+        then: (done) => {
+          if (modelFiles.held) modelFiles.land = done;
+          else done();
+        },
+      };
+    }
+    dispose(): void {}
+  },
+}));
+
+/**
  * Characterization tests for the menu's backdrop (C10).
  *
  * Written against the unmodified file and green on it before a line of production code moved.
@@ -442,6 +461,24 @@ describe('MenuBackdrop.vistaCamera', () => {
         "mp_testbed :: pos=0.000000,2.300000,0.000000 rot=-0.099669,0.000000,0.000000",
       ]
     `);
+  });
+});
+
+describe('MenuBackdrop: a map with model files', () => {
+  it('is not shown until they are in', () => {
+    modelFiles.held = true;
+    const { backdrop, scene } = makeBackdrop();
+    backdrop.combat = false;
+    backdrop.prepare('mp_map1');
+    for (let i = 0; i < 400; i++) backdrop.frame(1 / 60, 16 / 9);
+    expect(backdrop.ready).toBe(false);
+    expect(scene.children).toHaveLength(0);
+
+    modelFiles.land();
+    modelFiles.held = false;
+
+    expect(backdrop.frame(1 / 60, 16 / 9)).not.toBeNull();
+    expect(backdrop.ready).toBe(true);
   });
 });
 

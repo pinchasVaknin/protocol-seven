@@ -10,10 +10,11 @@ import type { LaneDef, MapDef, Vec3Lit } from '../../shared/world/maps/types';
 import { loadMapCollision } from '../../shared/world/MapLoader';
 import { bakeNavmesh } from '../../shared/world/NavBake';
 import type { ProceduralTextures } from '../engine/ProceduralTextures';
-import { gpuWarmup } from '../engine/GpuWarmup';
+import { gpuWarmup, texturesOf } from '../engine/GpuWarmup';
 import type { NavGrid } from '../../shared/world/Navmesh';
 import type { CharacterAssetService } from '../characters/CharacterAssetService';
 import { MapBuildQueue } from './MapBuildQueue';
+import { MapModels } from './MapModels';
 import { applyAmbient, type LoadedMap } from './MapRender';
 import { MenuSkirmish } from './MenuSkirmish';
 import { Particulate } from './Particulate';
@@ -104,6 +105,9 @@ const ORBIT_RINGS: readonly Readonly<{ height: number; radius: number }>[] = [
 const ORBIT_SAMPLES = 24;
 
 /** The picture's stand-off from the lane's centre, metres, and its lift over eye height. */
+/** Of one menu frame, how long may go on uploading the backdrop's textures. */
+const UPLOAD_BUDGET_MS = 8;
+
 const VISTA_BACK = 14;
 const VISTA_LIFT = 0.6;
 //#endregion
@@ -178,6 +182,10 @@ export class MenuBackdrop {
   private readonly camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.1, 400);
 
   private map: LoadedMap | null = null;
+  /** Built, and waiting for its model files and their textures before it is shown. */
+  private pending: LoadedMap | null = null;
+  private models: MapModels | null = null;
+  private uploads: THREE.Texture[] | null = null;
   private particulate: Particulate | null = null;
   private cameraPath: CameraPath | null = null;
   /**
@@ -211,7 +219,7 @@ export class MenuBackdrop {
       onComplete: (mapId) => {
         const built = this.queue.take(mapId);
         if (built === null) return;
-        this.adopt(built);
+        this.dress(built);
       },
     });
   }
@@ -290,6 +298,7 @@ export class MenuBackdrop {
    */
   frame(dt: number, aspect: number, alpha = 1): THREE.PerspectiveCamera | null {
     this.queue.pump();
+    this.serviceDressing();
     const map = this.map;
     if (map === null) return null;
 
@@ -358,6 +367,35 @@ export class MenuBackdrop {
     return cam;
   }
 
+  /**
+   * Read the map's models into it before anybody sees it. A map shown as it was built, with
+   * its buildings and trees never arriving, looks broken (the human, 2026-12-15).
+   */
+  private dress(built: LoadedMap): void {
+    if ((built.def.models?.length ?? 0) === 0) {
+      this.adopt(built);
+      return;
+    }
+    this.pending = built;
+    this.models = new MapModels();
+    void this.models.load(built.root, built.def).then(() => {
+      // Replaced or thrown away while its files were coming.
+      if (this.pending !== built) return;
+      this.uploads = texturesOf(built.root);
+    });
+  }
+
+  /** A few textures a frame, so the menu does not freeze, then the map is shown. */
+  private serviceDressing(): void {
+    const built = this.pending;
+    if (built === null || this.uploads === null) return;
+    gpuWarmup.upload(this.uploads, UPLOAD_BUDGET_MS);
+    if (this.uploads.length > 0) return;
+    this.pending = null;
+    this.uploads = null;
+    this.adopt(built);
+  }
+
   private adopt(built: LoadedMap): void {
     const scene = this.deps.scene;
     this.map = built;
@@ -398,6 +436,11 @@ export class MenuBackdrop {
   private release(): void {
     this.queue.cancel();
     this.dropSkirmish();
+    this.models?.dispose();
+    this.models = null;
+    this.pending?.dispose();
+    this.pending = null;
+    this.uploads = null;
     const map = this.map;
     if (map !== null) {
       this.deps.scene.remove(map.root);

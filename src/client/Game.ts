@@ -62,7 +62,7 @@ import { logger } from '../shared/core/Log';
 import { applyFrameScale } from './ui/Frame';
 import { viewport } from './ui/Viewport';
 import { LoadingScreen } from './ui/LoadingScreen';
-import { galleryPaths, MapGallery, MINIMUM_PICTURES } from './ui/MapGallery';
+import { galleryPaths, MapGallery } from './ui/MapGallery';
 import { LaunchQueue } from './world/LaunchQueue';
 import { LoadGate } from './world/LoadGate';
 import { MapModels } from './world/MapModels';
@@ -1516,10 +1516,14 @@ export class Game {
     }
     // The pictures the player is about to look at, then the map's models behind them. Both
     // are warmed here rather than left to race: the launch does not end until they are in.
-    const pictures = galleryPaths(mapId, this.selection.modeId);
+    // Every picture, not the opening two. The roll has no end now, so a picture the warm
+    // skipped is one the player waits on mid-gallery, behind the map's own thirty-eight
+    // files -- which is seconds of black screen where a picture should be (the human,
+    // 2026-12-14). They are small, and they go ahead of the map for the same reason they
+    // did before: nothing on screen may wait on something behind it.
     const files = modelUrlsOf(mapId);
     this.soloSceneryTotal = files.length;
-    this.launchQueue.start(pictures.slice(0, MINIMUM_PICTURES), files);
+    this.launchQueue.start(galleryPaths(mapId, this.selection.modeId), files);
     this.soloWarmSeconds = 0;
   }
 
@@ -1557,6 +1561,11 @@ export class Game {
       (this.launchQueue.complete && sceneryIn(this.soloScenery)) ||
       this.soloWarmSeconds >= WARM_CAP_SECONDS;
     const ready = built && warmed;
+    // Asked, not done. The gallery finishes the picture it has started and stops at that
+    // seam, so the cut is never inside a fade and the roll never runs out underneath it.
+    // The minimum of two pictures -- the map and the mode are announced here, so a build
+    // that lands in one frame is still looked at -- is the gallery's to hold as well.
+    if (ready) this.gallery.requestClose();
     this.gallery.update(
       dt,
       ready
@@ -1568,9 +1577,7 @@ export class Game {
             this.soloSceneryTotal,
           ),
     );
-    // The pictures are also how the map and the mode are announced, so a build that lands in
-    // one frame is still looked at. `MapGallery` says why two of them.
-    if (!ready || this.gallery.shown < MINIMUM_PICTURES) return;
+    if (!this.gallery.closed) return;
 
     this.pendingSoloMap = this.soloMap;
     this.pendingSoloModels = this.soloModels;

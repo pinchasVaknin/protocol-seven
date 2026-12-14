@@ -4135,39 +4135,6 @@ body.op-locked #viewport {
   z-index: 21;
 }
 
-.op-gallery[hidden] {
-  display: none;
-}
-
-.op-gallery__shot {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0;
-  /* A still held for seconds reads as a freeze; a slow push reads as a shot. The scale is
-     set per frame from the rotation's own clock, so it cannot run on in a background tab
-     the way a CSS animation would. */
-  transform-origin: center;
-  will-change: opacity, transform;
-}
-
-/* The map's name, big, at the top: the gallery is also where the map is announced. */
-.op-gallery__caption {
-  position: relative;
-  margin: 0;
-  font-size: clamp(2.5rem, 7vw, 5.5rem);
-  line-height: 1;
-  font-weight: var(--w-heavy);
-  letter-spacing: var(--track-display);
-  text-transform: uppercase;
-  color: var(--c-text);
-  /* It sits on whatever the picture happens to show, which is not a colour we chose. */
-  text-shadow: 0 2px 24px var(--c-void);
-}
-
-/* ---- the meter: a round sent across to a target, and the hit is the end of the loading --- */
 .op-gallery__range {
   position: relative;
   width: min(420px, 60vw);
@@ -4228,3 +4195,12 @@ body.op-locked #viewport {
   opacity: 0.45;
   transition: width var(--dur-fast) linear;
 }
+/* The picture after this one, through the browser early and never on screen. */
+.op-gallery__ahead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+

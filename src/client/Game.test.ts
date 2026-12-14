@@ -775,6 +775,16 @@ function seeTheMinimum(r: Rig): void {
     for (let i = 0; i < MINIMUM_PICTURES; i++) r.frame(PICTURE_SECONDS * 1000 + 1);
 }
 
+/**
+ * Drive to the end of the picture on screen, which is where the gallery lets go.
+ *
+ * Being ready does not end the gallery: it ends a picture it has started, and the launch
+ * cuts at that seam. So every case that waits for the match has to reach one.
+ */
+function seeOneMore(r: Rig): void {
+    r.frame(PICTURE_SECONDS * 1000 + 1);
+}
+
 /** A `Welcome`, with only the fields this file reads spelled out. */
 function welcome(over: Partial<WelcomeInfo> = {}): WelcomeInfo {
     return {
@@ -1704,7 +1714,11 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(r.game.currentState).toBe('MENU');
 
         launchQueue.finished = 3;
+        // Ready mid-picture does not cut mid-picture.
         r.frame(16);
+        expect(r.game.currentState).toBe('MENU');
+
+        seeOneMore(r);
         expect(r.game.currentState).toBe('MATCH');
     });
 
@@ -1723,7 +1737,7 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         scenery.settle?.();
         await Promise.resolve();
         await Promise.resolve();
-        r.frame(16);
+        seeOneMore(r);
         expect(r.game.currentState).toBe('MATCH');
     });
 
@@ -1735,7 +1749,7 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         scenery.settle?.();
         await Promise.resolve();
         await Promise.resolve();
-        r.frame(16);
+        seeOneMore(r);
 
         expect(worlds[0]?.deps['prebuiltModels']).not.toBeNull();
         expect(scenery.reads).toBe(1);
@@ -1754,13 +1768,28 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(scenery.disposed).toBe(1);
     });
 
-    it('asks for the opening pictures before the map\'s models', () => {
-        // Our own queue rather than a hint to the browser (the human, 2026-12-14): the first
-        // picture is what the player is looking at, so nothing shares the pipe with it.
+    it('asks for every picture before the map\'s models, not only the opening two', () => {
+        // Our own queue rather than a hint to the browser (the human, 2026-12-14): what the
+        // player is looking at does not share the pipe with anything. Warming two of them
+        // was enough while the roll was a fixed length; it loops now, so a picture left out
+        // is one the player waits on mid-gallery behind thirty-eight model files.
         launched();
         const asked = launchQueue.started[0] ?? [];
-        expect(asked.length).toBeGreaterThan(0);
-        for (const url of asked.slice(0, 2)) expect(url).toContain('/maps/');
+        expect(asked.length).toBeGreaterThan(2);
+        for (const url of asked) expect(url).toContain('/maps/');
+    });
+
+    it('keeps the pictures going round rather than running out of them', () => {
+        // The roll used to end: past its last picture the screen went black and stayed
+        // black until the map was in (the human, 2026-12-14).
+        const r = launched();
+        for (let i = 0; i < 9; i++) r.frame(PICTURE_SECONDS * 1000 + 1);
+        expect(r.game.currentState).toBe('MENU');
+
+        // Nine pictures deep and it still cuts the moment the map is in, at the next seam.
+        buildQueue.ready = 'mp_foundry';
+        seeOneMore(r);
+        expect(r.game.currentState).toBe('MATCH');
     });
 
     it('goes without the files rather than strand the player when one never answers', () => {

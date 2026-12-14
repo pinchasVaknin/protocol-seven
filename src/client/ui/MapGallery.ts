@@ -74,6 +74,7 @@ export const FADE_OUT_SECONDS = 0.6;
  */
 const PUSH = 0.03;
 
+
 /** One picture, end to end. */
 export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
 
@@ -88,6 +89,9 @@ export class MapGallery {
   //#region Fields
   private readonly root: HTMLElement;
   private readonly picture: HTMLImageElement;
+
+  /** Off screen, one picture ahead: fetched and decoded before it is wanted. */
+  private readonly ahead: HTMLImageElement;
   private readonly caption: HTMLElement;
   private readonly range: HTMLElement;
   private readonly round: HTMLElement;
@@ -101,6 +105,12 @@ export class MapGallery {
 
   /** How far down the range the round has got. It only ever rises. */
   private flown = 0;
+
+  /** Asked to end: the gallery closes at the end of a picture, never inside one. */
+  private closing = false;
+
+  /** It has. The launch reads this and cuts then. */
+  private ended = false;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -111,6 +121,14 @@ export class MapGallery {
 
     this.picture = document.createElement('img');
     this.picture.className = 'op-gallery__shot';
+    // The next picture is fetched and decoded a whole picture early, off screen. Setting a
+    // src on the visible element and hoping was a black frame at every change -- measured
+    // at 0 natural width on the switch even for a file already in the cache, and seconds of
+    // black for one still arriving behind the map's own files (the human, 2026-12-14).
+    this.ahead = document.createElement('img');
+    this.ahead.className = 'op-gallery__ahead';
+    this.ahead.alt = '';
+    this.ahead.setAttribute('aria-hidden', 'true');
     // Decorative: the caption below says where this is, and a screen reader does not need the
     // same sentence twice.
     this.picture.alt = '';
@@ -132,7 +150,7 @@ export class MapGallery {
 
     // The name goes above the picture and the meter below it: the first thing read and the
     // last thing checked, with the map itself between them.
-    this.root.append(this.picture, this.caption, this.range);
+    this.root.append(this.picture, this.ahead, this.caption, this.range);
     host.appendChild(this.root);
   }
   //#endregion
@@ -148,6 +166,24 @@ export class MapGallery {
     return this.seen;
   }
 
+  /**
+   * Has it finished? Only then may the launch cut to the world.
+   *
+   * The pictures used to be a fixed roll that the launch cut out of the moment the map was
+   * ready, which put the cut inside a fade and, when the map took longer than the roll, ran
+   * the gallery out and left the player looking at black. The roll has no end now: the
+   * question "is the world up" is asked where it can be answered without anyone noticing --
+   * at the change of a picture -- and the answer is what stops it.
+   */
+  get closed(): boolean {
+    return this.ended;
+  }
+
+  /** The world is up. Finish the picture on screen, then stop. */
+  requestClose(): void {
+    this.closing = true;
+  }
+
   /** Put the gallery up for a map about to be loaded, in the mode it will be played in. */
   show(mapId: string, modeId: GameModeId): void {
     this.paths = pathsFor(mapId, modeId);
@@ -155,11 +191,14 @@ export class MapGallery {
     this.elapsed = 0;
     this.seen = 0;
     this.flown = 0;
+    this.closing = false;
+    this.ended = false;
     this.caption.textContent = nameOf(mapId);
     this.range.dataset['hit'] = '0';
     this.trail.style.width = '0%';
     this.round.style.left = '0%';
     this.picture.src = this.paths[0] ?? '';
+    this.readAhead();
     this.picture.style.opacity = '0';
     this.picture.style.transform = 'scale(1)';
     this.root.hidden = false;
@@ -172,7 +211,7 @@ export class MapGallery {
    * readiness, clamped: a caller that counts past its own total cannot overfill the bar.
    */
   update(dt: number, ratio: number): void {
-    if (this.root.hidden) return;
+    if (this.root.hidden || this.ended) return;
 
     this.elapsed += Math.max(0, dt);
     if (this.elapsed >= PICTURE_SECONDS && this.paths.length > 0) {
@@ -182,8 +221,15 @@ export class MapGallery {
       // number the launch's minimum is read from. The overshoot is dropped with it.
       this.elapsed = 0;
       this.seen += 1;
+      // The one place the question is asked. Said yes to here, the gallery is over and the
+      // last thing the player saw was a whole picture faded out, not one cut in half.
+      if (this.closing && this.seen >= MINIMUM_PICTURES) {
+        this.ended = true;
+        return;
+      }
       this.index = (this.index + 1) % this.paths.length;
       this.picture.src = this.paths[this.index] ?? '';
+      this.readAhead();
     }
     this.picture.style.opacity = String(opacityAt(this.elapsed));
     // Driven from the rotation's own elapsed seconds rather than a CSS animation, for the
@@ -205,12 +251,19 @@ export class MapGallery {
 
   hide(): void {
     this.root.hidden = true;
+    this.ahead.removeAttribute('src');
     // Let go of the bytes: a picture nobody is looking at is a decoded bitmap nobody needs.
     this.picture.removeAttribute('src');
   }
 
   dispose(): void {
     this.root.remove();
+  }
+
+  /** Put the picture after this one through the browser, so its turn costs nothing. */
+  private readAhead(): void {
+    if (this.paths.length < 2) return;
+    this.ahead.src = this.paths[(this.index + 1) % this.paths.length] ?? '';
   }
   //#endregion
 }

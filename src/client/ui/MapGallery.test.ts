@@ -73,11 +73,12 @@ describe('MapGallery: the surface it builds', () => {
         expect(r.gallery.visible).toBe(false);
     });
 
-    it('is a picture, the map\'s name, and the range the meter is shot down', () => {
+    it('is a picture, the one after it, the map\'s name, and the range the meter is shot down', () => {
         const r = rig();
 
         expect(r.root.children.map((c) => c.className)).toEqual([
             'op-gallery__shot',
+            'op-gallery__ahead',
             'op-gallery__caption',
             'op-gallery__range',
         ]);
@@ -325,5 +326,64 @@ describe('MapGallery: going away', () => {
         r.gallery.show('mp_foundry', 'TDM');
         r.gallery.update(0.1, 0.05);
         expect(flown(r)).toBe('5.0%');
+    });
+
+    it('runs the pictures round for as long as it takes, and ends only when asked', () => {
+        // The roll was a fixed length, and the launch cut out of it the moment the map was
+        // ready. Past its last picture the screen went black and stayed black (the human,
+        // 2026-12-14). It has no end now; being asked is what ends it.
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        for (let i = 0; i < 12; i++) r.gallery.update(PICTURE_SECONDS + 0.01, 0.4);
+
+        expect(r.gallery.shown).toBe(12);
+        expect(r.gallery.closed).toBe(false);
+        expect(shot(r).src).toContain('/maps/');
+    });
+
+    it('finishes the picture it has started before it closes', () => {
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        for (let i = 0; i < MINIMUM_PICTURES; i++) r.gallery.update(PICTURE_SECONDS + 0.01, 1);
+
+        // Asked in the middle of one: that one is still seen through to its end.
+        r.gallery.update(0.1, 1);
+        r.gallery.requestClose();
+        r.gallery.update(0.1, 1);
+        expect(r.gallery.closed).toBe(false);
+
+        r.gallery.update(PICTURE_SECONDS, 1);
+        expect(r.gallery.closed).toBe(true);
+    });
+
+    it('still shows the minimum when it is asked to close before them', () => {
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        r.gallery.requestClose();
+
+        r.gallery.update(PICTURE_SECONDS + 0.01, 1);
+        expect(r.gallery.closed).toBe(false);
+        expect(r.gallery.shown).toBe(1);
+
+        r.gallery.update(PICTURE_SECONDS + 0.01, 1);
+        expect(r.gallery.closed).toBe(true);
+        expect(r.gallery.shown).toBe(MINIMUM_PICTURES);
+    });
+
+    it('has the next picture through the browser while this one is still up', () => {
+        // Setting a src on the visible element and hoping was a black frame at every
+        // change, measured even on a file already in the cache (the human, 2026-12-14).
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        const ahead = find(r.root, 'op-gallery__ahead');
+        const first = shot(r).src;
+
+        expect(ahead.src).not.toBe(first);
+        expect(ahead.src).toContain('/maps/');
+
+        // And it is the one that comes up next.
+        const queued = ahead.src;
+        r.gallery.update(PICTURE_SECONDS + 0.01, 0.5);
+        expect(shot(r).src).toBe(queued);
     });
 });

@@ -210,27 +210,6 @@ describe('the warmup', () => {
     expect(r.flow.secondsRemaining).toBe(before);
   });
 
-  it('can be cut short by the host, but never lengthened', () => {
-    const r = rig();
-    r.flow.start();
-    r.flow.shortenWarmup(2);
-    expect(r.flow.phaseSecondsRemaining).toBeCloseTo(2, 6);
-    // Asking for more than is left does nothing: the warmup cannot be rewound.
-    r.flow.shortenWarmup(9);
-    expect(r.flow.phaseSecondsRemaining).toBeCloseTo(2, 6);
-  });
-
-  it('refuses to be cut short on a client, or once the round is live', () => {
-    const replica = rig({ authoritative: false });
-    replica.flow.start();
-    replica.flow.shortenWarmup(1);
-    expect(replica.flow.phaseSecondsRemaining).toBeCloseTo(DEFAULT_MATCH_START_SECONDS, 6);
-
-    const r = rig();
-    goLive(r);
-    r.flow.shortenWarmup(1);
-    expect(r.flow.currentPhase).toBe('LIVE');
-  });
 });
 
 describe('a live round', () => {

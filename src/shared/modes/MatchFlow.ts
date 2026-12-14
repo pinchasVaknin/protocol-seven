@@ -242,20 +242,6 @@ export class MatchFlow extends Disposable {
     return this.ticksRemaining * DT;
   }
 
-  /**
-   * Cut the running warm-up down to `seconds` remaining (M17, C2): the intro was skipped.
-   *
-   * Authoritative flows only — single-player, where the client is the clock. On a replicated
-   * flow the server's freeze is the server's, and a skip ends the camera and nothing else. A
-   * warm-up that already has less left is not lengthened.
-   */
-  shortenWarmup(seconds: number): void {
-    if (this.deps.authoritative === false || this.phase !== 'WARMUP') return;
-    const limit = this.warmupSeconds;
-    const wantedTicks = Math.max(0, Math.round((limit - seconds) / DT));
-    if (wantedTicks > this.phaseTicks) this.phaseTicks = wantedTicks;
-  }
-
   /** Seconds left of the warm-up or the round-end hold, whichever is running. */
   get phaseSecondsRemaining(): number {
     const limit = this.phase === 'WARMUP' ? this.warmupSeconds : this.roundEndSeconds;

@@ -156,7 +156,7 @@ export class GameFrame {
     world.particulate?.update(cam.position.x, cam.position.y, cam.position.z, dt);
     world.debug.render(cam, alpha, dt);
 
-    this.drawThroughLens(world, cam, dt);
+    this.drawThroughLens(world, cam);
     world.debug.update(dt);
   }
   //#endregion
@@ -255,7 +255,7 @@ export class GameFrame {
    * network do not wait, which is the half of a stall that used to cost a resync. See
    * `GpuWarmup`.
    */
-  private drawThroughLens(world: MatchWorld, cam: THREE.PerspectiveCamera, dt: number): void {
+  private drawThroughLens(world: MatchWorld, cam: THREE.PerspectiveCamera): void {
     const match = world.match;
     // This client's seat, not the single-player constant: over the network the local player is
     // entity 1 or above, so asking for entity 0's gunship found nobody's and the camera never
@@ -270,7 +270,7 @@ export class GameFrame {
      * and the HUD's instruments come down. It is client-only presentation over a world the
      * server already froze; nothing about it is on the wire.
      */
-    const intro = this.deps.introCamera.cameraFor(world, cam, this.deps.renderer.aspect, dt);
+    const intro = this.deps.introCamera.cameraFor(world, cam, this.deps.renderer.aspect);
     match.ui.hud.setIntro(intro !== null);
     const viewmodel = this.deps.viewmodel;
     if (gpuWarmup.hold(this.deps.scene, intro ?? takeover ?? cam, { scene: viewmodel.scene, camera: viewmodel.camera })) {

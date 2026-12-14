@@ -2,10 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { angleDelta } from '../../shared/core/MathUtil';
 import {
-  COUNTDOWN_SECONDS,
   planIntro,
   RETURN_SECONDS,
-  TOP_HOLD_SECONDS,
   type IntroPlan,
   type IntroPose,
 } from '../../shared/cinematic/IntroPlan';
@@ -19,12 +17,9 @@ import { FOV_DEG, IntroCamera } from './IntroCamera';
  *
  * The plan itself is `shared/cinematic/IntroPlan`'s and is tested there; what is pinned here is
  * what this file adds to it — the one-shot eligibility, the blend back to the rig and the
- * plan, the lens that travels with them, and the fast-forward's two answers to "faster than
- * what". Each case builds its own reference plan from the same inputs the camera is given, so
- * the expected pose at any `t` is known exactly rather than approximated.
- *
- * `window` is stubbed because `SpaceSkip` takes two listeners the moment a plan is built; it is
- * removed again after every case, so nothing leaks into another test file.
+ * plan, and the lens that travels with them. Each case builds its own reference plan from the
+ * same inputs the camera is given, so the expected pose at any `t` is known exactly rather
+ * than approximated.
  */
 
 // ===================================== the world it reads =====================================
@@ -108,9 +103,9 @@ function harness(
 }
 
 /** Put the freeze clock at `t` seconds into the timeline, then ask for the frame. */
-function frameAt(h: Harness, t: number, dt = 0.016): THREE.PerspectiveCamera | null {
+function frameAt(h: Harness, t: number): THREE.PerspectiveCamera | null {
   h.flow.phaseSecondsRemaining = h.flow.phaseSecondsTotal - t;
-  return h.camera.cameraFor(h.world, h.rig, 16 / 9, dt);
+  return h.camera.cameraFor(h.world, h.rig, 16 / 9);
 }
 
 /**
@@ -138,20 +133,6 @@ const handlers = new Map<string, Set<Handler>>();
 /** How many listeners of `type` are registered right now. */
 function listenerCount(type: string): number {
   return handlers.get(type)?.size ?? 0;
-}
-
-/** A synthetic Space, delivered to whatever `SpaceSkip` registered on the stub. */
-function pressSpace(): void {
-  const down = handlers.get('keydown');
-  if (down === undefined || down.size === 0) throw new Error('nothing is listening for keydown');
-  const event = {
-    code: 'Space',
-    key: ' ',
-    repeat: false,
-    preventDefault: (): void => {},
-    stopPropagation: (): void => {},
-  };
-  for (const handler of [...down]) handler(event);
 }
 
 beforeEach(() => {
@@ -210,19 +191,19 @@ describe('when the intro plays at all', () => {
     expect(frameAt(range, 0)).toBeNull();
   });
 
-  it('takes the key only while a plan is up, and gives it back when the world goes', () => {
+  it('listens for nothing at all: no key shortens it and no key skips it', () => {
+    // Holding Space ran the flyover at six times speed, and any key used to cut it short.
+    // Both were answers to an intro that doubled as a loading screen; the pictures do that
+    // job now and end when the map is in, so there is nothing here to sit out.
     const h = harness();
-    expect(listenerCount('keydown')).toBe(0);
     frameAt(h, 0);
-    expect(listenerCount('keydown')).toBe(1);
+    expect(listenerCount('keydown')).toBe(0);
+    expect(listenerCount('keyup')).toBe(0);
 
     h.camera.reset();
-    expect(listenerCount('keydown')).toBe(0);
     expect(h.camera.active).toBe(false);
-
     // A reset world plans afresh rather than carrying the old plan over.
     expect(frameAt(h, 0)).not.toBeNull();
-    expect(listenerCount('keydown')).toBe(1);
   });
 
   it('forgets everything when a different world arrives mid-flight', () => {
@@ -230,7 +211,7 @@ describe('when the intro plays at all', () => {
     frameAt(h, 2);
     const other = harness();
     // The second world's own camera object is the same one; the world identity is what changed.
-    const cam = h.camera.cameraFor(other.world, h.rig, 16 / 9, 0.016);
+    const cam = h.camera.cameraFor(other.world, h.rig, 16 / 9);
     expect(cam).not.toBeNull();
     // It restarted: the new world's clock reads zero, so the camera is back at the top of the
     // dive rather than wherever the old plan had got to two seconds in.
@@ -290,53 +271,7 @@ describe('the blend back, and the cut in', () => {
     const h = harness();
     expect(frameAt(h, h.plan.seconds + RETURN_SECONDS)).toBeNull();
     expect(h.camera.active).toBe(false);
-    expect(listenerCount('keydown')).toBe(0);
     // Rewinding the clock does not bring it back.
     expect(frameAt(h, 1)).toBeNull();
-  });
-});
-
-// ====================================== the fast-forward ======================================
-
-describe('holding the key', () => {
-  it('hands the gain to the freeze itself when this client owns the clock', async () => {
-    const h = harness();
-    frameAt(h, 0.1);
-    pressSpace();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-
-    const before = h.flow.phaseSecondsRemaining;
-    h.camera.cameraFor(h.world, h.rig, 16 / 9, 0.016);
-    expect(h.flow.asked.length).toBeGreaterThan(0);
-    expect(h.flow.phaseSecondsRemaining).toBeLessThan(before);
-  });
-
-  it('never spends the countdown, however long the key is held', async () => {
-    const h = harness();
-    frameAt(h, 0.1);
-    pressSpace();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-
-    h.flow.phaseSecondsRemaining = COUNTDOWN_SECONDS + 0.05;
-    h.camera.cameraFor(h.world, h.rig, 16 / 9, 0.016);
-    for (const asked of h.flow.asked) expect(asked).toBeGreaterThanOrEqual(COUNTDOWN_SECONDS);
-    expect(h.flow.phaseSecondsRemaining).toBeGreaterThanOrEqual(COUNTDOWN_SECONDS);
-  });
-
-  it('keeps the gain locally when the freeze belongs to a server', async () => {
-    const h = harness({ authoritative: false });
-    // Into the dive before the key goes down: the first second is a motionless hold, and a
-    // camera that is further along a hold is in exactly the same place.
-    frameAt(h, TOP_HOLD_SECONDS + 0.1);
-    pressSpace();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-
-    const unboosted = h.flow.phaseSecondsTotal - h.flow.phaseSecondsRemaining;
-    const cam = h.camera.cameraFor(h.world, h.rig, 16 / 9, 0.016)!;
-    // The server's clock did not move ...
-    expect(h.flow.phaseSecondsRemaining).toBe(h.flow.phaseSecondsTotal - (TOP_HOLD_SECONDS + 0.1));
-    // ... but the camera is further along the plan than that clock alone would put it.
-    const pose = h.poseAt(unboosted);
-    expect(cam.position.x === pose.x && cam.position.z === pose.z).toBe(false);
   });
 });

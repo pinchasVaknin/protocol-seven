@@ -30,41 +30,20 @@
  * is the camera being fired into the sky at two hundred metres a second before it turns round
  * and comes back down. The first in-world frame of a match is the map from above.
  *
- * ## Fast-forward, and the skip that was here before it (2026-09-24, §8)
+ * ## Nothing skips it, and nothing runs it faster (2026-12-14)
  *
- * **Hold Space.** The flyover runs at `SKIP_FAST_FORWARD`× for as long as the key is down
- * and at one times speed the moment it is let go, so a player who has seen this map forty
- * times spends under a second on the five (`SKIP_FAST_FORWARD` is 6) and one who has not is
- * never cut off mid-sentence.
- * Nothing else skips: the old rule was *any key or any mouse button*, which meant the hand
- * still resting on jump at the whistle took the overview away, and which needed a list of
- * keys that did **not** skip (the class digits, Escape) to stop it eating the two things a
- * player does during a freeze. One key that means one thing needs no such list.
- *
- * ## Where the gained time goes, and why that is two answers
- *
- * The timeline runs on the freeze's own clock — `phaseSecondsTotal - phaseSecondsRemaining`
- * — so "run it faster" has to say faster *than what*, and the honest answer differs by who
- * owns the clock:
- *
- * - **Single-player**, where this client is the authority, the gain is handed to the freeze
- *   itself (`MatchFlow.shortenWarmup`). The camera, the HUD's countdown and the round all
- *   move together, and the round starts as soon as the flyover is done — which is M17 C2's
- *   rule, *the freeze is sized to the intro*, applied continuously instead of once.
- * - **Over the network** the freeze is the server's and `shortenWarmup` is a no-op, so the
- *   gain is kept as a local offset and only the camera runs fast. The player lands on their
- *   own eyes early and waits out the rest of the freeze, which is exactly what the old skip
- *   did and is the only thing a client may do to a clock it does not own.
- *
- * `absorbed` below is the bookkeeping that keeps those two from being two code paths: the
- * flow is asked to take the gain, and whatever it did not take is what the offset carries.
+ * Holding Space used to run the flyover at six times speed, and before that any key at all
+ * cut it short. Both are gone. They were answers to an intro the player was waiting through
+ * — one that started while the map was still arriving and had a loading screen's job as
+ * well as a camera's. The pictures do that job now, and they end when the map is actually
+ * in, so what is left here is five seconds of the map from above with nothing behind it to
+ * sit out. The freeze is the flow's to count, and this camera only reads it.
  */
 
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import * as THREE from 'three';
 import {
-  COUNTDOWN_SECONDS,
   planIntro,
   RETURN_SECONDS,
   type IntroPlan,
@@ -72,7 +51,6 @@ import {
 } from '../../shared/cinematic/IntroPlan';
 import { angleDelta, smoothstep } from '../../shared/core/MathUtil';
 import type { MatchWorld } from '../MatchWorld';
-import { SpaceSkip } from '../ui/SpaceSkip';
 //#endregion
 
 // =========================================== TYPES ============================================ \\
@@ -102,14 +80,6 @@ export class IntroCamera {
   private plannedFor: MatchWorld | null = null;
   /** True once this match's intro has ended, by time or by a key. Cleared with the world. */
   private done = false;
-  /**
-   * Seconds of fast-forward the **flow** would not take, added to the freeze's clock.
-   *
-   * Zero for the whole of a single-player intro, where `shortenWarmup` takes every gain; it
-   * is the networked case's whole mechanism, and the leftover tick of rounding in the other.
-   */
-  private boost = 0;
-  private readonly skipper = new SpaceSkip({ enabled: () => true, onLeave: null });
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -135,8 +105,6 @@ export class IntroCamera {
     world: MatchWorld,
     rig: THREE.PerspectiveCamera,
     aspect: number,
-    /** The render frame's own delta, seconds. What a held key multiplies. */
-    dt: number,
   ): THREE.PerspectiveCamera | null {
     const match = world.match;
     const flow = match.flow;
@@ -154,11 +122,9 @@ export class IntroCamera {
     const total = flow.phaseSecondsTotal;
     const plan = this.plan ?? this.buildPlan(world);
 
-    this.absorbFastForward(flow, dt);
-    const t = total - flow.phaseSecondsRemaining + this.boost;
+    const t = total - flow.phaseSecondsRemaining;
 
-    // The timeline: the plan, then the return blend. Both run on `t`, so a held key speeds
-    // the return up as well — the blend is part of the cinematic, not an epilogue to it.
+    // The timeline: the plan, then the return blend, both on the freeze's own clock.
     const planEnd = plan.seconds;
     const returnEnd = planEnd + RETURN_SECONDS;
     if (t >= returnEnd) {
@@ -166,7 +132,7 @@ export class IntroCamera {
       return null;
     }
 
-    // Where the plan is: at `t` while it plays, held where the skip caught it afterwards.
+    // Where the plan is: at `t` while it plays, held at its end through the return blend.
     const planT = Math.min(t, planEnd);
     plan.poseAt(planT, this.pose);
 
@@ -178,8 +144,6 @@ export class IntroCamera {
     this.plan = null;
     this.plannedFor = null;
     this.done = false;
-    this.boost = 0;
-    this.unlisten();
   }
 
   dispose(): void {
@@ -194,7 +158,6 @@ export class IntroCamera {
     this.plan = null;
     this.plannedFor = world;
     this.done = false;
-    this.boost = 0;
   }
 
   private isIntroEligible(match: IntroMatch, flow: IntroFlow): boolean {
@@ -217,28 +180,7 @@ export class IntroCamera {
     });
     this.plan = plan;
     plan.poseAt(plan.seconds, this.endPose);
-    this.listen();
     return plan;
-  }
-
-  /**
-   * The fast-forward, offered to the freeze first.
-   *
-   * `shortenWarmup` moves the phase forward when this client is the flow's authority and
-   * does nothing at all when it is not, so asking it and then **measuring what it took**
-   * is one line that is correct in both worlds — no branch here on whether there is a
-   * server, which is the sort of question a camera should not be asking. What it took is
-   * already in `phaseSecondsRemaining`; what it left is carried locally.
-   */
-  private absorbFastForward(flow: IntroFlow, dt: number): void {
-    const gained = this.skipper.boost(dt);
-    if (gained <= 0) return;
-    const before = flow.phaseSecondsRemaining;
-    // Never into the countdown: `COUNTDOWN_SECONDS` is the human's number for reading the
-    // objective before the round starts (IntroPlan), and it is not the cinematic's to spend.
-    flow.shortenWarmup(Math.max(COUNTDOWN_SECONDS, before - gained));
-    const absorbed = before - flow.phaseSecondsRemaining;
-    this.boost += Math.max(0, gained - absorbed);
   }
 
   /** The blend: the plan outright, then plan → rig over the return. */
@@ -276,15 +218,6 @@ export class IntroCamera {
 
   private finish(): void {
     this.done = true;
-    this.unlisten();
-  }
-
-  private listen(): void {
-    this.skipper.listen();
-  }
-
-  private unlisten(): void {
-    this.skipper.unlisten();
   }
   //#endregion
 }

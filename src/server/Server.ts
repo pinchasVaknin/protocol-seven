@@ -259,6 +259,7 @@ export class Server {
       snapshotHz: cfg.snapshotHz,
       interpolationDelayMs: cfg.interpolationDelayMs,
       readyTimeoutMs: cfg.readyTimeoutMs,
+    openingHoldMs: cfg.openingHoldMs,
       summaryHoldSeconds: cfg.summaryHoldSeconds,
       currentTick: () => this.loop.currentTick,
       seed: cfg.seed,

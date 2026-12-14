@@ -89,6 +89,7 @@ export interface InProcessAllocatorOptions {
   readonly snapshotHz: number;
   readonly interpolationDelayMs: number;
   readonly readyTimeoutMs: number;
+  readonly openingHoldMs?: number;
   readonly summaryHoldSeconds: number;
   /** The master's current tick, so a new instance is stamped correctly before its first step. */
   readonly currentTick: () => number;
@@ -207,6 +208,7 @@ export class InProcessMatchAllocator implements IMatchAllocator {
       startTick: this.options.currentTick(),
       botTier: req.botFill.tier,
       readyTimeoutMs: this.options.readyTimeoutMs,
+      openingHoldMs: this.options.openingHoldMs,
       summaryHoldSeconds: this.options.summaryHoldSeconds,
       roundSecondsOverride: this.options.roundSecondsOverride ?? 0,
       scoreLimitOverride: this.options.scoreLimitOverride ?? 0,

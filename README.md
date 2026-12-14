@@ -224,7 +224,8 @@ background while you are still playing, so the transition into the match has no 
 | `PLAY_SECONDS` | 40 | Free play before the ballot opens |
 | `MODE_VOTE_SECONDS` | 10 | |
 | `MAP_VOTE_SECONDS` | 10 | |
-| `READY_TIMEOUT_MS` | 20000 | How long a slow client's background build is waited on before the match starts without it. Paired with the client's per-frame build budget — see `MapBuildQueue` |
+| `READY_TIMEOUT_MS` | 20000 | How long the server waits when **nobody** is ready to open a match. Paired with the client's per-frame build budget — see `MapBuildQueue` |
+| `OPENING_HOLD_MS` | 10000 | From the end of the map vote to the start of the match: the loading pictures. Whoever is still loading then is moved in when they are ready |
 | `SUMMARY_HOLD_SECONDS` | 30 | How long the post-match debrief is held before everybody returns |
 | `FAULT_INJECTION` | off | Diagnostic only. Lets the allocator be made to stall and fail |
 | `CLIENT_IP_HEADER` | *(empty)* | The header a proxy in front writes the visitor's address into — `cf-connecting-ip` on Render, `x-real-ip` behind the Caddy layout below. Empty counts connections by the socket's own peer, which behind any proxy is the proxy. Believed only from a private or loopback peer |

@@ -344,6 +344,7 @@ export class SkirmishFlow {
         this.maybeStartLive(instance, tickIndex);
         return;
       case InstanceState.RUNNING:
+        this.moveLateArrivals(instance, tickIndex);
         this.maybeAbandonLive(instance, tickIndex);
         return;
       case InstanceState.ENDED:
@@ -355,13 +356,14 @@ export class SkirmishFlow {
   }
 
   /**
-   * Everybody is ready, or the timeout fired: migrate and start (§4.18, §6.5, §6.7).
+   * The hold is over and somebody is ready: migrate them and start (§4.18, §6.5, §6.7).
    *
-   * The migration is the named-tick move for every player at once, and the match begins on the
-   * same tick — so the first tick of the live match is a tick on which every migrated player
+   * The migration is the named-tick move for every ready player at once, and the match begins on
+   * the same tick — so the first tick of the live match is a tick on which every migrated player
    * already exists in it with their loadout applied. That ordering is what makes §8.9's
    * *"misprediction count in the first 60 ticks after migration: expected zero"* achievable at
-   * all.
+   * all. Whoever is still loading stays in the arena, where nothing can kill them, and is moved
+   * by `moveLateArrivals`. Nobody at all ready by the timeout moves everybody, as §4.18 says.
    */
   private maybeStartLive(instance: LiveMatch, tickIndex: number): void {
     const expected = [...this.arena().sessions].map((seat) => seat.session.playerId);
@@ -379,15 +381,33 @@ export class SkirmishFlow {
       return;
     }
 
-    const { settled } = instance.readinessSettled(expected);
-    if (!settled) return;
+    if (!instance.openingDue(expected)) return;
 
     instance.begin(tickIndex);
+    const nobodyReady = !expected.some((id) => instance.isReady(id));
     let moved = 0;
     for (const seat of [...this.arena().sessions]) {
+      if (!nobodyReady && !instance.isReady(seat.session.playerId)) {
+        instance.noteLate(seat.session.playerId);
+        continue;
+      }
       if (this.deps.migration.move(seat.session, instance, tickIndex, this.deps.cfg.snapshotHz)) moved++;
     }
-    log.info(`match ${instance.id} started on tick ${tickIndex} with ${moved} human(s) migrated.`);
+    log.info(
+      `match ${instance.id} started on tick ${tickIndex} with ${moved} human(s) migrated, ` +
+        `${expected.length - moved} still loading.`,
+    );
+  }
+
+  /** Move in each client the match opened without, on the tick it reports ready. */
+  private moveLateArrivals(instance: LiveMatch, tickIndex: number): void {
+    for (const seat of [...this.arena().sessions]) {
+      const id = seat.session.playerId;
+      if (!instance.isLate(id) || !instance.isReady(id)) continue;
+      if (this.deps.migration.move(seat.session, instance, tickIndex, this.deps.cfg.snapshotHz)) {
+        instance.noteMovedIn(id);
+      }
+    }
   }
 
   /**
@@ -410,6 +430,8 @@ export class SkirmishFlow {
    */
   private maybeAbandonLive(instance: LiveMatch, tickIndex: number): void {
     if (!instance.abandoned) return;
+    // Not while somebody is still loading their way into it.
+    if ([...this.arena().sessions].some((seat) => instance.isLate(seat.session.playerId))) return;
     log.info(
       `match ${instance.id}: every human has left a running match. ` +
         `Destroying it and freeing the slot (${instance.botCount} bot(s) discarded).`,

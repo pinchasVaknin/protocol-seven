@@ -31,6 +31,8 @@ export interface LiveMatchOptions {
   readonly botTier: BotDifficulty;
   /** How long `READY_WAIT` waits before starting without a slow client, ms (§4.18). */
   readonly readyTimeoutMs: number;
+  /** How long after `Prepare` the match opens, ready or not: the clients' loading pictures. */
+  readonly openingHoldMs?: number;
   /** Seconds the summary is held before everybody goes back (§6.9: 12-15 s). */
   readonly summaryHoldSeconds: number;
   /** Shorten both match clocks, seconds. Zero uses the mode's authored length. Harness only. */
@@ -98,6 +100,8 @@ export class LiveMatch extends MatchInstance {
 
   /** Player ids that were expected to report and did not, before the timeout. */
   private readonly timedOut = new Set<number>();
+  /** Those the match opened without, until each is moved in. */
+  private readonly late = new Set<number>();
 
   /** The tick the match went live. `RUNNING` starts here, so mode clocks start here. */
   runningSinceTick = -1;
@@ -181,34 +185,43 @@ export class LiveMatch extends MatchInstance {
     this.timedOut.delete(playerId);
   }
 
+  /** Whether this client has said its map can be shown. */
+  isReady(playerId: number): boolean {
+    return this.ready.has(playerId);
+  }
+
   /**
-   * Whether everybody expected has reported, or the timeout has expired.
+   * Whether the match opens now.
+   *
+   * Never before the hold, which is the loading pictures every client sits through. After it,
+   * as soon as **anybody** expected is ready: the quick do not wait for the slow, who keep their
+   * pictures and are moved in when they report (the human, 2026-12-15). With nobody ready there
+   * is nobody to open it for, so it waits, up to the readiness timeout (§4.18).
    *
    * `expected` is passed in rather than read from `seats`, because during `READY_WAIT` the
    * players are still seated in the **warmup arena** — that is the entire point of the design.
-   * Asking this instance who it is waiting for would return zero and start the match instantly.
    */
-  readinessSettled(expected: readonly number[]): { settled: boolean; timedOut: number[] } {
-    const missing = expected.filter((id) => !this.ready.has(id));
-    if (missing.length === 0) return { settled: true, timedOut: [] };
-
+  openingDue(expected: readonly number[]): boolean {
     const waitedMs = nowMs() - this.readyWaitStartedMs;
-    if (waitedMs < this.options.readyTimeoutMs) return { settled: false, timedOut: [] };
+    if (waitedMs < (this.options.openingHoldMs ?? 0)) return false;
+    if (expected.some((id) => this.ready.has(id))) return true;
+    return waitedMs >= this.options.readyTimeoutMs;
+  }
 
-    /**
-     * The timeout fired. Start anyway (§4.18).
-     *
-     * *"A client that has not reported ready when the timeout expires is migrated anyway and
-     * shows its own loading screen until it finishes."* The alternative is a server whose
-     * match start is gated on the slowest machine anybody happens to be using, which on
-     * integrated graphics is a real and unbounded number.
-     */
-    for (const id of missing) this.timedOut.add(id);
-    log.warn(
-      `match ${this.id}: ready timeout after ${Math.round(waitedMs)}ms — ` +
-        `starting without ${missing.length} client(s): ${missing.join(', ')}.`,
-    );
-    return { settled: true, timedOut: missing };
+  /** The match opened without this client: it is still loading in the arena. */
+  noteLate(playerId: number): void {
+    this.late.add(playerId);
+    this.timedOut.add(playerId);
+  }
+
+  /** A late client has been moved in. */
+  noteMovedIn(playerId: number): void {
+    this.late.delete(playerId);
+  }
+
+  /** Whether this client is one the match opened without, and has yet to be moved in. */
+  isLate(playerId: number): boolean {
+    return this.late.has(playerId);
   }
 
   /** How many readiness timeouts this match fired. Reported by §7's migration log. */
@@ -403,6 +416,7 @@ export class LiveMatch extends MatchInstance {
   override dispose(): void {
     this.ready.clear();
     this.timedOut.clear();
+    this.late.clear();
     this.summary = null;
     for (const ledger of this.ledgers.values()) ledger.dispose();
     this.ledgers.clear();

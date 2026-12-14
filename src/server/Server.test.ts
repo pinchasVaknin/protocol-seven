@@ -128,6 +128,7 @@ function config(overrides: Record<string, string> = {}): ServerConfig {
     MATCH_ROUND_SECONDS: '1',
     SUMMARY_HOLD_SECONDS: '1',
     READY_TIMEOUT_MS: '500',
+    OPENING_HOLD_MS: '0',
     METRICS_SECONDS: '0',
     ...overrides,
   });
@@ -450,6 +451,24 @@ describe('Server', () => {
       expect(s.liveMatch?.playerCount).toBe(1);
       expect(s.instances[0]?.playerCount).toBe(0);
       expect(kinds(link)).toContain('migrate');
+    });
+
+    it('opens without a client still loading, and moves them in once they are ready', async () => {
+      const s = server();
+      const ticker = new Ticker(s);
+      const quick = connect(s, 'ALPHA');
+      const slow = connect(s, 'BRAVO');
+      const matchId = await reachAllocation(s, ticker, quick);
+
+      await reachRunning(s, ticker, [quick], matchId);
+      expect(s.liveMatch?.playerCount).toBe(1);
+      expect(s.instances[0]?.playerCount).toBe(1);
+      expect(kinds(slow)).not.toContain('migrate');
+
+      slow.inbox.push(frame((w) => writeReady(w, matchId)));
+      await ticker.until(200, () => s.liveMatch?.playerCount === 2);
+      expect(s.instances[0]?.playerCount).toBe(0);
+      expect(kinds(slow)).toContain('migrate');
     });
 
     it('sends the summary once, prepares the arena with it, then takes everybody home', async () => {

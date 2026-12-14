@@ -117,6 +117,7 @@ function emitBootMetric(cfg: ServerConfig, hazards: readonly string[]): void {
     snapshotHz: cfg.snapshotHz,
     interpMs: cfg.interpolationDelayMs,
     readyTimeoutMs: cfg.readyTimeoutMs,
+    openingHoldMs: cfg.openingHoldMs,
     summaryHoldSeconds: cfg.summaryHoldSeconds,
     faultInjection: cfg.faultInjection,
     tls: cfg.tlsCertPath !== undefined,

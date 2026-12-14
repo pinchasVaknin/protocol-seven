@@ -174,51 +174,46 @@ describe('LiveMatch', () => {
   });
 
   describe('the readiness window', () => {
-    it('settles at once when everybody expected has reported', () => {
-      const match = new LiveMatch(options());
+    const HOLD_MS = 2_000;
+
+    it('never opens before the hold, however ready everybody is', () => {
+      const match = new LiveMatch(options({ openingHoldMs: HOLD_MS }));
       match.noteReady(1);
-      match.noteReady(2);
-      expect(match.readinessSettled([1, 2])).toEqual({ settled: true, timedOut: [] });
-      expect(match.timeoutCount).toBe(0);
+      now += HOLD_MS - 1;
+      expect(match.openingDue([1])).toBe(false);
+      now += 1;
+      expect(match.openingDue([1])).toBe(true);
       match.dispose();
     });
 
-    it('settles for an empty expected set', () => {
-      const match = new LiveMatch(options());
-      expect(match.readinessSettled([])).toEqual({ settled: true, timedOut: [] });
+    it('opens after the hold without waiting for whoever is slow', () => {
+      const match = new LiveMatch(options({ openingHoldMs: HOLD_MS }));
+      match.noteReady(1);
+      now += HOLD_MS;
+      expect(match.openingDue([1, 2])).toBe(true);
       match.dispose();
     });
 
-    it('waits while a client is missing and the timeout has not expired', () => {
-      const match = new LiveMatch(options());
-      match.noteReady(1);
+    it('waits while nobody at all is ready, but not past the timeout', () => {
+      const match = new LiveMatch(options({ openingHoldMs: HOLD_MS }));
       now += READY_TIMEOUT_MS - 1;
-      expect(match.readinessSettled([1, 2])).toEqual({ settled: false, timedOut: [] });
-      expect(match.timeoutCount).toBe(0);
+      expect(match.openingDue([1, 2])).toBe(false);
+      now += 1;
+      expect(match.openingDue([1, 2])).toBe(true);
       match.dispose();
     });
 
-    it('starts without a slow client once the timeout expires', () => {
-      // §4.18: a client that has not reported ready is migrated anyway and shows its own
-      // loading screen. The alternative is a start gated on the slowest machine in the match.
+    it('remembers a late client until it is moved in', () => {
       const match = new LiveMatch(options());
-      match.noteReady(1);
-      now += READY_TIMEOUT_MS;
-      expect(match.readinessSettled([1, 2, 3])).toEqual({ settled: true, timedOut: [2, 3] });
-      expect(match.timeoutCount).toBe(2);
-      match.dispose();
-    });
-
-    it('counts a report that arrives after the timeout fired', () => {
-      // The readiness set is consulted after the timeout, so a late client stops being counted
-      // as timed out rather than being remembered as one for the migration log.
-      const match = new LiveMatch(options());
-      now += READY_TIMEOUT_MS;
-      match.readinessSettled([1, 2]);
-      expect(match.timeoutCount).toBe(2);
-
-      match.noteReady(1);
+      match.noteLate(2);
+      expect(match.isLate(2)).toBe(true);
       expect(match.timeoutCount).toBe(1);
+
+      match.noteReady(2);
+      expect(match.timeoutCount).toBe(0);
+      expect(match.isLate(2)).toBe(true);
+      match.noteMovedIn(2);
+      expect(match.isLate(2)).toBe(false);
       match.dispose();
     });
 
@@ -226,8 +221,8 @@ describe('LiveMatch', () => {
       const match = new LiveMatch(options());
       match.noteReady(1);
       match.noteReady(1);
-      match.noteReady(1);
-      expect(match.readinessSettled([1])).toEqual({ settled: true, timedOut: [] });
+      expect(match.isReady(1)).toBe(true);
+      expect(match.openingDue([1])).toBe(true);
       match.dispose();
     });
   });
@@ -682,7 +677,7 @@ describe('LiveMatch', () => {
 
       match.dispose();
       expect(match.timeoutCount).toBe(0);
-      expect(match.readinessSettled([1])).toEqual({ settled: false, timedOut: [] });
+      expect(match.isReady(1)).toBe(false);
     });
   });
 });

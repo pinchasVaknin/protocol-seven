@@ -191,6 +191,34 @@ describe('importBuilderMap', () => {
     expect(r.def.props.map((p) => p.shape)).toEqual(['ammoCrate']);
   });
 
+  /**
+   * Search & Destroy's attackers play from the Bravo end in every round, so that end's bomb
+   * spawn is the only one the game has a use for. Without one the mode works a point out from
+   * spawn zones, which after the side swap is the defenders' end.
+   */
+  it('reads the bomb spawn of the attacking end, and of no other', () => {
+    const map = fixture();
+    (map['objects'] as Record<string, unknown>[]).push(
+      object('bomb_spawn', [-18, 0, 0], { team: 'A' }),
+      object('bomb_spawn', [18, 5, 2], { team: 'B' }),
+    );
+    const r = importBuilderMap(map, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.objectives.filter((o) => o.kind === 'bombspawn')).toEqual([
+      { id: 'snd_bomb', kind: 'bombspawn', label: 'X', position: { x: 18, y: 5, z: 2 }, radius: 1 },
+    ]);
+    expect(r.report.warnings.join(' ')).not.toContain('bomb');
+  });
+
+  it('says so when a map places bomb spawns and none is for the attacking end', () => {
+    const map = fixture();
+    (map['objects'] as Record<string, unknown>[]).push(object('bomb_spawn', [-18, 0, 0], { team: 'A' }));
+    const r = importBuilderMap(map, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    expect(r.def.objectives.some((o) => o.kind === 'bombspawn')).toBe(false);
+    expect(r.report.warnings.join(' ')).toContain('no Bravo bomb spawn');
+  });
+
   it('puts the capture circle on the ground and lifts only the flag', () => {
     const map = fixture();
     (map['objects'] as Record<string, unknown>[]).push(object('flag', [0, 4.5, 0], { radius: 7.5, label: 'C', groundY: 0.2 }));

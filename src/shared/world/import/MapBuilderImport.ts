@@ -457,6 +457,8 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
   const skippedKinds = new Map<string, number>();
   let noFile = 0;
   const supply: SupplyPointDef[] = [];
+  let bombSpawns = 0;
+  let attackersBomb: Vec3Lit | null = null;
 
   raw.forEach((o: unknown, i) => {
     if (!isObject(o)) return;
@@ -509,6 +511,14 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
         out.objectives.push(def);
         return;
       }
+      case 'bomb_spawn': {
+        // Search & Destroy's attackers play from the Bravo end in every round: the sides swap
+        // ends and the role together (`SearchAndDestroy.resetRound`). So one point is all the
+        // game can use, and a spawn drawn for the other end is never reached.
+        bombSpawns++;
+        if (o['team'] === 'B') attackersBomb ??= { x: position.x, y: num(o['groundY']) ?? position.y, z: position.z };
+        return;
+      }
       case 'supply_point':
         addSupplyPoint(out.props, supply, `supply_${supply.length + 1}`, position.x, position.y, position.z, yaw, radius ?? 2.5);
         return;
@@ -518,6 +528,11 @@ function readObjects(raw: unknown, warnings: string[], errors: string[]): Object
   });
 
   out.supply = supply;
+  if (attackersBomb !== null) {
+    out.objectives.push({ id: 'snd_bomb', kind: 'bombspawn', position: attackersBomb, radius: 1, label: 'X' });
+  } else if (bombSpawns > 0) {
+    warnings.push('There is no Bravo bomb spawn, so Search & Destroy works out where the bomb starts.');
+  }
   if (noFile > 0) warnings.push(`${noFile} models have no file (they were made in the studio, not loaded) and were left out.`);
   for (const [kind, n] of skippedKinds) warnings.push(`${n} objects of type "${kind}" are studio placeholders and were left out.`);
   const ids = out.objectives.map((o) => o.id);

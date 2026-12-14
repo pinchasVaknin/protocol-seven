@@ -28,7 +28,8 @@ import {
  *
  * ## What becomes what
  *
- * - `brushes` are the studio's boxes and map one to one.
+ * - `brushes` are the studio's boxes and map one to one. An invisible wall (`playerOnly`) is a
+ *   `hidden`, `seeThrough` brush: it stops a walker and is nothing to anything else.
  * - `hitboxes` carry the collision of every model. Each is already a set of oriented boxes
  *   (`boxes[]`, never a cylinder), and each box becomes a `hidden` brush: it stops a player and
  *   is not drawn. Boxes that are identical to one already taken are dropped.
@@ -359,6 +360,12 @@ function readBrushes(raw: unknown, material: MaterialLookup, errors: string[]): 
     if (layer !== null && layer > 0) brush.layer = Math.min(8, Math.round(layer));
     const uv = num(b['uvScale']);
     if (uv !== null && uv > 0) brush.uvScale = uv;
+    // The studio's invisible wall: not drawn, and only a walker feels it.
+    if (b['playerOnly'] === true) {
+      brush.hidden = true;
+      brush.seeThrough = true;
+      brush.shadows = false;
+    }
     out.push(brush);
   });
   return out;

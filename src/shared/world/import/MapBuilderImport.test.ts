@@ -112,6 +112,19 @@ describe('importBuilderMap', () => {
     expect(hidden.find((b) => b.seeThrough === true)?.position.x).toBe(9);
   });
 
+  it('turns an invisible wall into a box that is not drawn and stops a walker only', () => {
+    const raw = fixture();
+    (raw['brushes'] as Record<string, unknown>[]).push({
+      name: 'edge', position: { x: 7, y: 2, z: -7 }, size: { x: 4, y: 4, z: 0.3 }, rotationY: 0, material: 'concrete', playerOnly: true,
+    });
+    const r = importBuilderMap(raw, OPTIONS);
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const wall = r.def.brushes.find((b) => b.position.x === 7 && b.position.z === -7);
+    expect(wall).toMatchObject({ hidden: true, seeThrough: true, shadows: false });
+    expect(wall?.solid).toBeUndefined();
+    expect(r.def.brushes.filter((b) => b.seeThrough === true)).toHaveLength(1);
+  });
+
   it("takes the Latin display name over the name the author typed", () => {
     const raw = fixture();
     raw['mapName'] = 'מפה 1';

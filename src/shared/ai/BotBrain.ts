@@ -587,6 +587,15 @@ export class BotBrain {
       this.pathFailures++;
       return;
     }
+    // Standing in the goal's own cell is arriving, and there is no route to ask for. The one a
+    // search would hand back is this cell, retired on the next tick and asked for again at
+    // every decision for as long as the goal was held. A patrol keeps its goal and rotates it.
+    if (startCell === goalCell) {
+      this.deps.pathfinder.cancel(bot);
+      bot.path.clear();
+      if (this.goal !== 'PATROL') this.setGoalNone();
+      return;
+    }
     this.replans++;
     this.deps.pathfinder.request(bot, startCell, goalCell);
   }

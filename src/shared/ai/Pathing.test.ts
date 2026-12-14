@@ -271,7 +271,12 @@ describe('a search that cannot succeed', () => {
     const here = nav.index(3, 3);
     pf.request(bot, here, here);
     drain(pf);
-    expect(bot.calls.length).toBe(1);
+    expect(bot.calls).toEqual([true]);
+    expect([pf.searchesCompleted, pf.searchesFailed]).toEqual([1, 0]);
+    // One waypoint, on the cell itself, which the follower retires as soon as it looks.
+    expect(bot.path.count).toBe(1);
+    expect([bot.path.x[0], bot.path.z[0]]).toEqual([nav.pointX(here), nav.pointZ(here)]);
+    expect(bot.path.goalIndex).toBe(here);
   });
 });
 

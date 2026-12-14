@@ -1100,6 +1100,34 @@ describe('asking for a route', () => {
     expect(bot.brain.replans).toBe(0);
   });
 
+  it('treats a goal in the cell it stands in as reached, and asks for no route', () => {
+    const r = rig();
+    const { bot } = r;
+    engaged(r, 10);
+    remembers(bot, 10, 2.0, 0.9);
+    bot.brain.decide(bot);
+    expect(bot.brain.goal).toBe('PUSH');
+    layPath(bot, [[AT.x + 4, AT.y, AT.z]]);
+    [bot.brain.goalX, bot.brain.goalY, bot.brain.goalZ] = [bot.px, bot.py, bot.pz];
+    bot.brain.requestPath(bot);
+    expect(bot.brain.goal).toBe('NONE');
+    expect(bot.path.count).toBe(0);
+    expect(r.brain.pathfinder.pending).toBe(0);
+    expect([bot.brain.replans, bot.brain.pathFailures]).toEqual([0, 0]);
+  });
+
+  it('keeps a patrol goal it has reached, and withdraws the route it was still waiting for', () => {
+    const r = rig();
+    const { bot } = r;
+    bot.brain.decide(bot);
+    bot.brain.requestPath(bot);
+    expect(r.brain.pathfinder.pending).toBe(1);
+    [bot.brain.goalX, bot.brain.goalY, bot.brain.goalZ] = [bot.px, bot.py, bot.pz];
+    bot.brain.requestPath(bot);
+    expect(bot.brain.goal).toBe('PATROL');
+    expect(r.brain.pathfinder.pending).toBe(0);
+  });
+
   it('counts a failure and keeps a patrol goal to rotate it', () => {
     const { bot } = rig();
     bot.brain.decide(bot);

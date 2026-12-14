@@ -340,7 +340,9 @@ export class Pathfinder {
 
     while (budget > 0) {
       if (this.state !== SearchState.Running && !this.beginNext()) break;
-      const spent = this.expand(budget);
+      // A search whose start is its goal is found before it begins. Expanding it would meet an
+      // empty heap and call it failed.
+      const spent = this.state === SearchState.Running ? this.expand(budget) : 0;
       budget -= spent;
       this.nodesThisTick += spent;
       if (this.state === SearchState.Running) break;

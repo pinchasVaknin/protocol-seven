@@ -180,6 +180,82 @@ describe('walking and jumping', () => {
   });
 });
 
+/**
+ * A rise the body can walk up is walked up from wherever it is met. The step-up used to need
+ * the move to lose more than half of itself, which only a near head-on approach does: a
+ * doorstep met at 45°, sideways or backwards was a wall.
+ */
+describe('stepping up from any direction', () => {
+  const DEG = Math.PI / 180;
+  const HEIGHTS = [0.2, 0.35, 0.5];
+  /** A platform `height` tall whose face is the plane z = -2, met by walking toward -z. */
+  const ledge = (height: number) =>
+    rig((set) => set.add({ x: 0, y: height / 2, z: -52 }, { x: 200, y: height, z: 100 }, 0, 0, 0, 'concrete'));
+
+  /** Heights the body failed to get onto, holding these keys at this yaw. */
+  const stuck = (buttons: number, moveZ: number, moveX: number, yaw: number): number[] =>
+    HEIGHTS.filter((height) => {
+      const r = ledge(height);
+      r.settle();
+      r.hold(240, buttons, moveZ, moveX, yaw);
+      return !(r.sim.z < -2.3 && Math.abs(r.sim.y - height) < 0.01);
+    });
+
+  it.each([0, 30, 45, 60, 75, -45, -75])('climbs walking at %d degrees off head-on', (deg) => {
+    expect(stuck(0, 1, 0, deg * DEG)).toEqual([]);
+  });
+
+  it.each([0, 30, 45, 60])('climbs sprinting at %d degrees off head-on', (deg) => {
+    expect(stuck(Btn.Sprint, 1, 0, deg * DEG)).toEqual([]);
+  });
+
+  it('climbs strafing, straight and diagonally', () => {
+    expect(stuck(0, 0, 1, 90 * DEG)).toEqual([]);
+    expect(stuck(0, 0, -1, -90 * DEG)).toEqual([]);
+    expect(stuck(0, 1, 1, 90 * DEG)).toEqual([]);
+  });
+
+  it('climbs backwards, straight and at an angle', () => {
+    expect(stuck(0, -1, 0, 180 * DEG)).toEqual([]);
+    expect(stuck(0, -1, 0, 135 * DEG)).toEqual([]);
+  });
+
+  it('turns into a raised doorway it is sliding past', () => {
+    const r = rig((set) => {
+      set.add({ x: 0, y: 0.175, z: -5 }, { x: 20, y: 0.35, z: 10 }, 0, 0, 0, 'concrete');
+      set.add({ x: -5.65, y: 1.5, z: -0.15 }, { x: 10, y: 3, z: 0.3 }, 0, 0, 0, 'concrete');
+      set.add({ x: 5.65, y: 1.5, z: -0.15 }, { x: 10, y: 3, z: 0.3 }, 0, 0, 0, 'concrete');
+    });
+    r.player.spawn(3, 0.2, 0.6, 90 * DEG);
+    r.hold(10, 0, 0, 0, 90 * DEG);
+    r.hold(90, 0, 1, 1, 90 * DEG);
+    expect(r.sim.z).toBeLessThan(-0.8);
+    expect(r.sim.y).toBeCloseTo(0.35, 2);
+  });
+
+  it('does not climb a ledge it is only walking beside', () => {
+    const r = ledge(0.35);
+    r.player.spawn(0, 0.2, -1.64, 90 * DEG);
+    r.hold(120, 0, 1, 0, 90 * DEG);
+    expect(r.sim.y).toBeCloseTo(0, 2);
+    expect(r.sim.z).toBeCloseTo(-1.64, 2);
+  });
+
+  it.each([0, 30, 60])('neither climbs a wall nor gains speed on it at %d degrees', (deg) => {
+    const r = ledge(0.8);
+    r.settle();
+    let fastest = 0;
+    for (let tick = 0; tick < 120; tick++) {
+      const x = r.sim.x;
+      const z = r.sim.z;
+      r.step(0, 1, 0, deg * DEG);
+      fastest = Math.max(fastest, Math.hypot(r.sim.x - x, r.sim.z - z) * 60);
+    }
+    expect(r.sim.y).toBeCloseTo(0, 2);
+    expect(fastest).toBeLessThan(CFG.walkSpeed + 0.01);
+  });
+});
+
 describe('crouching', () => {
   it('shrinks the capsule, drops the cap, and damps the eye down', () => {
     const r = rig();
@@ -476,14 +552,14 @@ describe('four hundred ticks of a fixed script', () => {
       hash = (hash * 31 + Math.round((r.sim.x + r.sim.y * 7 + r.sim.z * 13) * 1e6)) | 0;
     }
 
-    expect(hash).toBe(-540812349);
+    expect(hash).toBe(589101843);
 
     const state = makePlayerSimState();
     savePlayerSim(r.sim, state);
     expect(state).toEqual({
-      x: -28.615616073912438,
+      x: -28.545954068594508,
       y: 8.933825901280557e-17,
-      z: -27.069946062692186,
+      z: -27.032123878734854,
       vx: -4.201701462169635,
       vy: 0,
       vz: 1.8723527506326207,
@@ -531,7 +607,7 @@ describe('four hundred ticks of a fixed script', () => {
       onLadder: false,
       prevButtons: 20,
       tick: 409,
-      bobPhase: 0.9936193069844164,
+      bobPhase: 1.2447355817180763,
       distanceSinceStep: 0.07666666666666665,
       landImpact: 5.551923393114619,
       justLanded: false,

@@ -230,7 +230,7 @@ describe('integrating one tick of motion', () => {
     }
     // Up onto the tread and away along it.
     expect(sim.y).toBe(0.3000000119209289);
-    expect(sim.x).toBe(4.841101997980008);
+    expect(sim.x).toBe(4.811808400687772);
     expect(sim.grounded).toBe(true);
     // **Once per obstacle, not once per tick.** The round-3 regression was this firing every
     // tick for as long as forward was held, which is where the 20 m/s came from.

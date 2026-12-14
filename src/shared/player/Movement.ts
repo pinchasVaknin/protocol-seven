@@ -55,8 +55,19 @@ const MIN_STEP_RISE = 0.04;
  * ```
  *
  * A step stops you; a wall and a ramp shave you. 0.5 sits in the gap with room either side.
+ *
+ * It only speaks for a step met near head-on: at an angle the body keeps sliding along the
+ * face and loses less than half. Those are `tryStepUp`'s second attempt, taken per contact.
  */
 const STEP_BLOCKED_FRACTION = 0.5;
+
+/**
+ * Speed toward an obstacle's face below which the body is walking beside it, not at it, m/s.
+ *
+ * Zero in exact arithmetic for a command parallel to the face; this is the room for the
+ * de-penetration residue. Anything that steers into the face at all clears it.
+ */
+const STEP_INTO_SPEED = 0.02;
 
 /**
  * Contact capture for the collision visualiser. Off by default and costing one
@@ -369,46 +380,87 @@ function tryStepUp(
   const dx = sim.vx * DT;
   const dz = sim.vz * DT;
   const desired = Math.hypot(dx, dz);
-  const stepBlocked = desired > 1e-4 && achieved < desired * STEP_BLOCKED_FRACTION;
-  if (!stepBlocked || !sim.wasGrounded || cfg.stepHeight <= 0) return false;
+  if (!sim.blockedHorizontally || !sim.wasGrounded || cfg.stepHeight <= 0 || desired <= 1e-4) {
+    return false;
+  }
 
   const r = cfg.capsuleRadius;
   const h = sim.capsuleHeight;
   const startX = sim.x;
   const startY = sim.y;
   const startZ = sim.z;
+  const reach = r + cfg.collisionSkin;
 
   world.moveCapsule(startX, startY, startZ, 0, cfg.stepHeight, 0, r, h, stepRise);
   const rise = stepRise.y - startY;
   if (rise <= MIN_STEP_RISE) return false;
 
-  // Scale the commanded delta up to at least a radius, keeping its direction.
-  const probeScale = desired > 1e-6 ? Math.max(1, (r + cfg.collisionSkin) / desired) : 0;
-  world.moveCapsule(stepRise.x, stepRise.y, stepRise.z, dx * probeScale, 0, dz * probeScale, r, h, stepForward);
-  const probedDistance = Math.hypot(stepForward.x - startX, stepForward.z - startZ);
-  if (probedDistance <= achieved + 0.005) return false;
-
-  world.moveCapsule(stepForward.x, stepForward.y, stepForward.z, 0, -(rise + 0.02), 0, r, h, stepDrop);
-  const steppedDistance = Math.hypot(stepDrop.x - startX, stepDrop.z - startZ);
-  const climbed = stepDrop.y - startY;
-  // Accept only if we came back down onto walkable ground *higher than we left*, and
-  // the landing is further along than simply walking into the thing was. Landing at the
-  // same height means there was nothing to climb: the probe found the floor it started
-  // on, and taking its distance is the speed exploit.
-  if (!stepDrop.grounded || climbed <= MIN_STEP_RISE || steppedDistance <= achieved + 0.005) {
-    return false;
+  // Met near head-on: probe on along the way the body was going.
+  if (achieved < desired * STEP_BLOCKED_FRACTION) {
+    // Scale the commanded delta up to at least a radius, keeping its direction.
+    const probeScale = Math.max(1, reach / desired);
+    if (probeStep(cfg, world, startY, rise, h, dx * probeScale, dz * probeScale)) {
+      const stepped = Math.hypot(stepDrop.x - startX, stepDrop.z - startZ);
+      // The landing has to be further along than simply walking into the thing was.
+      if (stepped > achieved + 0.005) return tookStep(sim);
+    }
   }
 
+  // Met at an angle, sideways or backing into it: probe straight at each face being pushed.
+  for (let i = 0; i < moveOut.contactCount; i++) {
+    const i3 = i * 3;
+    const ny = moveOut.normals[i3 + 1] ?? 0;
+    // Ground the body can walk is not a step, and neither is a ceiling.
+    if (ny >= world.groundNormalMin || ny < -0.1) continue;
+    const nx = moveOut.normals[i3] ?? 0;
+    const nz = moveOut.normals[i3 + 2] ?? 0;
+    const flat = Math.hypot(nx, nz);
+    if (flat < 1e-3) continue;
+    const ix = -nx / flat;
+    const iz = -nz / flat;
+    const into = dx * ix + dz * iz;
+    if (into <= STEP_INTO_SPEED * DT) continue;
+
+    // Onto the tread by a radius, keeping whatever of the move runs along the face.
+    const extra = Math.max(0, reach - into);
+    if (!probeStep(cfg, world, startY, rise, h, dx + ix * extra, dz + iz * extra)) continue;
+    const gained = (stepDrop.x - startX) * ix + (stepDrop.z - startZ) * iz;
+    const walked = (moveOut.x - startX) * ix + (moveOut.z - startZ) * iz;
+    if (gained > walked + 0.005) return tookStep(sim);
+  }
+  return false;
+}
+
+/**
+ * Advance from the risen position by (`dx`, `dz`) and come down, into `stepForward` and
+ * `stepDrop`. True when that lands on walkable ground higher than the body started: landing
+ * at the same height means there was nothing to climb, the probe found the floor it left,
+ * and taking its distance is the speed exploit.
+ */
+function probeStep(
+  cfg: MovementConfig,
+  world: CollisionWorld,
+  startY: number,
+  rise: number,
+  height: number,
+  dx: number,
+  dz: number,
+): boolean {
+  const r = cfg.capsuleRadius;
+  world.moveCapsule(stepRise.x, stepRise.y, stepRise.z, dx, 0, dz, r, height, stepForward);
+  world.moveCapsule(stepForward.x, stepForward.y, stepForward.z, 0, -(rise + 0.02), 0, r, height, stepDrop);
+  return stepDrop.grounded && stepDrop.y - startY > MIN_STEP_RISE;
+}
+
+/**
+ * Nothing in here touches the velocity, and that is the point (BACKLOG #9, settled
+ * 2026-11-22). The step-up decides *where* the body goes, not how fast: the velocity the
+ * blocked move left is the velocity the stepped move carries, and the projection that
+ * follows sees `blockedHorizontally` cleared here.
+ */
+function tookStep(sim: PlayerSim): boolean {
   sim.steppedUp = true;
   sim.blockedHorizontally = false;
-  // Nothing in here touches the velocity, and that is the point (BACKLOG #9, settled
-  // 2026-11-22). This used to capture `sim.vx` / `sim.vz` at the top and write the same two
-  // values back here, under a comment about restoring the velocity the blocked move would have
-  // killed — but the three `moveCapsule` probes above write into module scratch vectors and
-  // nothing between the capture and the restore read the velocity, let alone wrote it. The
-  // step-up decides *where* the body goes, not how fast: the velocity the blocked move left is
-  // the velocity the stepped move carries, and the projection that follows sees
-  // `blockedHorizontally` cleared one line above.
   return true;
 }
 

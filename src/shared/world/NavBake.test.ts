@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { navBakeOptionsFor } from '../ai/BotDirector';
 import { installClock } from '../core/Clock';
 import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
+import { ColliderSet } from './ColliderSet';
+import { CollisionWorld } from './CollisionWorld';
 import { loadMapCollision } from './MapLoader';
 import { bakeNavmesh, samplePatrolCells } from './NavBake';
 import type { NavGrid } from './NavGrid';
@@ -155,11 +157,13 @@ describe('baking the navmesh on Depot', () => {
     expect(nav.stats.cells).toBe(53760);
     expect(nav.stats.walkable).toBe(13616);
     expect(nav.stats.pruned).toBe(3876);
-    expect(nav.stats.links).toBe(101016);
+    // Two fewer than before the edge check: one step off a 2.65 m ledge at each end of the map,
+    // straight into the side of a container that overhangs the floor it led to.
+    expect(nav.stats.links).toBe(101014);
     expect(nav.stats.stacked).toBe(430);
     expect(nav.stats.climbLinks).toBe(98);
     expect(fingerprint(nav)).toEqual({
-      links: 12544359,
+      links: 12544344,
       climb: 957,
       linkLayer: 7632205,
       height: 27915.434393167496,
@@ -211,5 +215,51 @@ describe('baking the navmesh on Depot', () => {
     // 7 m at 0.5 m cells is a stride of 14, so a coarser spacing can only take fewer points.
     expect(samplePatrolCells(nav, 14).length).toBeLessThan(samplePatrolCells(nav, 7).length);
     expect(samplePatrolCells(nav, 0).length).toBeGreaterThan(samplePatrolCells(nav, 7).length);
+  });
+});
+
+/** A two metre platform on a floor, with or without a thin rail standing along its east edge. */
+function platform(rail: boolean): NavGrid {
+  const bounds = { min: { x: 0, y: -2, z: 0 }, max: { x: 12, y: 6, z: 12 } };
+  const set = new ColliderSet(3);
+  set.add({ x: 6, y: -0.5, z: 6 }, { x: 24, y: 1, z: 24 }, 0, 0, 0, 'floor');
+  set.add({ x: 6, y: 1, z: 6 }, { x: 4, y: 2, z: 4 }, 0, 0, 0, 'concrete');
+  if (rail) set.add({ x: 8, y: 2.5, z: 6 }, { x: 0.06, y: 1, z: 4 }, 0, 0, 0, 'wood');
+
+  const map1Like = { ...DEPOT_MAP, navBody: true, navLayers: 2 };
+  return bakeNavmesh(new CollisionWorld(set, bounds, 4), bounds, {
+    ...navBakeOptionsFor(map1Like, DEFAULT_MOVEMENT_CONFIG),
+    // Both levels are seeded: the way down is one-way, so the top is not reached from below.
+    seeds: [{ x: 2, y: 0, z: 2 }, { x: 6, y: 2, z: 6 }],
+  });
+}
+
+/** Links that step off the platform to the floor, past its east edge and past its west one. */
+function dropsOff(nav: NavGrid): { east: number; west: number } {
+  let east = 0;
+  let west = 0;
+  for (let node = 0; node < nav.cellCount; node++) {
+    if (nav.walkable[node] !== 1 || nav.heightAt(node) < 1) continue;
+    for (let d = 0; d < 4; d++) {
+      const to = nav.neighbour(node, d);
+      if (to < 0 || nav.heightAt(to) > 1) continue;
+      if (nav.pointX(to) > 8) east++;
+      if (nav.pointX(to) < 4) west++;
+    }
+  }
+  return { east, west };
+}
+
+describe('stepping off a ledge', () => {
+  it('is a link over an open edge', () => {
+    const drops = dropsOff(platform(false));
+    expect(drops.east).toBeGreaterThan(0);
+    expect(drops.west).toBe(drops.east);
+  });
+
+  it('is not a link where a rail stands along the edge, and still is on the open side', () => {
+    const drops = dropsOff(platform(true));
+    expect(drops.east).toBe(0);
+    expect(drops.west).toBeGreaterThan(0);
   });
 });

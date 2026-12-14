@@ -119,9 +119,9 @@ describe('the navmesh grid', () => {
 
   it('breaks a ring tie by height, weighted so a wrong layer loses to a farther cell', () => {
     const grid = fixture();
-    // Standing in the hole at deck height. Ring 1 offers only floor cells; ring 1 still wins,
-    // because the search returns the moment a ring finds anything at all.
-    expect(grid.nearestCell(0.5, 4, 0.5)).toBe(1);
+    // Standing in the hole at deck height. Ring 1 offers only floor four metres below, so the
+    // search goes on to the deck in ring 2.
+    expect(grid.nearestCell(0.5, 4, 0.5)).toBe(26);
     // Punch out the column beside the deck so the query has to search, then ask from deck
     // height. dy is weighted by four, so the deck one cell away beats the floor in the very
     // next cell — which is what keeps a bot on a catwalk from being snapped off it.
@@ -129,6 +129,17 @@ describe('the navmesh grid', () => {
     expect(grid.nearestCell(1.9, 4, 2.5)).toBe(26);
     // The same position at floor height resolves to the floor under the deck instead.
     expect(grid.nearestCell(1.9, 0, 2.5)).toBe(10);
+  });
+
+  it('answers with a surface out of reach only when none in range is level with it', () => {
+    const grid = fixture();
+    // One ring of search does not get as far as the deck, so the floor is all there is.
+    expect(grid.nearestCell(0.5, 4, 0.5, 1)).toBe(1);
+    // Well above every surface on the grid: a body in mid-fall is still answered.
+    expect(grid.nearestCell(0.5, 10, 0.5)).toBe(1);
+    // Its own column counts for nothing when what is in it is a storey away.
+    grid.walkable[grid.node(2, 2, 0)] = 0;
+    expect(grid.nearestCell(2.5, 0, 2.5)).toBe(6);
   });
 
   it('links a neighbour only where movement could cross the height difference', () => {

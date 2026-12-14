@@ -402,7 +402,7 @@ function linkGrid(grid: NavGrid, opts: NavBakeOptions, world: CollisionWorld): v
   for (let node = 0; node < n; node++) {
     if (grid.walkable[node] !== 1) continue;
     const h = grid.height[node] ?? 0;
-    linkStraightNeighbours(grid, opts, node, h);
+    linkStraightNeighbours(grid, opts, world, node, h);
     linkDiagonalNeighbours(grid, opts, world, node, h);
   }
 }
@@ -411,7 +411,13 @@ function linkGrid(grid: NavGrid, opts: NavBakeOptions, world: CollisionWorld): v
  * The four straight neighbours of one node: a walk where movement can cross the height
  * difference, else a mantle, else a step off the edge. Writes this node's `links` and `climb`.
  */
-function linkStraightNeighbours(grid: NavGrid, opts: NavBakeOptions, node: number, h: number): void {
+function linkStraightNeighbours(
+  grid: NavGrid,
+  opts: NavBakeOptions,
+  world: CollisionWorld,
+  node: number,
+  h: number,
+): void {
   const ix = grid.indexOfX(node);
   const iz = grid.indexOfZ(node);
   let mask = 0;
@@ -437,7 +443,7 @@ function linkStraightNeighbours(grid: NavGrid, opts: NavBakeOptions, node: numbe
     // Stepping off. Not a climb: nothing is pressed, the bot simply walks over the
     // edge — so it is an ordinary link that happens to descend a long way.
     const drop = grid.dropFrom(ix + dir.dx, iz + dir.dz, h, opts.maxDrop, opts.dropHeight);
-    if (drop < 0) continue;
+    if (drop < 0 || !edgeClear(grid, world, opts, node, drop, h)) continue;
     mask |= 1 << d;
     grid.setLinkLayer(node, d, grid.layerOf(drop));
   }
@@ -531,6 +537,28 @@ function cornerClear(
   const x = grid.pointX(node) + dir.dx * half;
   const z = grid.pointZ(node) + dir.dz * half;
   return !blocked(world, x, Math.min(fromH, toH), z, opts);
+}
+
+/**
+ * Can a body get out over the edge between `node` and the lower `drop`, at the height it leaves?
+ *
+ * A step off is walked level and then fallen, so whatever stands in the level part refuses it.
+ * The two cells each fitting a body says nothing about what is between them: beside a stair on
+ * map 1 there is a banister, the cell over it is a drop onto the floor below, and a bot sent
+ * that way pressed against the rail until the round ended.
+ */
+function edgeClear(
+  grid: NavGrid,
+  world: CollisionWorld,
+  opts: NavBakeOptions,
+  node: number,
+  drop: number,
+  h: number,
+): boolean {
+  const x = grid.pointX(drop);
+  const z = grid.pointZ(drop);
+  if (blocked(world, x, h, z, opts)) return false;
+  return !blocked(world, (grid.pointX(node) + x) / 2, h, (grid.pointZ(node) + z) / 2, opts);
 }
 
 /** BFS from the spawn seeds; anything unvisited stops being walkable. */

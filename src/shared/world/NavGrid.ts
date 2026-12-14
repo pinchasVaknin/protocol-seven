@@ -175,6 +175,16 @@ const LAYER_MASK = (1 << LAYER_BITS) - 1;
  * beneath it, and a bot at the bottom of a pit from being snapped to the lip.
  */
 const HEIGHT_WEIGHT = 4;
+
+/**
+ * How far above or below the asked height a surface may be and still be where that position is.
+ *
+ * A metre covers feet on a stair or a slope, whose own cell is under half a metre off, and is
+ * far short of a storey. Without it a body under the head of a flight, in a column with no
+ * floor cell, was answered with the upper floor 3.7 m above it: the path started up there, the
+ * body could not follow it, and the replan asked for the same one.
+ */
+const SNAP_REACH = 1.0;
 //#endregion
 
 // ======================================= CLASS NavGrid ======================================== \\
@@ -406,18 +416,16 @@ export class NavGrid {
    * `y` breaks ties by height, which is what keeps a bot on a catwalk from being snapped to
    * the floor beneath it and a bot at the bottom of a pit from being snapped to the lip.
    *
-   * The search stops at the first ring that offers anything at all. A nearer ring is nearer
-   * in plan by at least a whole cell, and that is the order the rings are walked in.
+   * Surfaces within `SNAP_REACH` of `y` are looked for first, in this column and then ring by
+   * ring. Only when there is none anywhere in range does a surface at any height answer, which
+   * is what a body in mid-fall gets.
+   *
+   * Either search stops at the first ring that offers anything it accepts. A nearer ring is
+   * nearer in plan by at least a whole cell, and that is the order the rings are walked in.
    */
   nearestCell(x: number, y: number, z: number, maxRings = 12): number {
-    const direct = this.cellAtY(x, y, z);
-    if (direct >= 0) return direct;
-
-    for (let ring = 1; ring <= maxRings; ring++) {
-      const best = this.bestInRing(ring, x, y, z);
-      if (best >= 0) return best;
-    }
-    return -1;
+    const level = this.nearestWithin(x, y, z, maxRings, SNAP_REACH);
+    return level >= 0 ? level : this.nearestWithin(x, y, z, maxRings, Infinity);
   }
 
   /**
@@ -552,6 +560,18 @@ export class NavGrid {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  /** `nearestCell`, taking only surfaces within `reach` metres of `y`. */
+  private nearestWithin(x: number, y: number, z: number, maxRings: number, reach: number): number {
+    const direct = this.cellAtY(x, y, z);
+    if (direct >= 0 && Math.abs((this.height[direct] ?? 0) - y) <= reach) return direct;
+
+    for (let ring = 1; ring <= maxRings; ring++) {
+      const best = this.bestInRing(ring, x, y, z, reach);
+      if (best >= 0) return best;
+    }
+    return -1;
+  }
+
   /**
    * The best-scoring walkable node on one ring's perimeter around a world position, or -1.
    *
@@ -560,7 +580,7 @@ export class NavGrid {
    * their two end cells only — which is what the stride is: one along a side, the ring's full
    * width across the middle.
    */
-  private bestInRing(ring: number, x: number, y: number, z: number): number {
+  private bestInRing(ring: number, x: number, y: number, z: number, reach: number): number {
     const cx = this.cellX(x);
     const cz = this.cellZ(z);
     let best = -1;
@@ -571,7 +591,7 @@ export class NavGrid {
         const ix = cx + ox;
         const iz = cz + oz;
         if (!this.inBounds(ix, iz)) continue;
-        const node = this.bestLayerIn(this.index(ix, iz), x, y, z);
+        const node = this.bestLayerIn(this.index(ix, iz), x, y, z, reach);
         if (node < 0) continue;
         const score = this.cellScore(node, x, y, z);
         if (score >= bestScore) continue;
@@ -589,12 +609,12 @@ export class NavGrid {
    * node of every column at once — a minimum is the minimum of its parts — and it keeps the
    * ring walk one loop shallower.
    */
-  private bestLayerIn(column: number, x: number, y: number, z: number): number {
+  private bestLayerIn(column: number, x: number, y: number, z: number, reach: number): number {
     let best = -1;
     let bestScore = Infinity;
     for (let l = 0; l < this.layers; l++) {
       const i = l * this.columnCount + column;
-      if (this.walkable[i] !== 1) continue;
+      if (this.walkable[i] !== 1 || Math.abs((this.height[i] ?? 0) - y) > reach) continue;
       const score = this.cellScore(i, x, y, z);
       if (score >= bestScore) continue;
       bestScore = score;

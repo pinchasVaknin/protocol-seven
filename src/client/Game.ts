@@ -75,7 +75,7 @@ import { CameraRig } from './engine/CameraRig';
 import { ProceduralAudio } from './engine/ProceduralAudio';
 import { ProceduralTextures } from './engine/ProceduralTextures';
 import { Renderer } from './engine/Renderer';
-import { gpuWarmup } from './engine/GpuWarmup';
+import { gpuWarmup, texturesOf } from './engine/GpuWarmup';
 import { parseHarnessOptions } from './debug/BotHarness';
 import type { BotHarness } from './debug/BotHarness';
 import type { DebugSuite } from './debug/DebugSuite';
@@ -177,6 +177,9 @@ const CHARACTER_DECK_SALT = 0x5c1a_9e77;
 const WARM_CAP_SECONDS = 20;
 
 const SOLO_BUILD_BUDGET_MS = 20;
+
+/** Of one launch frame, how long may go on uploading the map's textures. */
+const SOLO_UPLOAD_BUDGET_MS = 20;
 //#endregion
 
 // ========================================= CLASS Game ========================================= \\
@@ -311,6 +314,10 @@ export class Game {
    * networked path and which single-player simply never used.
    */
   private soloLaunchMapId: string | null = null;
+  /** The match is built and compiling behind the pictures, and does not tick yet. */
+  private soloStaged = false;
+  /** The built map's textures still to be uploaded; null until its files are in. */
+  private soloUploads: THREE.Texture[] | null = null;
 
   /** The finished map, from `soloLaunchMapId`'s build, handed to the next world built. */
   private pendingSoloMap: LoadedMap | null = null;
@@ -1538,15 +1545,36 @@ export class Game {
     if (mapId === null) return;
     // The player left while it built. Nothing is adopted and the build is dropped, because a
     // half-built map is real GPU memory rather than a cancelled intention.
-    if (this.state !== 'MENU' && this.state !== 'SUMMARY') {
+    const left = this.soloStaged ? this.state !== 'MATCH' : this.state !== 'MENU' && this.state !== 'SUMMARY';
+    if (left) {
       this.cancelSoloLaunch();
       return;
     }
+    if (!this.soloStaged) this.loadSoloMap(mapId, dt);
+    else this.soloWarmSeconds += Math.max(0, dt);
+    // Drawable is the third piece of work, after the build and the files: the world's shaders.
+    // Without this wait it was two seconds of black after the pictures (the human, 2026-12-14).
+    const ready = this.soloStaged && (gpuWarmup.settled || this.soloWarmSeconds >= WARM_CAP_SECONDS);
+    // Asked, not done. The gallery sees its picture out and puts the round through the target,
+    // so the roll never runs out underneath the cut. The minimum of two pictures -- the map
+    // and the mode are announced here -- is the gallery's to hold as well.
+    if (ready) this.gallery.requestClose();
+    this.gallery.update(dt, ready ? 1 : this.soloReadiness());
+    if (!this.gallery.closed) return;
+
+    this.soloStaged = false;
+    this.soloLaunchMapId = null;
+    this.gallery.hide();
+    // Nothing pressed while the pictures were up carries into the first tick.
+    this.input.clearHeld();
+  }
+
+  /** The launch's first half: the map built and its files in, then the match staged. */
+  private loadSoloMap(mapId: string, dt: number): void {
     const spent = this.buildQueue.pump(SOLO_BUILD_BUDGET_MS);
     if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
 
     if (this.soloMap === null && this.buildQueue.hasReady(mapId)) this.dressSoloMap(mapId);
-    const built = this.soloMap !== null;
     // Ready is both: the geometry built and the files in. The models used to be fetched after
     // the cut, which is why the intro camera flew over a world still arriving -- it did not
     // hide the loading, it showed it (fix plan, the fact behind all of stage 2). The meter
@@ -1559,26 +1587,33 @@ export class Game {
     const warmed =
       (this.launchQueue.complete && sceneryIn(this.soloScenery)) ||
       this.soloWarmSeconds >= WARM_CAP_SECONDS;
-    const ready = built && warmed;
-    // Asked, not done. The gallery finishes the picture it has started and stops at that
-    // seam, so the cut is never inside a fade and the roll never runs out underneath it.
-    // The minimum of two pictures -- the map and the mode are announced here, so a build
-    // that lands in one frame is still looked at -- is the gallery's to hold as well.
-    if (ready) this.gallery.requestClose();
-    this.gallery.update(
-      dt,
-      ready ? 1 : readinessOf(this.buildQueue.progress, this.soloScenery, this.soloSceneryTotal),
-    );
-    if (!this.gallery.closed) return;
+    if (this.soloMap === null || !warmed) return;
+    // A few textures a frame, so the pictures keep moving while they go up.
+    this.soloUploads ??= texturesOf(this.soloMap.root);
+    gpuWarmup.upload(this.soloUploads, SOLO_UPLOAD_BUDGET_MS);
+    if (this.soloUploads.length === 0 || this.soloWarmSeconds >= WARM_CAP_SECONDS) this.stageSoloMatch();
+  }
 
+  /**
+   * Build the match with the pictures still over it. The world is drawn underneath, so its
+   * shaders compile now, and `simulate` holds the clock: the flyover starts when it is seen.
+   */
+  private stageSoloMatch(): void {
     this.pendingSoloMap = this.soloMap;
     this.pendingSoloModels = this.soloModels;
     this.soloMap = null;
     this.soloModels = null;
     this.soloScenery = null;
-    this.soloLaunchMapId = null;
-    this.gallery.hide();
+    this.soloUploads = null;
+    // Set before the transition: entering the match is what reads it.
+    this.soloStaged = true;
     this.transitionTo('MATCH');
+  }
+
+  /** How much of the launch is done. The last tenth is the world being made drawable. */
+  private soloReadiness(): number {
+    if (this.soloStaged) return 0.9;
+    return 0.9 * readinessOf(this.buildQueue.progress, this.soloScenery, this.soloSceneryTotal);
   }
 
   /**
@@ -1609,6 +1644,8 @@ export class Game {
   private cancelSoloLaunch(): void {
     if (this.soloLaunchMapId === null) return;
     this.soloLaunchMapId = null;
+    this.soloStaged = false;
+    this.soloUploads = null;
     this.buildQueue.cancel();
     this.launchQueue.cancel();
     // Taken from the queue early so it could be dressed, which means dropping it is ours to
@@ -1839,6 +1876,8 @@ export class Game {
       this.backdrop.simulate();
       return;
     }
+    // Built but not yet shown: the match's clock starts when the player can see it.
+    if (this.soloStaged) return;
 
     // Input crosses the netcode boundary even in single player: the sim only ever
     // sees command data, which is what keeps the command seam real (S4.2). Which command
@@ -1978,7 +2017,8 @@ export class Game {
    * button on that screen rather than a side effect of a key the browser owns.
    */
   private onPointerLockChange(locked: boolean): void {
-    if (locked) return;
+    // Under the pictures there is no match to pause; the next click takes the cursor back.
+    if (locked || this.soloStaged) return;
     // Esc with the targeting map up is a *cancel*, not a pause — the overlay says so, and a
     // player who backed out of marking a mortar should be back in the fight, not on a menu.
     // The browser has taken the cursor either way; the match stays armed, so the next click
@@ -2008,6 +2048,7 @@ export class Game {
    * `onPointerLockChange` instead, so exactly one of the two fires.
    */
   private onEscape(): void {
+    if (this.soloStaged) return;
     // The Esc stack, from the M5 playtest notes: with the overlay open, Esc closes the
     // overlay and stops. It used to fall straight through to "resume", which meant a
     // player closing a panel was thrown back into a firefight.

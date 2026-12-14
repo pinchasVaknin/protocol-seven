@@ -153,6 +153,33 @@ class GpuWarmup {
     return true;
   }
 
+  /**
+   * Nothing asked for and nothing compiling, so the next frame is drawn. A launch waits for this
+   * before it lifts its pictures off the world. True with no renderer attached: nothing to wait on.
+   */
+  get settled(): boolean {
+    return this.renderer === null || (!this.requested && this.inFlight === null);
+  }
+
+  /**
+   * Upload part of a list from `texturesOf`, taking what it uploads off it, and stop at
+   * `budgetMs`. For a map about to be shown: uploaded all at once, map 1's textures froze the
+   * loading pictures for 1.6 seconds (the human, 2026-12-14).
+   */
+  upload(queue: THREE.Texture[], budgetMs: number): void {
+    const renderer = this.renderer;
+    if (renderer === null) {
+      queue.length = 0;
+      return;
+    }
+    const startedMs = performance.now();
+    do {
+      const next = queue.pop();
+      if (next === undefined) return;
+      renderer.initTexture(next);
+    } while (performance.now() - startedMs < budgetMs);
+  }
+
   /** For the console: how many holds there have been and how long the last one took. */
   report(): { holds: number; lastHoldMs: number; holding: boolean } {
     return { holds: this.holds, lastHoldMs: Math.round(this.lastHoldMs), holding: this.inFlight !== null };
@@ -370,6 +397,11 @@ function proxyFor(mesh: THREE.Mesh, depth: THREE.MeshDepthMaterial): THREE.Mesh 
 
 /** Every texture under `root`, onto the GPU now rather than in the frame that first samples it. */
 function uploadTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D): void {
+  for (const texture of texturesOf(root)) renderer.initTexture(texture);
+}
+
+/** Every texture with a picture that a material under `root` holds, once each. */
+export function texturesOf(root: THREE.Object3D): THREE.Texture[] {
   const seen = new Set<THREE.Texture>();
   root.traverse((node) => {
     const material = (node as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
@@ -378,10 +410,10 @@ function uploadTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D): vo
       for (const value of Object.values(m)) {
         if (value instanceof THREE.Texture && !seen.has(value) && value.image !== undefined && value.image !== null) {
           seen.add(value);
-          renderer.initTexture(value);
         }
       }
     }
   });
+  return [...seen];
 }
 //#endregion

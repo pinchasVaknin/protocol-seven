@@ -4263,7 +4263,6 @@ body.op-locked #viewport {
   margin: -10px 0 0 -21px;
   fill: var(--c-accent);
   filter: drop-shadow(0 0 9px var(--c-accent));
-  transition: left var(--dur-fast) linear;
 }
 
 /* What it has already crossed, so the distance reads as distance and not as a dot. */
@@ -4276,7 +4275,6 @@ body.op-locked #viewport {
   margin-top: -1px;
   background: var(--c-accent);
   opacity: 0.4;
-  transition: width var(--dur-fast) linear;
 }
 
 /* The picture after this one, through the browser early and never on screen. */

@@ -8,8 +8,9 @@
  *
  * ## It cannot lie, and it cannot be a timer
  *
- * The bar under the pictures is the real readiness: the map's build chunks and the bytes of
- * its model files, both counted. `LoadingScreen` already states the rule this inherits -- a
+ * The round under the pictures follows the real readiness: the map's build chunks, its model
+ * files, and then the world itself being built and its shaders compiled behind the pictures.
+ * It reaches the target only when all of that is done, and the hit is the cut. `LoadingScreen` already states the rule this inherits -- a
  * progress bar driven by a `setInterval` is worse than no bar, because it keeps moving when
  * the thing it describes has stopped. The slideshow is driven by the render pass's own `dt`
  * for the same reason: it stops when the frame loop stops, instead of running on in a
@@ -92,6 +93,25 @@ const BULLET_PATH = 'M0 2.5 H3 V9.5 H0 Z M3 2 H12 C18 2 21.5 4.5 23 6 C21.5 7.5 
 /** One picture, end to end. */
 export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
 
+/** How far down the range the round may get while there is still something to load. */
+export const APPROACH = 0.84;
+
+/** The last stretch, from where the round waits into the target, seconds. */
+export const STRIKE_SECONDS = 0.35;
+
+/** The hit, held long enough to be seen before the cut to the world. */
+export const IMPACT_SECONDS = 0.25;
+
+/**
+ * The earliest the last shot is taken, into the last picture: where its fade to black would have
+ * begun. The strike and the hit take the fade's place, so the last picture runs as long as the
+ * others and the cut to the world has no black in it.
+ */
+const STRIKE_AT = FADE_IN_SECONDS + HOLD_SECONDS;
+
+/** How fast a last picture that had begun to fade comes back, seconds. */
+const RECOVER_SECONDS = 0.2;
+
 /** Whole pictures the launch waits for even with nothing left to load. See the file comment. */
 export const MINIMUM_PICTURES = 2;
 //#endregion
@@ -119,6 +139,15 @@ export class MapGallery {
 
   /** How far down the range the round has got. It only ever rises. */
   private flown = 0;
+
+  /** When in the last picture the shot into the target starts; null until the world is up. */
+  private strikeAt: number | null = null;
+
+  /** Where the round was when it did. */
+  private strikeFrom = 0;
+
+  /** The picture's opacity, kept so a fading last picture can come back from where it is. */
+  private opacity = 0;
 
   /** Asked to end: the gallery closes at the end of a picture, never inside one. */
   private closing = false;
@@ -194,7 +223,7 @@ export class MapGallery {
     return this.ended;
   }
 
-  /** The world is up. Finish the picture on screen, then stop. */
+  /** The world is up. See the picture out, put the round through the target, then stop. */
   requestClose(): void {
     this.closing = true;
   }
@@ -206,6 +235,9 @@ export class MapGallery {
     this.elapsed = 0;
     this.seen = 0;
     this.flown = 0;
+    this.strikeAt = null;
+    this.strikeFrom = 0;
+    this.opacity = 0;
     this.closing = false;
     this.ended = false;
     this.caption.textContent = nameOf(mapId);
@@ -228,40 +260,30 @@ export class MapGallery {
   update(dt: number, ratio: number): void {
     if (this.root.hidden || this.ended) return;
 
-    this.elapsed += Math.max(0, dt);
-    if (this.elapsed >= PICTURE_SECONDS && this.paths.length > 0) {
+    const step = Math.max(0, dt);
+    this.elapsed += step;
+    // The last picture is the one on screen once the world is up and the minimum is met.
+    if (this.strikeAt === null && this.closing && this.seen + 1 >= MINIMUM_PICTURES) {
+      this.strikeAt = Math.min(Math.max(this.elapsed, STRIKE_AT), PICTURE_SECONDS);
+      this.strikeFrom = this.flown;
+    }
+    if (this.strikeAt === null && this.elapsed >= PICTURE_SECONDS && this.paths.length > 0) {
       // One picture a frame, however long the frame was. `Game.draw` does not clamp its `dt`
       // from above, so a tab that was hidden for a minute comes back with a minute of it; a
       // loop here would count sixty pictures no monitor ever displayed, and `shown` is the
       // number the launch's minimum is read from. The overshoot is dropped with it.
       this.elapsed = 0;
       this.seen += 1;
-      // The one place the question is asked. Said yes to here, the gallery is over and the
-      // last thing the player saw was a whole picture faded out, not one cut in half.
-      if (this.closing && this.seen >= MINIMUM_PICTURES) {
-        this.ended = true;
-        return;
-      }
       this.index = (this.index + 1) % this.paths.length;
       this.picture.src = this.paths[this.index] ?? '';
       this.readAhead();
     }
-    this.picture.style.opacity = String(opacityAt(this.elapsed));
-    // Driven from the rotation's own elapsed seconds rather than a CSS animation, for the
-    // same reason the fade is: a tab nobody is looking at must not be running this.
-    const through = clamp01(this.elapsed / PICTURE_SECONDS);
-    this.picture.style.transform = `scale(${(1 + PUSH * through).toFixed(4)})`;
-
-    // The round never flies back down the range. Both the work and the *amount* of work
-    // are discovered as the launch runs -- the build finds chunks, the map finds files --
-    // so the honest ratio can fall even though nothing was undone, and a meter that goes
-    // backwards reads as broken (the human, 2026-12-14). The furthest it has got is what
-    // it shows.
-    const flown = Math.max(this.flown, clamp01(ratio));
-    this.flown = flown;
-    this.round.style.left = `${(flown * 100).toFixed(1)}%`;
-    this.trail.style.width = `${(flown * 100).toFixed(1)}%`;
-    this.range.dataset['hit'] = flown >= 1 ? '1' : '0';
+    this.drawPicture(step);
+    this.drawRound(clamp01(ratio));
+    if (this.strikeAt !== null && this.elapsed >= this.strikeAt + STRIKE_SECONDS + IMPACT_SECONDS) {
+      this.seen += 1;
+      this.ended = true;
+    }
   }
 
   hide(): void {
@@ -273,6 +295,40 @@ export class MapGallery {
 
   dispose(): void {
     this.root.remove();
+  }
+
+  /** The picture's fade and push. The last one does not go to black: the cut is from it. */
+  private drawPicture(step: number): void {
+    const last = this.strikeAt !== null && this.elapsed >= FADE_IN_SECONDS;
+    this.opacity = last ? Math.min(1, this.opacity + step / RECOVER_SECONDS) : opacityAt(this.elapsed);
+    this.picture.style.opacity = String(this.opacity);
+    // Driven from the rotation's own elapsed seconds rather than a CSS animation, for the
+    // same reason the fade is: a tab nobody is looking at must not be running this.
+    const through = clamp01(this.elapsed / PICTURE_SECONDS);
+    this.picture.style.transform = `scale(${(1 + PUSH * through).toFixed(4)})`;
+  }
+
+  /**
+   * The round. While loading it follows the work, paced across the minimum pictures so a map
+   * that loads at once does not park it in front of the target; it never gets ahead of either.
+   * The stretch into the target is flown only at the end.
+   *
+   * It never flies back down the range: the work and the *amount* of work are discovered as the
+   * launch runs, so the honest ratio can fall even though nothing was undone, and a meter that
+   * goes backwards reads as broken (the human, 2026-12-14).
+   */
+  private drawRound(ratio: number): void {
+    if (this.strikeAt !== null && this.elapsed >= this.strikeAt) {
+      const k = clamp01((this.elapsed - this.strikeAt) / STRIKE_SECONDS);
+      this.flown = Math.max(this.flown, this.strikeFrom + (1 - this.strikeFrom) * k * k);
+    } else {
+      const paced = clamp01((this.seen + this.elapsed / PICTURE_SECONDS) / MINIMUM_PICTURES);
+      this.flown = Math.max(this.flown, APPROACH * Math.min(ratio, paced));
+    }
+    const at = `${(this.flown * 100).toFixed(1)}%`;
+    this.round.style.left = at;
+    this.trail.style.width = at;
+    this.range.dataset['hit'] = this.flown >= 1 ? '1' : '0';
   }
 
   /** Put the picture after this one through the browser, so its turn costs nothing. */

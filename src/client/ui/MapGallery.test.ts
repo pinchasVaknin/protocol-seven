@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+    APPROACH,
     FADE_IN_SECONDS,
     FADE_OUT_SECONDS,
     HOLD_SECONDS,
+    IMPACT_SECONDS,
     MapGallery,
     MINIMUM_PICTURES,
     PICTURE_SECONDS,
+    STRIKE_SECONDS,
 } from './MapGallery';
 import { FakeElement, installFakeDom, type FakeDom } from './testing/dom';
 
@@ -229,48 +232,87 @@ describe('MapGallery: the rotation, on the render pass own clock', () => {
 // ---------------------------------------------------------------------------- the bar
 
 describe('MapGallery: the meter is the readiness it was handed', () => {
-    it('flies the round as far down the range as the work has got', () => {
+    /** Past the minimum, where the work alone decides how far the round is. */
+    function late(): Rig {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
+        for (let i = 0; i < MINIMUM_PICTURES; i++) r.gallery.update(PICTURE_SECONDS + 0.01, 0);
+        return r;
+    }
 
-        r.gallery.update(0.016, 0.42);
+    function hit(r: Rig): string | undefined {
+        return find(r.root, 'op-gallery__range').dataset['hit'];
+    }
 
-        expect(flown(r)).toBe('42.0%');
-        expect(find(r.root, 'op-gallery__trail').style['width']).toBe('42.0%');
+    it('flies the round as far as the work has got, short of the target', () => {
+        const r = late();
+
+        r.gallery.update(0.016, 0.5);
+
+        const at = `${(APPROACH * 50).toFixed(1)}%`;
+        expect(flown(r)).toBe(at);
+        expect(find(r.root, 'op-gallery__trail').style['width']).toBe(at);
     });
 
-    it('strikes the target only when the work is actually done', () => {
+    it('paces the round across the minimum pictures when everything loads at once', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
 
-        r.gallery.update(0.016, 0.99);
-        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('0');
+        r.gallery.update(PICTURE_SECONDS / 2, 1);
 
-        r.gallery.update(0.016, 1);
-        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('1');
+        expect(flown(r)).toBe(`${(APPROACH * 25).toFixed(1)}%`);
     });
 
-    it('cannot be overshot or driven backwards by a caller that miscounts', () => {
-        const r = rig();
-        r.gallery.show('mp_foundry', 'TDM');
+    it('does not strike the target until the world is up, however much is counted', () => {
+        const r = late();
 
         r.gallery.update(0.016, 4);
-        expect(flown(r)).toBe('100.0%');
 
-        // Backwards is the one direction it will not go, however badly it is asked.
-        r.gallery.update(0.016, -1);
+        expect(flown(r)).toBe(`${(APPROACH * 100).toFixed(1)}%`);
+        expect(hit(r)).toBe('0');
+    });
+
+    it('strikes at the end of the last picture and is over straight after, never black', () => {
+        const r = late();
+        r.gallery.requestClose();
+
+        r.gallery.update(FADE_IN_SECONDS + HOLD_SECONDS - 0.01, 1);
+        expect(hit(r)).toBe('0');
+        r.gallery.update(0.01 + STRIKE_SECONDS, 1);
+        expect(hit(r)).toBe('1');
         expect(flown(r)).toBe('100.0%');
+        expect(opacity(r)).toBe(1);
+        expect(r.gallery.closed).toBe(false);
+
+        r.gallery.update(IMPACT_SECONDS + 0.01, 1);
+        expect(r.gallery.closed).toBe(true);
+        expect(opacity(r)).toBe(1);
+    });
+
+    it('brings a fading picture back rather than cutting to the world out of black', () => {
+        const r = late();
+        r.gallery.update(PICTURE_SECONDS - 0.1, 0.5);
+        expect(opacity(r)).toBeLessThan(0.3);
+
+        r.gallery.requestClose();
+        r.gallery.update(0.09, 1);
+        r.gallery.update(0.09, 1);
+
+        expect(opacity(r)).toBe(1);
+        expect(r.gallery.closed).toBe(false);
     });
 
     it('starts from the muzzle on every show, rather than where the last one left it', () => {
-        const r = rig();
-        r.gallery.show('mp_foundry', 'TDM');
-        r.gallery.update(0.016, 1);
+        const r = late();
+        r.gallery.requestClose();
+        r.gallery.update(PICTURE_SECONDS, 1);
+        r.gallery.update(PICTURE_SECONDS, 1);
+        expect(hit(r)).toBe('1');
 
         r.gallery.show('mp_depot', 'TDM');
 
         expect(flown(r)).toBe('0%');
-        expect(find(r.root, 'op-gallery__range').dataset['hit']).toBe('0');
+        expect(hit(r)).toBe('0');
         expect(r.gallery.shown).toBe(0);
     });
 
@@ -313,19 +355,16 @@ describe('MapGallery: going away', () => {
         // furthest it has got is what it shows (the human, 2026-12-14).
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
+        for (let i = 0; i < MINIMUM_PICTURES; i++) r.gallery.update(PICTURE_SECONDS + 0.01, 0);
+        const at = (ratio: number): string => `${(APPROACH * ratio * 100).toFixed(1)}%`;
         r.gallery.update(0.1, 0.6);
-        expect(flown(r)).toBe('60.0%');
+        expect(flown(r)).toBe(at(0.6));
 
         r.gallery.update(0.1, 0.3);
-        expect(flown(r)).toBe('60.0%');
+        expect(flown(r)).toBe(at(0.6));
 
         r.gallery.update(0.1, 0.8);
-        expect(flown(r)).toBe('80.0%');
-
-        // A new launch starts the round back at the muzzle.
-        r.gallery.show('mp_foundry', 'TDM');
-        r.gallery.update(0.1, 0.05);
-        expect(flown(r)).toBe('5.0%');
+        expect(flown(r)).toBe(at(0.8));
     });
 
     it('runs the pictures round for as long as it takes, and ends only when asked', () => {
@@ -341,7 +380,7 @@ describe('MapGallery: going away', () => {
         expect(shot(r).src).toContain('/maps/');
     });
 
-    it('finishes the picture it has started before it closes', () => {
+    it('sees the picture it has started through before it closes', () => {
         const r = rig();
         r.gallery.show('mp_foundry', 'TDM');
         for (let i = 0; i < MINIMUM_PICTURES; i++) r.gallery.update(PICTURE_SECONDS + 0.01, 1);
@@ -365,7 +404,9 @@ describe('MapGallery: going away', () => {
         expect(r.gallery.closed).toBe(false);
         expect(r.gallery.shown).toBe(1);
 
-        r.gallery.update(PICTURE_SECONDS + 0.01, 1);
+        r.gallery.update(FADE_IN_SECONDS + HOLD_SECONDS, 1);
+        expect(r.gallery.closed).toBe(false);
+        r.gallery.update(STRIKE_SECONDS + IMPACT_SECONDS + 0.01, 1);
         expect(r.gallery.closed).toBe(true);
         expect(r.gallery.shown).toBe(MINIMUM_PICTURES);
     });

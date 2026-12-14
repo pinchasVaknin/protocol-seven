@@ -449,11 +449,18 @@ vi.mock('./world/MenuBackdrop', async (importOriginal) => ({
 
 vi.mock('./engine/GpuWarmup', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
+    texturesOf: (): unknown[] => [],
     gpuWarmup: {
         attach: (): void => undefined,
         requestScene: (): void => undefined,
         hold: (): boolean => gpuHold,
+        get settled(): boolean {
+            return !gpuHold;
+        },
         adopt: (): void => undefined,
+        upload: (queue: unknown[]): void => {
+            queue.length = 0;
+        },
     },
 }));
 
@@ -773,6 +780,8 @@ function seeTheMinimum(r: Rig): void {
     // gallery's own pacing rather than copied: the two used to drift apart silently, and a
     // slower slideshow then read here as a launch that never finished.
     for (let i = 0; i < MINIMUM_PICTURES; i++) r.frame(PICTURE_SECONDS * 1000 + 1);
+    // And the shot into the target, which the last one ends on.
+    r.frame(PICTURE_SECONDS * 1000 + 1);
 }
 
 /**
@@ -783,6 +792,12 @@ function seeTheMinimum(r: Rig): void {
  */
 function seeOneMore(r: Rig): void {
     r.frame(PICTURE_SECONDS * 1000 + 1);
+    r.frame(PICTURE_SECONDS * 1000 + 1);
+}
+
+/** Whether the launch's pictures are still over the screen, whatever is built under them. */
+function picturesUp(r: Rig): boolean {
+    return (r.game as unknown as { gallery: { visible: boolean } }).gallery.visible;
 }
 
 /** A `Welcome`, with only the fields this file reads spelled out. */
@@ -1714,12 +1729,13 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(r.game.currentState).toBe('MENU');
 
         launchQueue.finished = 3;
-        // Ready mid-picture does not cut mid-picture.
+        // Ready mid-picture does not cut mid-picture. The match is built under it.
         r.frame(16);
-        expect(r.game.currentState).toBe('MENU');
+        expect(r.game.currentState).toBe('MATCH');
+        expect(picturesUp(r)).toBe(true);
 
         seeOneMore(r);
-        expect(r.game.currentState).toBe('MATCH');
+        expect(picturesUp(r)).toBe(false);
     });
 
     it('waits for the map\'s scenery to be read, not only for its bytes', async () => {
@@ -1839,10 +1855,25 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
 
         r.frame(1500);
 
-        expect(r.game.currentState).toBe('MENU');
+        expect(picturesUp(r)).toBe(true);
         // Taken from the queue the moment it is built, because its scenery is read into it
         // while the pictures are still up; what waits is the cut, not the handover.
         expect(buildQueue.taken).toEqual(['mp_foundry']);
+    });
+
+    it('holds the match\'s clock and the pictures until the world can be drawn', () => {
+        // The shaders used to compile after the pictures had gone: two seconds of black.
+        const r = launched();
+        gpuHold = true;
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+        seeOneMore(r);
+        expect(picturesUp(r)).toBe(true);
+        expect(worlds).toHaveLength(1);
+
+        gpuHold = false;
+        seeOneMore(r);
+        expect(picturesUp(r)).toBe(false);
     });
 
     it('shows the pictures even for a map the queue already holds, and builds nothing twice', () => {

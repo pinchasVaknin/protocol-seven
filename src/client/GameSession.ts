@@ -73,6 +73,10 @@ export interface GameSessionDeps {
   readonly stats: FrameStats;
   readonly input: Input;
   readonly loadingScreen: LoadingScreen;
+  /** Put the loading pictures up over an online map that is about to be played. */
+  beginOpening(mapId: string, modeId: string): void;
+  /** Take them down with nothing to show for them. */
+  abandonOpening(): void;
   readonly voteOverlay: VoteOverlay;
   readonly buildQueue: MapBuildQueue;
   /** The live world, or null outside a match. Rebuilt by `applyRotation`. */
@@ -214,6 +218,8 @@ export class GameSession {
   /** The next online map's scenery being read in, and whether the server is still owed a ready. */
   private dressing: MapDressing | null = null;
   private readyOwed = false;
+  /** The scenery given to the world with its map, which may still have been coming in. */
+  private handed: MapDressing | null = null;
 
   /** The most recent summary from a live match, held until SUMMARY renders it (§6.9). */
   private pendingNetSummary: SummaryInfo | null = null;
@@ -386,8 +392,10 @@ export class GameSession {
   skirmishSink(): SkirmishSink {
     return {
       onVoteState: (info) => this.deps.voteOverlay.apply(info),
-      onPrepare: (matchId, mapId) => {
+      onPrepare: (matchId, mapId, modeId) => {
         this.pendingMatchId = matchId;
+        // The vote is over: the pictures go up and the map is prepared behind them.
+        if (!isArenaInstance(matchId)) this.deps.beginOpening(mapId, modeId);
         /**
          * Start building the chosen map now, while the player is still shooting (§6.5).
          *
@@ -413,6 +421,8 @@ export class GameSession {
          * indistinguishable to the client"* applies to this too.
          */
         this.deps.voteOverlay.notice(text);
+        // A match that was cancelled leaves nothing for the pictures to open on.
+        this.deps.abandonOpening();
         netLog.info(`server notice: ${text}`);
       },
     };
@@ -434,11 +444,17 @@ export class GameSession {
     this.serviceDressing();
   }
 
+  /** Scenery the world already holds is still being read into it. */
+  get sceneryPending(): boolean {
+    return this.handed !== null && !this.handed.done;
+  }
+
   /**
    * Read the next map's scenery in, a little a frame, and say ready once it is all there: what
    * `READY_WAIT` waits on is a map that can be shown, not only one that has been built.
    */
   private serviceDressing(): void {
+    this.handed?.pump(ARENA_UPLOAD_BUDGET_MS);
     const dressing = this.dressing;
     if (dressing === null || !this.readyOwed) return;
     dressing.pump(ARENA_UPLOAD_BUDGET_MS);
@@ -735,6 +751,7 @@ export class GameSession {
    */
   leaveSession(keep: boolean): void {
     if (!keep) this.server = null;
+    if (!keep) this.handed = null;
     // A dressed map nobody will now take: the queue must not hand it to a solo launch,
     // which would read its scenery into it a second time.
     if (!keep && this.dressing !== null) {
@@ -817,6 +834,9 @@ export class GameSession {
     };
     this.joining = false;
     this.deps.transitionTo('MATCH');
+    // Straight into a running match, or back into one: its map is shown whole or not at all.
+    const { welcome } = result;
+    if (!isArenaInstance(welcome.matchId)) this.deps.beginOpening(welcome.mapId, welcome.modeId);
   }
 
   /** A join that did not land: say why, and give the player a usable menu back. */
@@ -1080,6 +1100,7 @@ export class GameSession {
     if (map === null || dressing === null || dressing.map !== map) return null;
     this.dressing = null;
     this.readyOwed = false;
+    this.handed = dressing;
     return dressing.models;
   }
 

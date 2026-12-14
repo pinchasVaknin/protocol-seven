@@ -89,7 +89,7 @@ import { isLegalGameTransition, type GameStateId } from '../shared/core/GameStat
 import { playability } from '../shared/ui/Capabilities';
 import { readDeviceCapabilities } from './input/DeviceCapabilities';
 import type { Match } from './ClientMatch';
-import type { MatchResult } from '../shared/modes/GameMode';
+import type { GameModeId, MatchResult } from '../shared/modes/GameMode';
 import { wonBy } from '../shared/modes/MatchOutcome';
 import type { XpReport } from '../shared/meta/XpRules';
 import { MatchWorld, type MatchWorldDeps } from './MatchWorld';
@@ -316,6 +316,8 @@ export class Game {
   private soloLaunchMapId: string | null = null;
   /** The match is built and compiling behind the pictures, and does not tick yet. */
   private soloStaged = false;
+  /** The online map the pictures are up for, and how long its world has been warming. */
+  private opening: { readonly mapId: string; warmSeconds: number } | null = null;
   /** The built map's textures still to be uploaded; null until its files are in. */
   private soloUploads: THREE.Texture[] | null = null;
 
@@ -866,6 +868,8 @@ export class Game {
       stats: this.stats,
       input: this.input,
       loadingScreen: this.loadingScreen,
+      beginOpening: (mapId, modeId) => this.beginOpening(mapId, modeId),
+      abandonOpening: () => this.endOpening(false),
       voteOverlay: this.voteOverlay,
       buildQueue: this.buildQueue,
       world: () => this.world,
@@ -1642,6 +1646,51 @@ export class Game {
     void models.load(map.root, map.def, gate);
   }
 
+  /** The online half of the pictures: up from the end of the vote until the world can be seen. */
+  private beginOpening(mapId: string, modeId: string): void {
+    if (this.opening?.mapId === mapId) return;
+    this.opening = { mapId, warmSeconds: 0 };
+    this.gallery.show(mapId, modeId as GameModeId);
+    this.audio.holdAnnouncer();
+  }
+
+  /**
+   * One frame of an online opening. The server runs the clock, so nothing here holds the match:
+   * the pictures stay until this client is in it and its world is whole, however long that is.
+   */
+  private serviceOpening(dt: number): void {
+    const opening = this.opening;
+    if (opening === null) return;
+    // The player left.
+    if (this.state === 'BOOT' || this.state === 'MENU' || this.state === 'LOADOUT') {
+      this.endOpening(false);
+      return;
+    }
+    // Nobody acts in a world they cannot see.
+    this.input.setBindingsActive(false);
+    const world = this.world;
+    const arrived = world !== null && world.map.def.id === opening.mapId;
+    if (arrived) opening.warmSeconds += Math.max(0, dt);
+    const ready =
+      arrived &&
+      world.assets.progress.ratio >= 1 &&
+      !this.session.sceneryPending &&
+      (gpuWarmup.settled || opening.warmSeconds >= WARM_CAP_SECONDS);
+    if (ready) this.gallery.requestClose(true);
+    const built = arrived || this.buildQueue.hasReady(opening.mapId);
+    this.gallery.update(dt, ready ? 1 : built ? 0.9 : 0.6 * readinessOf(this.buildQueue.progress, null, 0));
+    if (this.gallery.closed) this.endOpening(true);
+  }
+
+  private endOpening(shown: boolean): void {
+    if (this.opening === null) return;
+    this.opening = null;
+    this.gallery.hide();
+    this.audio.releaseAnnouncer(shown);
+    this.input.setBindingsActive(this.state === 'MATCH');
+    this.input.clearHeld();
+  }
+
   /** Drop a launch in flight, and the map it was building with it. */
   private cancelSoloLaunch(): void {
     if (this.soloLaunchMapId === null) return;
@@ -1987,6 +2036,7 @@ export class Game {
     // 5 ms of background build and then 20 ms of launch, on the same queue, counted twice.
     if (this.soloLaunchMapId === null) this.session.pumpBackgroundBuild();
     this.serviceSoloLaunch(dt);
+    this.serviceOpening(dt);
 
     const world = this.world;
     if (world === null) {
@@ -2021,7 +2071,7 @@ export class Game {
    */
   private onPointerLockChange(locked: boolean): void {
     // Under the pictures there is no match to pause; the next click takes the cursor back.
-    if (locked || this.soloStaged) return;
+    if (locked || this.soloStaged || this.opening !== null) return;
     // Esc with the targeting map up is a *cancel*, not a pause — the overlay says so, and a
     // player who backed out of marking a mortar should be back in the fight, not on a menu.
     // The browser has taken the cursor either way; the match stays armed, so the next click
@@ -2051,7 +2101,7 @@ export class Game {
    * `onPointerLockChange` instead, so exactly one of the two fires.
    */
   private onEscape(): void {
-    if (this.soloStaged) return;
+    if (this.soloStaged || this.opening !== null) return;
     // The Esc stack, from the M5 playtest notes: with the overlay open, Esc closes the
     // overlay and stops. It used to fall straight through to "resume", which meant a
     // player closing a panel was thrown back into a firefight.

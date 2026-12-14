@@ -148,6 +148,8 @@ export class MapGallery {
 
   /** Asked to end: the gallery closes at the end of a picture, never inside one. */
   private closing = false;
+  /** And not to see its picture out first. */
+  private atOnce = false;
 
   /** It has. The launch reads this and cuts then. */
   private ended = false;
@@ -227,9 +229,15 @@ export class MapGallery {
     return this.ended;
   }
 
-  /** The world is up. See the picture out, put the round through the target, then stop. */
-  requestClose(): void {
+  /**
+   * The world is up. See the picture out, put the round through the target, then stop.
+   *
+   * `atOnce` does not see the picture out. Online the match has already opened by the time this
+   * is asked, so every further second of a picture is a second of the flyover nobody saw.
+   */
+  requestClose(atOnce = false): void {
     this.closing = true;
+    this.atOnce = atOnce;
   }
 
   /** Put the gallery up for a map about to be loaded, in the mode it will be played in. */
@@ -243,6 +251,7 @@ export class MapGallery {
     this.strikeFrom = 0;
     this.open = 0;
     this.closing = false;
+    this.atOnce = false;
     this.ended = false;
     this.caption.textContent = nameOf(mapId);
     this.range.dataset['hit'] = '0';
@@ -269,7 +278,8 @@ export class MapGallery {
     this.elapsed += step;
     // The last picture is the one on screen once the world is up and the minimum is met.
     if (this.strikeAt === null && this.closing && this.seen + 1 >= MINIMUM_PICTURES) {
-      this.strikeAt = Math.min(Math.max(this.elapsed, STRIKE_AT), PICTURE_SECONDS);
+      const earliest = this.atOnce ? FADE_IN_SECONDS : STRIKE_AT;
+      this.strikeAt = Math.min(Math.max(this.elapsed, earliest), PICTURE_SECONDS);
       this.strikeFrom = this.flown;
     }
     if (this.strikeAt === null && this.elapsed >= PICTURE_SECONDS && this.paths.length > 0) {

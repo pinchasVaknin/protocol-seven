@@ -143,6 +143,7 @@ vi.mock('./MatchWorld', async (importOriginal) => ({
         readonly net: NetDouble | null;
         readonly match: MatchDouble;
         readonly map: { def: { id: string } };
+        readonly assets = { progress: { ratio: 1 } };
         readonly player: Record<string, unknown>;
         readonly debug: Record<string, unknown>;
         botHarness: unknown = null;
@@ -1089,6 +1090,25 @@ describe('Game: the skirmish sink', () => {
         sinkOf().onPrepare?.(WARMUP_MATCH_ID as never, 'mp_foundry' as never);
         buildQueue.complete?.('mp_foundry', builtMap('mp_foundry'), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
         expect(worlds[0]?.net?.client.sent.filter((s) => s.startsWith('ready'))).toEqual(['ready(9)']);
+    });
+
+    it('puts the pictures up when the vote ends, and keeps them until the player is in the map', async () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        search = '?server=127.0.0.1:8080';
+        await connect(r);
+        sinkOf().onPrepare?.(9 as never, 'mp_dunes' as never, 'TDM' as never);
+        expect(picturesUp(r)).toBe(true);
+        // However long it takes: still in the arena, still the pictures.
+        seeTheMinimum(r);
+        seeTheMinimum(r);
+        expect(picturesUp(r)).toBe(true);
+
+        sinkOf().onMigrated?.(welcome({ mapId: 'mp_dunes', matchId: 9 }) as never);
+        buildQueue.ready = 'mp_dunes';
+        for (let i = 0; i < 4; i++) seeOneMore(r);
+        expect(picturesUp(r)).toBe(false);
     });
 
     it('does not say ready until the map\'s scenery has been read into it', async () => {

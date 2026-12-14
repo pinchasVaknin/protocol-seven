@@ -35,7 +35,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import { el } from './Dom';
-import { makeIconSvg } from './WeaponIcons';
+import { bulletSvg, flashSvg, rifleSvg, targetHalfSvg } from './RangeArt';
 import type { GameModeId } from '../../shared/modes/GameMode';
 import { findMap } from '../../shared/modes/ModeRegistry';
 import {
@@ -76,20 +76,6 @@ export const FADE_OUT_SECONDS = 0.6;
  */
 const PUSH = 0.03;
 
-/**
- * The rifle, side on and pointing down the range: butt, body, grip, magazine, barrel.
- *
- * One path of plain rectangles rather than a drawing. At the size this is shown it has to
- * read as a rifle in a glance and from the corner of the eye, and an outline with detail
- * in it reads as a smudge.
- */
-const RIFLE_PATH =
-  'M2 14 L12 11 L12 20 L2 18 Z M12 11 H38 V19 H12 Z M20 19 H26 L24 26 L18 25 Z ' +
-  'M28 19 H36 L35 27 H27 Z M38 13 H60 V16 H38 Z M54 9 H57 V13 H54 Z M20 7 H34 V11 H20 Z';
-
-/** The round itself: a case with an ogive on the nose, flying right. */
-const BULLET_PATH = 'M0 2.5 H3 V9.5 H0 Z M3 2 H12 C18 2 21.5 4.5 23 6 C21.5 7.5 18 10 12 10 H3 Z';
-
 /** One picture, end to end. */
 export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
 
@@ -97,10 +83,16 @@ export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS
 export const APPROACH = 0.84;
 
 /** The last stretch, from where the round waits into the target, seconds. */
-export const STRIKE_SECONDS = 0.35;
+export const STRIKE_SECONDS = 0.25;
 
-/** The hit, held long enough to be seen before the cut to the world. */
-export const IMPACT_SECONDS = 0.25;
+/** The target tearing and the round leaving the screen, before the cut to the world. */
+export const IMPACT_SECONDS = 0.35;
+
+/** How far past the target the round has got by then, in viewport widths. */
+const EXIT_VW = 60;
+
+/** The muzzle flash, at the start of the first picture, seconds. */
+const FLASH_SECONDS = 0.18;
 
 /**
  * The earliest the last shot is taken, into the last picture: where its fade to black would have
@@ -183,14 +175,19 @@ export class MapGallery {
     // stood in for the rifle and the target at first and read as punctuation; they are
     // drawn now, and big enough to see (the human, 2026-12-14).
     this.range = el('div', 'op-gallery__range');
-    const rifle = makeIconSvg(RIFLE_PATH, '0 0 64 28', 'op-gallery__rifle');
+    const gun = el('div', 'op-gallery__gun');
+    gun.append(rifleSvg(), flashSvg());
     const lane = el('div', 'op-gallery__lane');
     this.trail = el('div', 'op-gallery__trail');
-    this.round = makeIconSvg(BULLET_PATH, '0 0 24 12', 'op-gallery__round');
+    this.round = bulletSvg();
     const rail = el('div', 'op-gallery__rail');
-    lane.append(rail, this.trail, this.round);
+    // The target stands on the far end of the lane, so the meter's full is its centre and
+    // the round goes through it rather than stopping in front of it. Over the round in the
+    // tree: it goes in behind the near face and comes out the other side.
     const target = el('div', 'op-gallery__target');
-    this.range.append(rifle, lane, target);
+    target.append(targetHalfSvg('top'), targetHalfSvg('bottom'));
+    lane.append(rail, this.trail, this.round, target);
+    this.range.append(gun, lane);
 
     // The name goes above the picture and the meter below it: the first thing read and the
     // last thing checked, with the map itself between them.
@@ -242,6 +239,7 @@ export class MapGallery {
     this.ended = false;
     this.caption.textContent = nameOf(mapId);
     this.range.dataset['hit'] = '0';
+    this.range.dataset['fire'] = '0';
     this.trail.style.width = '0%';
     this.round.style.left = '0%';
     this.picture.src = this.paths[0] ?? '';
@@ -326,8 +324,11 @@ export class MapGallery {
       this.flown = Math.max(this.flown, APPROACH * Math.min(ratio, paced));
     }
     const at = `${(this.flown * 100).toFixed(1)}%`;
-    this.round.style.left = at;
+    // Through the target and away off the screen; the meter itself stays full behind it.
+    const past = this.strikeAt === null ? 0 : clamp01((this.elapsed - this.strikeAt - STRIKE_SECONDS) / IMPACT_SECONDS);
+    this.round.style.left = past > 0.001 ? `calc(${at} + ${(past * EXIT_VW).toFixed(1)}vw)` : at;
     this.trail.style.width = at;
+    this.range.dataset['fire'] = this.seen === 0 && this.elapsed > 0 && this.elapsed < FLASH_SECONDS ? '1' : '0';
     this.range.dataset['hit'] = this.flown >= 1 ? '1' : '0';
   }
 

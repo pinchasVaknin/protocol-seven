@@ -146,6 +146,10 @@ const ANNOUNCER_PHRASES: Readonly<Record<AnnouncerCue, AnnouncerPhrase>> = {
  * `AudioGraph`, unchanged since M1.
  */
 export class ProceduralAudio extends AudioGraph {
+  /** A match built behind the loading pictures is not announced until it is on screen. */
+  private announcerHeld = false;
+  private heldCue: AnnouncerCue | null = null;
+
   // ====================================== PUBLIC METHODS ====================================== \\
   //#region Public Methods
   /**
@@ -259,6 +263,20 @@ export class ProceduralAudio extends AudioGraph {
     this.setSustainedBed(active, x, y, z, level, surface.stepFreq * 0.4);
   }
 
+  /** Keep the next call for `releaseAnnouncer` instead of speaking it. */
+  holdAnnouncer(): void {
+    this.announcerHeld = true;
+    this.heldCue = null;
+  }
+
+  /** End a hold. `speak` says the call kept, if there was one; false drops it. */
+  releaseAnnouncer(speak: boolean): void {
+    const cue = this.heldCue;
+    this.announcerHeld = false;
+    this.heldCue = null;
+    if (speak && cue !== null) this.playAnnouncer(cue);
+  }
+
   /**
    * An announcer sting (brief S6.5).
    *
@@ -274,6 +292,10 @@ export class ProceduralAudio extends AudioGraph {
    * The world ducks under it for the length of the phrase.
    */
   playAnnouncer(cue: AnnouncerCue): void {
+    if (this.announcerHeld) {
+      this.heldCue = cue;
+      return;
+    }
     if (!this.hasContext) return;
     const phrase = ANNOUNCER_PHRASES[cue];
     let span = 0;

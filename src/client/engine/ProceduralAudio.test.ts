@@ -258,6 +258,21 @@ const CUES: AnnouncerCue[] = [
 ];
 
 describe('ProceduralAudio: the announcer', () => {
+  it('keeps a held call for the release, and drops it when told not to speak', () => {
+    const spoken = recorder();
+    spoken.audio.holdAnnouncer();
+    spoken.audio.playAnnouncer('matchStart');
+    const quiet = spoken.audio as unknown as { heldCue: string | null };
+    expect(quiet.heldCue).toBe('matchStart');
+    spoken.audio.releaseAnnouncer(true);
+    expect(quiet.heldCue).toBeNull();
+
+    spoken.audio.holdAnnouncer();
+    spoken.audio.playAnnouncer('fight');
+    spoken.audio.releaseAnnouncer(false);
+    expect(quiet.heldCue).toBeNull();
+  });
+
   it('is one noise band per syllable and one low body under the phrase', () => {
     const r = recorder();
     r.audio.playAnnouncer('fight');

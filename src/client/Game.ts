@@ -1565,6 +1565,7 @@ export class Game {
     this.soloStaged = false;
     this.soloLaunchMapId = null;
     this.gallery.hide();
+    this.audio.releaseAnnouncer(true);
     // Nothing pressed while the pictures were up carries into the first tick.
     this.input.clearHeld();
   }
@@ -1607,6 +1608,7 @@ export class Game {
     this.soloUploads = null;
     // Set before the transition: entering the match is what reads it.
     this.soloStaged = true;
+    this.audio.holdAnnouncer();
     this.transitionTo('MATCH');
   }
 
@@ -1646,6 +1648,7 @@ export class Game {
     this.soloLaunchMapId = null;
     this.soloStaged = false;
     this.soloUploads = null;
+    this.audio.releaseAnnouncer(false);
     this.buildQueue.cancel();
     this.launchQueue.cancel();
     // Taken from the queue early so it could be dressed, which means dropping it is ours to

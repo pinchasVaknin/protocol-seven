@@ -16,8 +16,9 @@
 
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
-import type { HitZone } from '../core/Vocabulary';
+import type { BotTeam, HitZone } from '../core/Vocabulary';
 import type { Combatant } from '../ai/Combatant';
+import { standingOf } from '../ai/ScoreNerve';
 import type { ObjectiveZone } from './ObjectiveZone';
 import { accuracy, killDeath, type PlayerScore, type ScoreSystem, type ScoreTeam } from '../combat/ScoreSystem';
 import type { GameBus } from '../core/Events';
@@ -346,6 +347,20 @@ export abstract class GameMode {
 
   /** The team score the banner shows. Kills in TDM, captures in Domination. */
   abstract teamScore(team: ScoreTeam): number;
+
+  /**
+   * Whether bots take their nerve from the scoreboard. A mode says so where it was measured to
+   * end matches closer. Rounds and Free-for-All have no lead of that kind to chase, and Team
+   * Deathmatch did not end closer: over 96 matches its final gap went from 18.8 kills to 18.1.
+   */
+  readonly botsReadScore: boolean = false;
+
+  /** How far ahead `team` is, -1 to 1, or 0 where the bots do not read the score. */
+  standing(team: BotTeam): number {
+    if (!this.botsReadScore) return 0;
+    const other = team === 'A' ? 'B' : 'A';
+    return standingOf(this.teamScore(team), this.teamScore(other), this.scoreLimit);
+  }
 
   /**
    * The individual this mode would crown on the rows it can see, or undefined where the mode

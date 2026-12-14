@@ -78,6 +78,7 @@ function rig(spec: Partial<BotSpec> = {}): Rig {
     objectives: () => null,
     streakObjectives: () => null,
     pushScale: () => 1,
+    standing: () => 0,
     tally: new TacticalTally(),
     frozen: () => false,
     alliesNear: () => 0,

@@ -115,6 +115,7 @@ export class Domination extends GameMode implements ObjectiveProvider {
   override readonly livesPerRound = Infinity;
   override readonly roundSeconds: number;
   override readonly scoreLimit: number;
+  override readonly botsReadScore = true;
 
   readonly zones: ObjectiveZone[] = [];
 

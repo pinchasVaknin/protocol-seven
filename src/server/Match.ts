@@ -1073,6 +1073,7 @@ export class ServerMatch extends Disposable {
      * and proved nothing about the half that had moved.
      */
     this.bots.objectives = isObjectiveProvider(this.mode) ? this.mode : null;
+    this.bots.standing = (team) => this.mode.standing(team);
     /**
      * How hard the mode wants bots to push (M7).
      *

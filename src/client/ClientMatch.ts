@@ -1407,6 +1407,7 @@ export class Match {
         // M7: if the mode has objectives, hand the director the provider. `ai/` asks and the
         // mode answers; nothing in `ai/` knows a flag from a bomb site (see `ObjectiveIntent`).
         this.bots.objectives = isObjectiveProvider(this.mode) ? this.mode : null;
+        this.bots.standing = (team) => this.mode.standing(team);
         // Post-M8: the player collects the bomb with the Use key rather than by walking over it.
         // The mode is told *which* entity drives itself; it never learns that one of them is human.
         if (this.mode instanceof SearchAndDestroy) {

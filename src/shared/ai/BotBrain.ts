@@ -1,12 +1,13 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
-import type { BotState } from '../core/Vocabulary';
+import type { BotState, BotTeam } from '../core/Vocabulary';
 import { Btn, type MutableInputCommand } from '../core/InputCommand';
 import { DT } from '../core/Loop';
 import { clamp, clamp01, DEG2RAD } from '../core/MathUtil';
 import type { NavGrid } from '../world/Navmesh';
 import type { Bot } from './Bot';
 import type { BotBlackboard } from './BotBlackboard';
+import { coverNerve, pushNerve } from './ScoreNerve';
 import { isFiringState, isLegalBotTransition, isTravellingState } from './BotStates';
 import type { TierConfig } from './DifficultyTiers';
 import type { CoverIndex, FiringQuery } from './Cover';
@@ -54,6 +55,8 @@ export interface BrainDeps {
   readonly streakObjectives: () => ObjectiveProvider | null;
   /** Match-wide multiplier on `pushAggression` (M7). One life makes bots cautious. */
   readonly pushScale: () => number;
+  /** How far ahead a side is, -1 to 1; 0 where the score is not chased. See `ScoreNerve`. */
+  readonly standing: (team: BotTeam) => number;
   /** The measuring instrument (S0 of the bot AI plan). Counts only; no decision reads it. */
   readonly tally: TacticalTally;
   /** True while nobody may move: the countdown and the hold between rounds. Read by the tally. */
@@ -521,7 +524,7 @@ export class BotBrain {
     const bb = bot.blackboard;
     const tier = bot.tier;
     const seeing = bb.hasLos;
-    const hurt = bot.healthFraction < tier.coverHealthFraction;
+    const hurt = bot.healthFraction < tier.coverHealthFraction * coverNerve(this.deps.standing(bot.team));
     this.deps.tally.noteDecision(this.state, seeing, hurt);
     this.stepDecisionCounters();
 
@@ -1101,7 +1104,8 @@ export class BotBrain {
     // already has and gives ground when a target gets inside its comfortable range.
     input.preferredRange = profile.preferredRange;
     input.minComfortRange = profile.minComfortRange;
-    input.push = clamp01(tier.pushAggression * profile.pushScale * this.deps.pushScale());
+    const nerve = pushNerve(this.deps.standing(bot.team));
+    input.push = clamp01(tier.pushAggression * nerve * profile.pushScale * this.deps.pushScale());
     input.flankChance = tier.flankChance;
     input.wound = 1 - bot.healthFraction;
     input.outnumbered = bb.visibleEnemies >= 2;

@@ -124,6 +124,7 @@ export class KillConfirmed extends GameMode implements ObjectiveProvider {
   override readonly livesPerRound = Infinity;
   override readonly roundSeconds: number;
   override readonly scoreLimit: number;
+  override readonly botsReadScore = true;
 
   /** Live tags. Read by `MatchObjectives` for the meshes and by the HUD for the markers. */
   readonly tags: DogTag[] = [];

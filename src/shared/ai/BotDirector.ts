@@ -391,6 +391,9 @@ export class BotDirector extends Disposable {
    */
   pushAggressionScale = 1;
 
+  /** How far ahead each side is, -1 to 1. The host points it at the mode's score. */
+  standing: (team: BotTeam) => number = () => 0;
+
   /**
    * Nobody moves or shoots (post-M8 playtest).
    *
@@ -1140,6 +1143,7 @@ export class BotDirector extends Disposable {
       objectives: () => this.objectives,
       streakObjectives: () => this.streakObjectives,
       pushScale: () => this.pushAggressionScale,
+      standing: (team) => this.standing(team),
       tally: this.tally,
       frozen: () => this.inputFrozen,
       alliesNear: (bot, radius) => this.alliesNear(bot, radius),

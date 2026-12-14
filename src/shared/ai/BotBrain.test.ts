@@ -132,6 +132,7 @@ function rig(tiers: TierTable = CALM, seed = 1234, at = AT): Rig {
     objectives: () => objectives,
     streakObjectives: () => streakObjectives,
     pushScale: () => 1,
+    standing: () => 0,
     tally: new TacticalTally(),
     frozen: () => false,
     alliesNear: (_bot, radius) => allies(radius),
@@ -450,6 +451,24 @@ describe('deciding, in order of urgency', () => {
     sees(bot, 10);
     bot.brain.decide(bot);
     expect(bot.brain.state).toBe('FLANK');
+  });
+
+  it('closes harder and stays longer for a side that is behind', () => {
+    const level = rig(committedTo('push'));
+    const behind = rig(committedTo('push'));
+    Object.assign(behind.brain, { standing: () => -1 });
+    for (const r of [level, behind]) {
+      Object.assign(r.brain, { pushScale: () => 0.5 });
+      engaged(r, 10);
+      // 55% health: under the pinned break point of 0.65, over it once that is cut by a quarter.
+      r.bot.health.applyDamage(r.bot.health.max * 0.45);
+      sees(r.bot, 10);
+      r.bot.brain.decide(r.bot);
+    }
+    expect(level.bot.brain.state).toBe('SEEK_COVER');
+    expect(behind.bot.brain.state).not.toBe('SEEK_COVER');
+    const { tacticalInput } = behind.bot.brain as unknown as { tacticalInput: TacticalInput };
+    expect(tacticalInput.push).toBeCloseTo(0.5 * 1.3, 9);
   });
 
   it('drops a committed flank once it has run long enough', () => {

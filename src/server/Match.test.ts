@@ -230,6 +230,22 @@ describe('ServerMatch', () => {
       expect(match({ modeId: 'TDM' }).bots.pushAggressionScale).toBe(1);
     });
 
+    it('tells the bots where their side stands, in the modes a score can be chased', () => {
+      for (const modeId of ['DOM', 'KC'] as const) {
+        const m = match({ modeId });
+        expect(m.bots.standing('B'), modeId).toBe(0);
+        m.score.addTeamScore('A', 1000);
+        expect(m.bots.standing('A'), modeId).toBe(1);
+        expect(m.bots.standing('B'), modeId).toBe(-1);
+      }
+      // TDM was measured and left out: its matches did not end closer for it.
+      for (const modeId of ['TDM', 'SND', 'FFA'] as const) {
+        const m = match({ modeId });
+        m.score.addTeamScore('A', 1000);
+        expect(m.bots.standing('B'), modeId).toBe(0);
+      }
+    });
+
     it('lets only humans pick the bomb up by hand', () => {
       const { match: m, mode } = sndMatch();
       const player = join(m);

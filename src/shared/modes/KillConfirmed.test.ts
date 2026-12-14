@@ -6,6 +6,7 @@ import { DT } from '../core/Loop';
 import { Health } from '../player/Health';
 import { GREYBOX_MAP } from '../world/maps/greybox';
 import type { Combatant } from '../ai/Combatant';
+import { OBJECTIVE_IGNORE_BELOW } from '../ai/ObjectiveIntent';
 import type { KillEvent, ModeDeps } from './GameMode';
 import { KillConfirmed } from './KillConfirmed';
 
@@ -334,6 +335,21 @@ describe('what the mode tells a bot to do', () => {
     const { mode } = rig();
     kill(mode, 0, 100, 'B');
     expect(mode.assign(body(1, 'A', 200, 0, 200))).toBe(null);
+  });
+
+  // At the top tier a bot is nearly always aware of somebody, so a tag under the threshold is
+  // a tag nobody walks to: on map 1 more than four in ten evaporated.
+  it.each([
+    ['an enemy tag', 'A', 29, true],
+    ['an enemy tag', 'A', 31, false],
+    ['a team-mate’s tag', 'B', 14, true],
+    ['a team-mate’s tag', 'B', 16, false],
+  ] as const)('breaks off a fight for %s (team %s, %i m away): %s', (_what, team, metres, breaks) => {
+    const { mode } = rig();
+    kill(mode, 0, 100, 'B');
+    const target = mode.assign(body(1, team, 50 - metres, 0, 50));
+    expect(target).not.toBe(null);
+    expect(target!.priority >= OBJECTIVE_IGNORE_BELOW).toBe(breaks);
   });
 
   it('does nothing on arrival, because the tick already collected it', () => {

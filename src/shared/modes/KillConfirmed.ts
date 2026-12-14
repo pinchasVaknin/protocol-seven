@@ -99,6 +99,16 @@ const KILL_CONFIRMED_CONFIG: KillConfirmedConfig = {
   pointsPerConfirm: 150,
   pointsPerDeny: 100,
 };
+
+/**
+ * How near a tag has to be, in plan, for a bot to leave a fight for it, metres.
+ *
+ * An enemy tag is a point and is worth a longer walk than a team-mate's, which only stops one.
+ * The reach is long because at the top tiers a bot is nearly always aware of somebody: at
+ * twelve metres for a confirm, map 1's matches lost more than four tags in ten to the floor.
+ */
+const CONFIRM_BREAKS_OFF_WITHIN = 30;
+const DENY_BREAKS_OFF_WITHIN = 15;
 //#endregion
 
 // ==================================== CLASS KillConfirmed ===================================== \\
@@ -333,8 +343,9 @@ export class KillConfirmed extends GameMode implements ObjectiveProvider {
     t.z = best.z;
     t.radius = this.config.pickupRadius;
     t.action = 'collect';
-    // A tag close by is worth breaking off for; a distant one is a suggestion.
-    t.priority = bestScore > 14 ? 0.85 : 0.45;
+    // A tag within reach is worth breaking off for; a further one is a suggestion.
+    const reach = best.team === enemy ? CONFIRM_BREAKS_OFF_WITHIN : DENY_BREAKS_OFF_WITHIN;
+    t.priority = Math.hypot(bot.px - best.x, bot.pz - best.z) < reach ? 0.85 : 0.45;
     return t;
   }
 

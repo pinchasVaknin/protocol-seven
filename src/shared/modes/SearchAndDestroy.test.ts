@@ -6,6 +6,7 @@ import { DT } from '../core/Loop';
 import { Health } from '../player/Health';
 import { FOUNDRY_MAP } from '../world/maps/foundry';
 import type { Combatant } from '../ai/Combatant';
+import { OBJECTIVE_IGNORE_BELOW } from '../ai/ObjectiveIntent';
 import type { ModeDeps } from './GameMode';
 import { SND_CONFIG, SND_SKIRMISH_CONFIG, SearchAndDestroy } from './SearchAndDestroy';
 
@@ -508,6 +509,84 @@ describe('deciding a round', () => {
   });
 });
 
+/**
+ * What the attacking bots are told (map 1 playtest): they sat on a site the way the defenders
+ * did, one of them went for the bomb alone, and each picked the site nearest to itself, so a
+ * team split in two and the carrier's side of it was decided by a metre or two of floor.
+ */
+describe('the orders of the attacking side', () => {
+  /** Five attackers strung out from the bomb, nearest first, and one defender. */
+  function squad() {
+    const bomb = FOUNDRY_MAP.objectives.find((o) => o.kind === 'bombspawn')!.position;
+    const roster = [0, 1, 2, 3, 4].map((i) => body(100 + i, 'B', bomb.x + i * 2, 0, bomb.z));
+    roster.push(body(200, 'A', 0, 0, 30));
+    return rig(roster);
+  }
+
+  /** A copy of the order: `assign` hands every bot the same object. */
+  const order = (r: ReturnType<typeof squad>, i: number) => ({ ...r.mode.assign(r.roster[i]!)! });
+  const takes = (r: ReturnType<typeof squad>, i: number) => {
+    r.mode.carrierId = r.roster[i]!.entityId;
+  };
+
+  it('sends the whole side to the loose bomb, and one of them to take it', () => {
+    const r = squad();
+    expect(order(r, 0).action).toBe('collect');
+    for (const i of [1, 2, 3, 4]) {
+      const o = order(r, i);
+      expect([o.x, o.z]).toEqual([r.mode.bombX, r.mode.bombZ]);
+      expect(o.priority).toBeGreaterThanOrEqual(OBJECTIVE_IGNORE_BELOW);
+    }
+  });
+
+  it('keeps the two nearest with the carrier, and sends the rest on to the same site', () => {
+    const r = squad();
+    takes(r, 0);
+    const carrier = order(r, 0);
+    expect(carrier.action).toBe('plant');
+    for (const i of [1, 2]) {
+      const o = order(r, i);
+      expect([o.x, o.z]).toEqual([r.roster[0]!.px, r.roster[0]!.pz]);
+      expect(o.priority).toBeGreaterThanOrEqual(OBJECTIVE_IGNORE_BELOW);
+    }
+    for (const i of [3, 4]) expect(order(r, i).id).toBe(carrier.id);
+  });
+
+  it('sends the side to one site wherever each of them stands', () => {
+    const r = squad();
+    takes(r, 0);
+    const first = order(r, 0).id;
+    // Standing on the other site does not change where the carrier is going.
+    const other = r.mode.sites.find((s) => s.def.id !== first)!.def.position;
+    r.roster[0] = body(100, 'B', other.x, other.y, other.z);
+    expect(order(r, 0).id).toBe(first);
+  });
+
+  it('goes to the other site the next time the same body carries', () => {
+    const r = squad();
+    takes(r, 0);
+    const first = order(r, 0).id;
+    // The sides swap, so the same five are attacking again from the other team.
+    r.roster.forEach((c, i) => (r.roster[i] = { ...c, team: c.entityId === 200 ? 'B' : 'A' }));
+    r.mode.onRoundStart(2);
+    takes(r, 0);
+    expect(order(r, 0).id).not.toBe(first);
+  });
+
+  it('follows a carrier who is a player to whichever site the player makes for', () => {
+    const r = squad();
+    r.mode.manualPickup = (id) => id === 100;
+    takes(r, 0);
+    for (const site of r.mode.sites) {
+      const p = site.def.position;
+      r.roster[0] = body(100, 'B', p.x + 1, p.y, p.z);
+      // Two stay with the player; the two sent ahead are told where the player is making for.
+      const ahead = [1, 2, 3, 4].map((i) => order(r, i)).filter((o) => o.id !== 'snd_escort');
+      expect(ahead.map((o) => o.id)).toEqual([site.def.id, site.def.id]);
+    }
+  });
+});
+
 describe('starting a round over', () => {
   it('puts the bomb, the sites, the clock and the interaction back', () => {
     const r = pair();
@@ -596,16 +675,13 @@ describe('counting the living', () => {
 });
 
 describe('what the mode tells a bot to do', () => {
-  it('sends the nearest attacker for the bomb and the rest to a site', () => {
+  it('sends the nearest attacker for the bomb and the rest along with them', () => {
     const near = body(100, 'B', FOUNDRY_MAP.objectives[0]?.position.x ?? 0, 0, 0);
     const far = body(101, 'B', 500, 0, 500);
     const r = rig([near, far, body(200, 'A')]);
-    const forNear = r.mode.assign(near);
-    const forFar = r.mode.assign(far);
-    expect(forNear?.action).toBe('plant');
-    expect(forFar?.action).toBe('plant');
-    // One of them is sent to the bomb itself; the other to a site it will need.
-    expect([forNear?.priority, forFar?.priority]).toContain(0.6);
+    const sent = [near, far].map((c) => r.mode.assign(c)!.action);
+    // One of them takes the bomb, the other is told to stay with it.
+    expect(sent.sort()).toEqual(['collect', 'defend']);
   });
 
   it('tells the carrier to plant at a priority that breaks off a firefight', () => {
@@ -616,14 +692,15 @@ describe('what the mode tells a bot to do', () => {
     expect(target?.priority).toBe(0.9);
   });
 
-  it('tells an escort to head for the site without breaking off a fight', () => {
+  it('tells an escort to stay with the carrier, over a fight it has not closed with', () => {
     const r = pair();
-    takeBomb(r, r.roster[0] ?? body(100, 'B'));
+    const carrier = takeBomb(r, r.roster[0] ?? body(100, 'B'));
     const escort = body(101, 'B', 10, 0, 10);
     r.roster.push(escort);
     const target = r.mode.assign(escort);
-    expect(target?.action).toBe('defend');
-    expect(target?.priority).toBe(0.45);
+    expect([target?.x, target?.z]).toEqual([carrier.px, carrier.pz]);
+    expect(target?.priority).toBeGreaterThanOrEqual(OBJECTIVE_IGNORE_BELOW);
+    expect(target?.priority).toBeLessThan(0.9);
   });
 
   it('holds the attackers around the site after the plant rather than on it', () => {

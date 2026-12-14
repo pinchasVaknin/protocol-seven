@@ -117,6 +117,24 @@ export type BombState = 'CARRIED' | 'PLANTED' | 'DEFUSED' | 'EXPLODED';
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/** How many attackers stay with whoever is carrying the bomb. */
+const ESCORTS = 2;
+
+/** How near the bomb, or its carrier, counts as being with it, metres. */
+const ESCORT_RADIUS = 3;
+
+/**
+ * Going with the bomb outranks a fight that has not been closed with: over
+ * `OBJECTIVE_IGNORE_BELOW`, and under the carrier's and the fetcher's own.
+ */
+const ESCORT_PRIORITY = 0.55;
+
+/**
+ * Going on ahead to the site does not: below the threshold, so the bots sent forward fight
+ * what they meet instead of walking past it to stand on an empty site.
+ */
+const ADVANCE_PRIORITY = 0.45;
+
 export const SND_CONFIG: SearchDestroyConfig = {
   // Best of three: first side to two rounds takes the match (M7 playtest). Sides change
   // after round one, so in a two-round match each side attacks once.
@@ -259,6 +277,9 @@ export class SearchAndDestroy extends GameMode implements ObjectiveProvider {
   private roundOutcome: RoundResult | null = null;
 
   private roundIndex = 1;
+
+  /** The site this round's attackers are going for, settled when a bot first carries. */
+  private attackSite: ObjectiveZone | null = null;
 
   private readonly scratch: MutableObjectiveTarget = makeObjectiveTarget();
 
@@ -510,6 +531,7 @@ export class SearchAndDestroy extends GameMode implements ObjectiveProvider {
     this.ticksLeft = this.roundTicks(this.config.roundSeconds);
     this.bomb = 'CARRIED';
     this.plantedSite = null;
+    this.attackSite = null;
     this.bombTimer = 0;
     this.roundOutcome = null;
     this.graceTicks = Math.round(this.config.pickupGraceSeconds / DT);
@@ -877,20 +899,64 @@ export class SearchAndDestroy extends GameMode implements ObjectiveProvider {
   }
 
   /**
-   * Pre-plant, attacking: fetch the bomb, escort it, or plant it.
+   * Pre-plant, attacking: the side moves with the bomb.
    *
-   * Somebody has to fetch it before anybody can plant it, so the nearest attacker goes for it
-   * and the rest push the site they will need once it is in hand. The escort's priority is low
-   * enough not to break off a fight; the carrier's is high enough to break off anything.
+   * While it lies loose the nearest attacker takes it and the rest come along. Once it is in
+   * hand the two nearest stay with the carrier and the others go on ahead to the same site.
+   * Nobody is told to defend anything: an attacker holding a site before the bomb is there is
+   * doing the defenders' job, which is what the playtest saw both sides doing.
    */
   private assignAttacker(bot: Combatant): ObjectiveTarget | null {
-    if (this.carrierId < 0 && bot.entityId === this.nearestToBombId()) return this.bombTarget();
-
-    const site = this.nearestSite(bot);
+    if (this.carrierId < 0) {
+      if (bot.entityId === this.nearestToBombId()) return this.bombTarget();
+      return this.escortTarget(this.bombX, this.bombY, this.bombZ);
+    }
+    const carrier = this.combatant(this.carrierId);
+    if (carrier === undefined) return null;
+    const site = this.siteFor(carrier);
     if (site === null) return null;
-    if (this.carrierId < 0) return this.targetOf(site, 'plant', 0.6);
-    if (bot.entityId !== this.carrierId) return this.targetOf(site, 'defend', 0.45);
-    return this.targetOf(site, 'plant', 0.9);
+    if (bot === carrier) return this.targetOf(site, 'plant', 0.9);
+    if (this.isEscort(bot, carrier)) return this.escortTarget(carrier.px, carrier.py, carrier.pz);
+    return this.targetOf(site, 'plant', ADVANCE_PRIORITY);
+  }
+
+  /**
+   * Where this carrier's side is going.
+   *
+   * A player chooses by walking, so their team makes for the site they are nearest. A side
+   * with a bot carrying is given one site for the round, whoever picks the bomb up after: the
+   * round and the first carrier decide which, so it is not the same one every time and it does
+   * not change under the team's feet.
+   */
+  private siteFor(carrier: Combatant): ObjectiveZone | null {
+    if (this.manualPickup(carrier.entityId)) return this.nearestSite(carrier);
+    this.attackSite ??= this.sites[(this.roundIndex + carrier.entityId) % this.sites.length] ?? null;
+    return this.attackSite;
+  }
+
+  /** Whether fewer than `ESCORTS` of the carrier's side are nearer to it than this one. */
+  private isEscort(bot: Combatant, carrier: Combatant): boolean {
+    const mine = Math.hypot(bot.px - carrier.px, bot.pz - carrier.pz);
+    let nearer = 0;
+    for (const c of this.deps.roster) {
+      if (c === bot || c === carrier || c.team !== bot.team || !c.participating) continue;
+      if (Math.hypot(c.px - carrier.px, c.pz - carrier.pz) < mine) nearer++;
+    }
+    return nearer < ESCORTS;
+  }
+
+  /** The bomb, or whoever has it, as somebody to stay with. */
+  private escortTarget(x: number, y: number, z: number): ObjectiveTarget {
+    const t = this.scratch;
+    t.id = 'snd_escort';
+    t.label = 'BOMB';
+    t.x = x;
+    t.y = y;
+    t.z = z;
+    t.radius = ESCORT_RADIUS;
+    t.action = 'defend';
+    t.priority = ESCORT_PRIORITY;
+    return t;
   }
 
   /**

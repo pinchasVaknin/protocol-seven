@@ -159,6 +159,9 @@ export class SpawnSelector {
 
   private readonly candidateList: Candidate[] = [];
 
+  /** Whether the map placed Free-for-All spawns that the navmesh kept. */
+  private readonly hasFfaCandidates: boolean;
+
   /**
    * Which authored zones have a body on them, rebuilt at the head of every selection.
    *
@@ -260,6 +263,7 @@ export class SpawnSelector {
         });
       }
     }
+    this.hasFfaCandidates = this.candidateList.some((c) => c.team === 'FFA');
   }
   //#endregion
 
@@ -432,7 +436,11 @@ export class SpawnSelector {
   /**
    * May this candidate be considered for a spawn on `drawFrom`?
    *
-   * **Free-for-All opens the whole map** (post-M8 playtest). FFA keeps the two-team substrate
+   * **Free-for-All draws from its own zones when the map places any** (map 1 playtest). The
+   * team pairs stand metres apart at the two ends of the map, so they are not places to seat
+   * independent hostiles once the author has drawn places that are.
+   *
+   * **A map that places none opens the whole map to it** (post-M8 playtest). FFA keeps the two-team substrate
    * so that perception and spawn safety keep working — see `modes/FreeForAll.ts` — but the
    * *spawn zones* were an unintended casualty of that: eight independent hostiles were being
    * confined to whichever half of the map their substrate side owned, so half the arena was
@@ -451,7 +459,7 @@ export class SpawnSelector {
    * importer already refuses one without an Alpha and a Bravo.
    */
   private eligible(candidate: Candidate, drawFrom: BotTeam): boolean {
-    if (this.freeForAll) return true;
+    if (this.freeForAll) return !this.hasFfaCandidates || candidate.team === 'FFA';
     return candidate.team === drawFrom;
   }
 

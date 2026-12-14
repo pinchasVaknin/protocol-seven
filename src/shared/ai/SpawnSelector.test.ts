@@ -304,6 +304,29 @@ describe('choosing a spawn', () => {
     expect(r.selector.select('B', [], 1, 0, r.out)).toBe(true);
   });
 
+  it('draws Free-for-All from the FFA zones alone when the map places any', () => {
+    // The team pairs stand metres apart at the two ends: eight independent hostiles sent
+    // there spawn into each other, which is what the author drew FFA points to prevent.
+    const r = rig([zone('A', -20, 0), zone('B', 20, 0), zone('FFA', 0, 0, 2)]);
+    r.selector.freeForAll = true;
+    // An enemy on the FFA point does not send anybody back to a team's end.
+    const onIt = combatant(2, 'B', 0, 0);
+    for (let i = 0; i < 10; i++) {
+      r.selector.select(i % 2 === 0 ? 'A' : 'B', [onIt], 1, i * 100, r.out);
+      expect(Math.abs(r.out.x)).toBeLessThan(10);
+    }
+  });
+
+  it('draws Free-for-All from every zone on a map that places none', () => {
+    const r = rig([zone('A', -20, 0), zone('B', 20, 0)]);
+    r.selector.freeForAll = true;
+    // One team, and the enemy decides the end: both ends are open to it.
+    for (const at of [-20, 20]) {
+      r.selector.select('A', [combatant(2, 'B', at, 0)], 1, at + 100, r.out);
+      expect(Math.sign(r.out.x)).toBe(-Math.sign(at));
+    }
+  });
+
   it('still draws from its own side when an FFA zone is there too', () => {
     const r = rig([zone('A', -20, 0), zone('B', 20, 0), zone('FFA', 0, 0, 2)]);
     expect(r.selector.select('A', [], 1, 0, r.out)).toBe(true);

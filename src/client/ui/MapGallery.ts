@@ -34,6 +34,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import { el } from './Dom';
+import { makeIconSvg } from './WeaponIcons';
 import type { GameModeId } from '../../shared/modes/GameMode';
 import { findMap } from '../../shared/modes/ModeRegistry';
 import {
@@ -74,6 +75,19 @@ export const FADE_OUT_SECONDS = 0.6;
  */
 const PUSH = 0.03;
 
+/**
+ * The rifle, side on and pointing down the range: butt, body, grip, magazine, barrel.
+ *
+ * One path of plain rectangles rather than a drawing. At the size this is shown it has to
+ * read as a rifle in a glance and from the corner of the eye, and an outline with detail
+ * in it reads as a smudge.
+ */
+const RIFLE_PATH =
+  'M2 14 L12 11 L12 20 L2 18 Z M12 11 H38 V19 H12 Z M20 19 H26 L24 26 L18 25 Z ' +
+  'M28 19 H36 L35 27 H27 Z M38 13 H60 V16 H38 Z M54 9 H57 V13 H54 Z M20 7 H34 V11 H20 Z';
+
+/** The round itself: a case with an ogive on the nose, flying right. */
+const BULLET_PATH = 'M0 2.5 H3 V9.5 H0 Z M3 2 H12 C18 2 21.5 4.5 23 6 C21.5 7.5 18 10 12 10 H3 Z';
 
 /** One picture, end to end. */
 export const PICTURE_SECONDS = FADE_IN_SECONDS + HOLD_SECONDS + FADE_OUT_SECONDS;
@@ -94,7 +108,7 @@ export class MapGallery {
   private readonly ahead: HTMLImageElement;
   private readonly caption: HTMLElement;
   private readonly range: HTMLElement;
-  private readonly round: HTMLElement;
+  private readonly round: SVGSVGElement;
   private readonly trail: HTMLElement;
 
   /** The pictures in rotation, in order. At least one: a map always has its hero. */
@@ -135,18 +149,19 @@ export class MapGallery {
 
     this.caption = el('p', 'op-gallery__caption');
 
-    // The meter is a round sent down a rail at a target: how far it has flown is how much
-    // of the work is done, and the hit is the end of it. The human asked for the loading to
-    // be worth looking at (2026-12-14), and this is the game's own language for a distance.
+    // The meter is a rifle, a round in flight and a target: how far the round has flown is
+    // how much of the *world* is up, and the hit is the end of the loading. Two text glyphs
+    // stood in for the rifle and the target at first and read as punctuation; they are
+    // drawn now, and big enough to see (the human, 2026-12-14).
     this.range = el('div', 'op-gallery__range');
+    const rifle = makeIconSvg(RIFLE_PATH, '0 0 64 28', 'op-gallery__rifle');
+    const lane = el('div', 'op-gallery__lane');
     this.trail = el('div', 'op-gallery__trail');
-    this.round = el('div', 'op-gallery__round');
+    this.round = makeIconSvg(BULLET_PATH, '0 0 24 12', 'op-gallery__round');
     const rail = el('div', 'op-gallery__rail');
-    const muzzle = el('div', 'op-gallery__muzzle');
-    muzzle.textContent = '\u25B8';
+    lane.append(rail, this.trail, this.round);
     const target = el('div', 'op-gallery__target');
-    target.textContent = '\u25CE';
-    this.range.append(rail, this.trail, this.round, muzzle, target);
+    this.range.append(rifle, lane, target);
 
     // The name goes above the picture and the meter below it: the first thing read and the
     // last thing checked, with the map itself between them.

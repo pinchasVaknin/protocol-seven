@@ -1568,14 +1568,7 @@ export class Game {
     if (ready) this.gallery.requestClose();
     this.gallery.update(
       dt,
-      ready
-        ? 1
-        : readinessOf(
-            this.buildQueue.progress,
-            this.launchQueue,
-            this.soloScenery,
-            this.soloSceneryTotal,
-          ),
+      ready ? 1 : readinessOf(this.buildQueue.progress, this.soloScenery, this.soloSceneryTotal),
     );
     if (!this.gallery.closed) return;
 
@@ -2133,16 +2126,15 @@ function clampFov(v: number): number {
  */
 function readinessOf(
   progress: MapBuildProgress | null,
-  queue: LaunchQueue,
   scenery: LoadGate | null,
   sceneryTotal: number,
 ): number {
   const chunks = progress === null ? 0 : Math.max(0, progress.total);
-  const total = chunks + queue.total + sceneryTotal;
+  const total = chunks + sceneryTotal;
   if (total <= 0) return 0;
   const built = progress === null ? 0 : Math.min(progress.done, chunks);
   const read = scenery === null ? 0 : Math.min(scenery.progress.done, sceneryTotal);
-  return Math.min(1, (built + queue.finished + read) / total);
+  return Math.min(1, (built + read) / total);
 }
 
 /** Whether a map's scenery has been read, which a map that places none always has. */

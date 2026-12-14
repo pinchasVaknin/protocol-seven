@@ -4135,53 +4135,134 @@ body.op-locked #viewport {
   z-index: 21;
 }
 
+/* The ground the meter stands on: the foot of a bright picture is no place to read a
+   silhouette against, so the picture is darkened into it rather than the meter boxed. */
+.op-gallery::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 240px;
+  background: linear-gradient(to top, rgb(0 0 0 / 80%), rgb(0 0 0 / 0%));
+  pointer-events: none;
+}
+
+.op-gallery[hidden] {
+  display: none;
+}
+
+.op-gallery__shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  /* A still held for seconds reads as a freeze; a slow push reads as a shot. The scale is
+     set per frame from the rotation's own clock, so it cannot run on in a background tab
+     the way a CSS animation would. */
+  transform-origin: center;
+  will-change: opacity, transform;
+}
+
+/* The map's name, big, at the top: the gallery is also where the map is announced. */
+.op-gallery__caption {
+  position: relative;
+  margin: 0;
+  font-size: clamp(2.5rem, 7vw, 5.5rem);
+  line-height: 1;
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-display);
+  text-transform: uppercase;
+  color: var(--c-text);
+  /* It sits on whatever the picture happens to show, which is not a colour we chose. */
+  text-shadow: 0 2px 24px var(--c-void);
+}
+
+/* ---- the meter: a round sent across to a target, and the hit is the end of the loading --- */
 .op-gallery__range {
   position: relative;
-  width: min(420px, 60vw);
-  height: 22px;
+  width: min(780px, 80vw);
+  height: 76px;
   display: flex;
   align-items: center;
+  gap: var(--s-3);
+  /* Over the picture, which is the whole screen and often a bright one, so the rifle and
+     the target carry their own contrast rather than borrowing the page's. */
+  color: var(--c-text);
+  z-index: 1;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 85%));
+}
+
+/* The rifle. Big enough to be read as a rifle rather than taken for a dash. */
+.op-gallery__rifle {
+  flex: 0 0 auto;
+  width: 104px;
+  height: 46px;
+  fill: currentColor;
+}
+
+/* The flight path: everything between the muzzle and the target, and nothing else. */
+.op-gallery__lane {
+  position: relative;
+  flex: 1 1 auto;
+  height: 76px;
 }
 
 .op-gallery__rail {
   position: absolute;
   left: 0;
   right: 0;
+  top: 50%;
   height: 1px;
   background: var(--c-line);
 }
 
-.op-gallery__muzzle,
+/* The target: three rings and a bull, drawn rather than spelled with a glyph. */
 .op-gallery__target {
+  position: relative;
+  flex: 0 0 auto;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 3px solid currentColor;
+  box-shadow:
+    inset 0 0 0 9px transparent,
+    inset 0 0 0 12px currentColor;
+  transition:
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.op-gallery__target::after {
+  content: '';
   position: absolute;
-  color: var(--c-text-dim);
-  font-size: 0.8rem;
-  line-height: 1;
-}
-
-.op-gallery__muzzle {
-  left: 0;
-}
-
-.op-gallery__target {
-  right: 0;
-  transition: color var(--dur-fast) var(--ease);
+  inset: 50% auto auto 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* Struck: the target lights up, and that is the whole announcement that loading is done. */
 .op-gallery__range[data-hit='1'] .op-gallery__target {
   color: var(--c-accent);
-  text-shadow: 0 0 12px var(--c-accent);
+  box-shadow:
+    inset 0 0 0 9px transparent,
+    inset 0 0 0 12px var(--c-accent),
+    0 0 24px var(--c-accent);
 }
 
 /* The round in flight. Its position is the real readiness, so it cannot lie about progress. */
 .op-gallery__round {
   position: absolute;
   left: 0;
-  width: 14px;
-  height: 2px;
-  background: var(--c-accent);
-  box-shadow: 0 0 8px var(--c-accent);
+  top: 50%;
+  width: 42px;
+  height: 21px;
+  margin: -10px 0 0 -21px;
+  fill: var(--c-accent);
+  filter: drop-shadow(0 0 9px var(--c-accent));
   transition: left var(--dur-fast) linear;
 }
 
@@ -4189,12 +4270,15 @@ body.op-locked #viewport {
 .op-gallery__trail {
   position: absolute;
   left: 0;
+  top: 50%;
   width: 0;
-  height: 1px;
+  height: 3px;
+  margin-top: -1px;
   background: var(--c-accent);
-  opacity: 0.45;
+  opacity: 0.4;
   transition: width var(--dur-fast) linear;
 }
+
 /* The picture after this one, through the browser early and never on screen. */
 .op-gallery__ahead {
   position: absolute;

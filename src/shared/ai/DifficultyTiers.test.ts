@@ -120,6 +120,20 @@ describe('the shipped tiers', () => {
     }
   });
 
+  // Skill is aim and reaction. Nerve is a ladder of its own and starts high: a Recruit that
+  // hid at the first hit never finished anybody off.
+  it('breaks for cover later and pushes harder the higher the tier', () => {
+    let previousCover = 0.5;
+    let previousPush = 0.44;
+    for (const tier of BOT_TIERS) {
+      const cfg = DEFAULT_TIERS[tier];
+      expect(cfg.coverHealthFraction).toBeLessThan(previousCover);
+      expect(cfg.pushAggression).toBeGreaterThan(previousPush);
+      previousCover = cfg.coverHealthFraction;
+      previousPush = cfg.pushAggression;
+    }
+  });
+
   it('gives a Recruit no grenades at all, which is the gate the tier owns', () => {
     expect(DEFAULT_TIERS.RECRUIT.grenadeChance).toBe(0);
     expect(DEFAULT_TIERS.VETERAN.grenadeChance).toBeGreaterThan(0);

@@ -75,13 +75,19 @@ const AT = { x: -20, y: 0.05, z: -14 };
  */
 const OPEN = { x: -10.5, y: 0.05, z: 1.5 };
 
-/** Regular, with every die loaded to zero: no push roll, no flank roll, no strafe. */
+/**
+ * Regular, with every die loaded to zero: no push roll, no flank roll, no strafe.
+ *
+ * The break point is pinned too, so that "badly hurt" in these tests means half health whatever
+ * the shipped ladder says it means.
+ */
 const CALM: TierTable = (() => {
   const table = cloneTierTable(DEFAULT_TIERS);
   for (const tier of ['RECRUIT', 'REGULAR', 'HARDENED', 'VETERAN'] as const) {
     table[tier].pushAggression = 0;
     table[tier].flankChance = 0;
     table[tier].strafeBias = 0;
+    table[tier].coverHealthFraction = 0.65;
   }
   return table;
 })();

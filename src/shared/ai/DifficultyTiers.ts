@@ -208,6 +208,11 @@ export const BOT_DIFFICULTY_BLURBS: Readonly<Record<BotDifficulty, string>> = {
  * values and did not move: a 0.15-0.22 s reaction, the tracking error on a moving target, the
  * recoil the weapon itself walks up, the burst length, and the fact that a bot shoots at where
  * it last *saw* you.
+ *
+ * **Nerve is a second ladder** (map 1 playtest). `coverHealthFraction` and `pushAggression`
+ * used to start at 0.8 and 0.12, so a Recruit hid after one hit and three fights in four ended
+ * with nobody dead. Every tier now holds until under half health and leans forward, and each
+ * step up still holds longer and pushes harder than the one below it.
  */
 export const DEFAULT_TIERS: TierTable = {
   RECRUIT: {
@@ -229,13 +234,13 @@ export const DEFAULT_TIERS: TierTable = {
     burstPauseMax: 1.0,
     engageRange: 34,
     adsRange: 16,
-    pushAggression: 0.12,
+    pushAggression: 0.45,
     peekRate: 0.3,
     peekDuration: 0.7,
     flankChance: 0.05,
     strafeBias: 0.2,
     strafePeriod: 1.3,
-    coverHealthFraction: 0.8,
+    coverHealthFraction: 0.45,
     memorySeconds: 3.0,
     // A Recruit never throws. `EquipmentDef.minBotTier` gates *what* each tier may carry;
     // this gates whether it uses it at all, and the two together are S6.3's "gated by
@@ -264,13 +269,13 @@ export const DEFAULT_TIERS: TierTable = {
     burstPauseMax: 0.75,
     engageRange: 40,
     adsRange: 14,
-    pushAggression: 0.25,
+    pushAggression: 0.55,
     peekRate: 0.5,
     peekDuration: 0.8,
     flankChance: 0.15,
     strafeBias: 0.4,
     strafePeriod: 1.1,
-    coverHealthFraction: 0.65,
+    coverHealthFraction: 0.4,
     memorySeconds: 4.0,
     grenadeChance: 0.35,
     grenadeCooldown: 22,
@@ -296,13 +301,13 @@ export const DEFAULT_TIERS: TierTable = {
     burstPauseMax: 0.55,
     engageRange: 44,
     adsRange: 12,
-    pushAggression: 0.4,
+    pushAggression: 0.6,
     peekRate: 0.75,
     peekDuration: 0.9,
     flankChance: 0.28,
     strafeBias: 0.6,
     strafePeriod: 0.95,
-    coverHealthFraction: 0.5,
+    coverHealthFraction: 0.35,
     memorySeconds: 5.0,
     grenadeChance: 0.55,
     grenadeCooldown: 16,
@@ -334,13 +339,13 @@ export const DEFAULT_TIERS: TierTable = {
     // miss, and they dragged the tier's hit rate below Hardened's.
     engageRange: 46,
     adsRange: 10,
-    pushAggression: 0.55,
+    pushAggression: 0.65,
     peekRate: 1.0,
     peekDuration: 1.0,
     flankChance: 0.4,
     strafeBias: 0.75,
     strafePeriod: 0.8,
-    coverHealthFraction: 0.38,
+    coverHealthFraction: 0.3,
     memorySeconds: 6.0,
     grenadeChance: 0.75,
     grenadeCooldown: 12,

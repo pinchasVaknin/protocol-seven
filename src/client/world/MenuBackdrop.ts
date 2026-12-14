@@ -108,6 +108,17 @@ const ORBIT_SAMPLES = 24;
 /** Of one menu frame, how long may go on uploading the backdrop's textures. */
 const UPLOAD_BUDGET_MS = 8;
 
+/**
+ * A map at least this wide is looked at from the air, going round its middle: a walk down one
+ * street of Crownstone (120 m) showed a fountain and little else (the human, 2026-12-15). The
+ * arenas, 80 m and under, keep the walk.
+ */
+const AERIAL_MIN_WIDTH = 100;
+/** The aerial circle, as shares of the map's width: how far out, and how high. */
+const AERIAL_RADIUS = 0.45;
+const AERIAL_HEIGHT = 0.24;
+const AERIAL_LANE = 'THE WHOLE MAP';
+
 const VISTA_BACK = 14;
 const VISTA_LIFT = 0.6;
 //#endregion
@@ -468,6 +479,9 @@ export class MenuBackdrop {
  * navBounds' centre`, which is `ModePanel.measureLanes`' fallback for the same absence.
  */
 function planCameraPath(map: LoadedMap): CameraPath {
+  const aerial = aerialOrbit(map);
+  if (aerial !== null) return aerial;
+
   const lanes = candidateLanes(map.def, map);
   const middle = middleLane(lanes);
   const { best, spine } = probeLanes(map, lanes, middle);
@@ -484,6 +498,22 @@ function planCameraPath(map: LoadedMap): CameraPath {
 
   // The hold: the best lane's end, run 0, swaying.
   return best ?? probeDolly(map, 'MAP', { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+}
+
+/** The wide circle over a large map's middle, or null for a map small enough to walk. */
+function aerialOrbit(map: LoadedMap): Orbit | null {
+  const b = map.navBounds;
+  const width = Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+  if (width < AERIAL_MIN_WIDTH) return null;
+  return {
+    kind: 'orbit',
+    cx: (b.min.x + b.max.x) / 2,
+    cy: 0,
+    cz: (b.min.z + b.max.z) / 2,
+    radius: width * AERIAL_RADIUS,
+    height: width * AERIAL_HEIGHT,
+    lane: AERIAL_LANE,
+  };
 }
 
 /**
@@ -649,6 +679,9 @@ function placeOrbitCamera(cam: THREE.PerspectiveCamera, d: Orbit, elapsed: numbe
 
 /** What the log says the camera is doing, and why it is not doing something better. */
 function describeCameraPath(path: CameraPath): string {
+  if (path.kind === 'orbit' && path.lane === AERIAL_LANE) {
+    return `orbit over the whole map, ${path.radius.toFixed(0)} m out and ${path.height.toFixed(0)} m up.`;
+  }
   if (path.kind === 'orbit') {
     return `orbit over ${path.lane}, ${path.radius} m out and ${path.height} m up ` +
       `(no lane runs ${MIN_RUN} m free at eye height).`;

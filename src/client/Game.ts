@@ -1506,6 +1506,14 @@ export class Game {
     if (!this.buildQueue.hasReady(mapId)) this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
     this.gallery.show(mapId, this.selection.modeId);
+    // The cursor is taken here, in the click that started this, and not when the match
+    // opens. A browser only grants it on a fresh gesture, and the pictures now stand
+    // between the two for five seconds or more -- long enough that the gesture has expired
+    // by the time the world is up, which left the player clicking the screen again to aim
+    // (the human, 2026-12-14). Arming at the match stays, as the way back after Escape.
+    if (this.world?.botHarness == null && !this.matchHarness.isRunning) {
+      this.input.requestPointerLock();
+    }
     // The pictures the player is about to look at, then the map's models behind them. Both
     // are warmed here rather than left to race: the launch does not end until they are in.
     const pictures = galleryPaths(mapId, this.selection.modeId);

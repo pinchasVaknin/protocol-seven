@@ -5,8 +5,8 @@
  *   node scripts/tactics-bench.mjs run <out.json> [--seed 1000] [--matches 10]
  *   node scripts/tactics-bench.mjs compare <a.json> <b.json>
  *
- * `run` builds the server, then plays `--matches` bot-only matches in each of seven cells
- * (three TDM maps, then DOM, KC, SND and FFA on Foundry) with `main.js --tactics`, reads the
+ * `run` builds the server, then plays `--matches` bot-only matches in each of eight cells
+ * (three TDM maps, then DOM, KC, SND and FFA on Foundry, then TDM on map 1) with `main.js --tactics`, reads the
  * `match.tactics` and `match.end` lines, **sums the raw counters over the matches and only then
  * divides**, prints the table and writes it as JSON. A ratio of ratios would weight a short
  * match like a long one; a ratio of sums does not.
@@ -29,6 +29,7 @@ export const CELLS = [
   { id: 'foundry KC', map: 'mp_foundry', mode: 'KC', bots: 10 },
   { id: 'foundry SND', map: 'mp_foundry', mode: 'SND', bots: 10 },
   { id: 'foundry FFA', map: 'mp_foundry', mode: 'FFA', bots: 8 },
+  { id: 'map1 TDM', map: 'mp_map1', mode: 'TDM', bots: 10 },
 ];
 
 const STATES = [

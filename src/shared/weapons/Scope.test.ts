@@ -32,7 +32,7 @@ describe('the shipped scope profile', () => {
       breathSeconds: 3.2,
       breathRecovery: 4.5,
       breathHoldScale: 0.08,
-      zoomLow: 2,
+      zoomLow: 2.5,
       zoomHigh: 4,
       glint: true,
     });

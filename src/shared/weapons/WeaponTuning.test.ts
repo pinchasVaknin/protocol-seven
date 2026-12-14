@@ -153,7 +153,7 @@ describe('a weapon with no scope', () => {
 
   it('reads the real numbers on a weapon that has one', () => {
     expect(SCOPE_KEYS.map((key) => readWeaponNumber(requireWeapon('sniper_kestrel'), key))).toEqual([
-      0.55, 0.42, 3.2, 4.5, 0.08, 2, 4,
+      0.55, 0.42, 3.2, 4.5, 0.08, 2.5, 4,
     ]);
   });
 });

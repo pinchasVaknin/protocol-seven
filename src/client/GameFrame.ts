@@ -185,8 +185,8 @@ export class GameFrame {
   /**
    * The scope's zoom level: the press that switches it, the lens, and the sensitivity to match.
    *
-   * 2 / zoom leaves the low level turning as fast as a scope always has and halves it at twice
-   * the magnification, so the picture crosses the screen at the same speed on both.
+   * 2 / zoom keeps a picture crossing the screen at one speed on either level: the mouse turns
+   * a 2x lens as fast as the hip, and any longer one proportionally slower.
    */
   private updateZoom(world: MatchWorld, def: WeaponDef): void {
     const { input } = this.deps;

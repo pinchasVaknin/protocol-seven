@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Brush, MapDef } from '../../shared/world/maps/types';
-import { MortarOverlay } from './MortarOverlay';
+import { MortarOverlay, type MortarSituation } from './MortarOverlay';
+import type { BombInfo } from '../../shared/modes/GameMode';
 import { FakeElement } from './testing/dom';
 
 /**
@@ -100,6 +101,9 @@ class RecordingContext {
   }
   rotate(...a: number[]): void {
     this.push('rotate', ...a);
+  }
+  scale(...a: number[]): void {
+    this.push('scale', ...a);
   }
   drawImage(): void {
     this.push('drawImage');
@@ -510,5 +514,104 @@ describe('dispose', () => {
     expect(r.host.children).toHaveLength(1);
     r.overlay.dispose();
     expect(r.host.children).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------- where you are
+
+describe('finding your way on the map', () => {
+  const flag = { id: 'flag-a', kind: 'flag', position: { x: 5, y: 0, z: -5 } };
+  const site = { id: 'site-a', kind: 'bombsite', position: { x: -5, y: 0, z: 5 } };
+  const def = mapDef({ objectives: [flag, site] } as unknown as Partial<MapDef>);
+
+  function situation(over: Partial<MortarSituation> = {}): MortarSituation {
+    return { selfX: 0, selfZ: 0, team: 'A', objectiveKinds: [], objectiveStates: [], bomb: null, ...over };
+  }
+
+  function bomb(over: Partial<BombInfo>): BombInfo {
+    return { state: 'CARRIED', carrierId: -1, attackers: 'A', x: 2, y: 0, z: 3, ...over } as BombInfo;
+  }
+
+  /** One frame's calls with the cursor out of the way in a corner. */
+  function frame(now: MortarSituation, yaw = 0): string[] {
+    const r = rig(def);
+    r.overlay.show(now.selfX, now.selfZ, yaw);
+    r.overlay.moveBy(-999, -999);
+    r.live.calls.length = 0;
+    r.overlay.update(0, 1, now);
+    return r.live.calls;
+  }
+
+  it('puts an arrow where the player stands, pointing the way they faced when it opened', () => {
+    const calls = frame(situation({ selfX: 2, selfZ: -4 }), 1.25);
+    const at = calls.indexOf('translate(108,54)');
+    expect(at).toBeGreaterThan(-1);
+    expect(calls[at + 1]).toBe('rotate(-1.25)');
+    // Bigger than the minimap's: this canvas is shrunk to fit the screen.
+    expect(calls[at + 2]).toBe('scale(2.5,2.5)');
+    expect(calls.slice(at + 4, at + 9)).toEqual([
+      'beginPath',
+      'moveTo(0,-9)',
+      'lineTo(6,7)',
+      'lineTo(0,3)',
+      'lineTo(-6,7)',
+    ]);
+  });
+
+  it('draws that arrow in light blue with a white edge around it', () => {
+    const calls = frame(situation());
+    const arrow = calls.slice(calls.indexOf('scale(2.5,2.5)'));
+    expect(arrow[1]).toBe('fillStyle=#8fd8f5');
+    // The edge is stroked and the body filled again over its inner half.
+    expect(arrow.slice(arrow.indexOf('closePath') + 1, arrow.indexOf('restore'))).toEqual([
+      'fill',
+      'strokeStyle=#ffffff',
+      'lineWidth=2',
+      'stroke',
+      'fill',
+    ]);
+  });
+
+  it('marks only the objectives this mode plays, at their place on the map', () => {
+    const flags = frame(situation({ objectiveKinds: ['flag'] }));
+    expect(flags).toContain('setTransform(9,0,0,9,90,90)');
+    expect(flags).toContain('arc(5,-5,1.5,0,6.283185307179586)');
+    expect(flags).not.toContain('moveTo(-5,3.4)');
+
+    const sites = frame(situation({ objectiveKinds: ['bombsite'] }));
+    expect(sites).toContain('moveTo(-5,3.4)');
+    expect(sites).not.toContain('arc(5,-5,1.5,0,6.283185307179586)');
+
+    const none = frame(situation({ objectiveKinds: [] }));
+    expect(none).not.toContain('arc(5,-5,1.5,0,6.283185307179586)');
+    expect(none).not.toContain('moveTo(-5,3.4)');
+  });
+
+  it('outlines the objectives heavily enough to read on a canvas shrunk to the screen', () => {
+    const calls = frame(situation({ objectiveKinds: ['bombsite'] }));
+    expect(calls).toContain(`lineWidth=${5 / 9}`);
+  });
+
+  it('colours a flag by whose it is, as the minimap does', () => {
+    const held = frame(
+      situation({
+        objectiveKinds: ['flag'],
+        objectiveStates: [{ id: 'flag-a', owner: 'ENEMY', progress: 0, contested: false }],
+      }),
+    );
+    const neutral = frame(situation({ objectiveKinds: ['flag'] }));
+    const inkAt = (calls: string[]): string | undefined =>
+      calls.slice(0, calls.indexOf('arc(5,-5,1.5,0,6.283185307179586)')).filter((c) => c.startsWith('strokeStyle=')).pop();
+    expect(inkAt(held)).not.toBe(inkAt(neutral));
+  });
+
+  it('shows the planted bomb to both sides, a dropped one to attackers, a carried one to nobody', () => {
+    const marked = (now: Partial<MortarSituation>): boolean => frame(situation(now)).includes('moveTo(2,1.6)');
+    expect(marked({ bomb: bomb({ state: 'PLANTED' }), team: 'B' })).toBe(true);
+    expect(marked({ bomb: bomb({ state: 'PLANTED' }), team: 'A' })).toBe(true);
+    expect(marked({ bomb: bomb({ state: 'CARRIED', carrierId: -1 }), team: 'A' })).toBe(true);
+    expect(marked({ bomb: bomb({ state: 'CARRIED', carrierId: -1 }), team: 'B' })).toBe(false);
+    expect(marked({ bomb: bomb({ state: 'CARRIED', carrierId: 7 }), team: 'A' })).toBe(false);
+    expect(marked({ bomb: bomb({ state: 'EXPLODED' }), team: 'A' })).toBe(false);
   });
 });

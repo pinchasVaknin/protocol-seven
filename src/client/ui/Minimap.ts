@@ -303,43 +303,7 @@ export class Minimap {
   }
 
   private drawObjectives(ctx: CanvasRenderingContext2D, scale: number): void {
-    ctx.lineWidth = 2 / scale;
-    for (const o of this.objectives) {
-      if (this.objectiveKinds !== null && !this.objectiveKinds.includes(o.kind)) continue;
-      // M7: ownership colours the pip and a capture in progress draws an arc around it.
-      const state = this.objectiveStates.find((entry) => entry.id === o.id);
-      const colour = objectiveInk(state);
-      ctx.fillStyle = colour;
-      ctx.strokeStyle = colour;
-
-      ctx.beginPath();
-      tracePip(ctx, o);
-      // A held objective is filled; neutral or contested is outline only.
-      if (state !== undefined && state.owner !== 'NONE' && !state.contested) {
-        ctx.globalAlpha = 0.35;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-      ctx.stroke();
-
-      if (state !== undefined && state.progress > 0.001) {
-        this.drawCaptureArc(ctx, o, state.progress, scale);
-      }
-    }
-  }
-
-  /** The ring around a pip that is changing hands, and the line width put back after it. */
-  private drawCaptureArc(
-    ctx: CanvasRenderingContext2D,
-    o: ObjectiveDef,
-    progress: number,
-    scale: number,
-  ): void {
-    ctx.lineWidth = 3 / scale;
-    ctx.beginPath();
-    ctx.arc(o.position.x, o.position.z, 2.4, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
-    ctx.stroke();
-    ctx.lineWidth = 2 / scale;
+    drawObjectivePips(ctx, this.objectives, this.objectiveKinds, this.objectiveStates, scale);
   }
 
   private drawPings(ctx: CanvasRenderingContext2D, scale: number, dt: number): void {
@@ -432,14 +396,7 @@ export class Minimap {
   /** The player, always at the centre and always pointing up. */
   private drawLocal(ctx: CanvasRenderingContext2D, half: number): void {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = ink.local;
-    ctx.beginPath();
-    ctx.moveTo(half, half - 9);
-    ctx.lineTo(half + 6, half + 7);
-    ctx.lineTo(half, half + 3);
-    ctx.lineTo(half - 6, half + 7);
-    ctx.closePath();
-    ctx.fill();
+    drawLocalArrow(ctx, half, half);
   }
 
   /**
@@ -548,6 +505,76 @@ export function drawProps(ctx: CanvasRenderingContext2D, def: MapDef): void {
 }
 
 /** The colour a pip is drawn in: whose it is, or nobody's. */
+/**
+ * The pips for the objectives a mode plays, in world units: the caller has the map's transform
+ * set, and `scale` is its pixels per metre so the outlines keep one width on screen. The
+ * minimap and the mortar map both draw through here; `stroke` is the outline in canvas pixels.
+ */
+export function drawObjectivePips(
+  ctx: CanvasRenderingContext2D,
+  objectives: readonly ObjectiveDef[],
+  kinds: readonly ObjectiveKind[] | null,
+  states: readonly MinimapObjectiveState[],
+  scale: number,
+  stroke = 2,
+): void {
+  ctx.lineWidth = stroke / scale;
+  for (const o of objectives) {
+    if (kinds !== null && !kinds.includes(o.kind)) continue;
+    // M7: ownership colours the pip and a capture in progress draws an arc around it.
+    const state = states.find((entry) => entry.id === o.id);
+    const colour = objectiveInk(state);
+    ctx.fillStyle = colour;
+    ctx.strokeStyle = colour;
+
+    ctx.beginPath();
+    tracePip(ctx, o);
+    // A held objective is filled; neutral or contested is outline only.
+    if (state !== undefined && state.owner !== 'NONE' && !state.contested) {
+      ctx.globalAlpha = 0.35;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.stroke();
+
+    if (state !== undefined && state.progress > 0.001) {
+      drawCaptureArc(ctx, o, state.progress, scale, stroke);
+    }
+  }
+}
+
+/** The player's own arrow in canvas pixels, pointing up: the caller turns the canvas. */
+export function drawLocalArrow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  colour: string = ink.local,
+): void {
+  ctx.fillStyle = colour;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 9);
+  ctx.lineTo(x + 6, y + 7);
+  ctx.lineTo(x, y + 3);
+  ctx.lineTo(x - 6, y + 7);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** The ring around a pip that is changing hands, and the line width put back after it. */
+function drawCaptureArc(
+  ctx: CanvasRenderingContext2D,
+  o: ObjectiveDef,
+  progress: number,
+  scale: number,
+  stroke: number,
+): void {
+  ctx.lineWidth = (stroke * 1.5) / scale;
+  ctx.beginPath();
+  ctx.arc(o.position.x, o.position.z, 2.4, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = stroke / scale;
+}
+
 function objectiveInk(state: MinimapObjectiveState | undefined): string {
   if (state === undefined || state.owner === 'NONE') return ink.neutral;
   return state.owner === 'FRIENDLY' ? ink.friendly : ink.hostile;

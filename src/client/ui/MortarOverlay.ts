@@ -44,8 +44,10 @@
 //#region Imports
 import { el } from './Dom';
 import { clamp } from '../../shared/core/MathUtil';
-import type { MapDef } from '../../shared/world/maps/types';
-import { drawBrushes, drawProps } from './Minimap';
+import type { BotTeam } from '../../shared/core/Vocabulary';
+import type { BombInfo } from '../../shared/modes/GameMode';
+import type { MapDef, ObjectiveKind } from '../../shared/world/maps/types';
+import { drawBrushes, drawLocalArrow, drawObjectivePips, drawProps, type MinimapObjectiveState } from './Minimap';
 //#endregion
 
 // =========================================== TYPES ============================================ \\
@@ -56,6 +58,21 @@ export interface MortarOverlayDeps {
   /** Called with world coordinates when the player confirms a target. */
   readonly onConfirm: (x: number, z: number) => void;
   readonly onCancel: () => void;
+}
+
+/**
+ * What the map is drawn against this frame: where the player is and what the mode puts on the
+ * ground. Enemies are not in it, so the screen cannot show one.
+ */
+export interface MortarSituation {
+  readonly selfX: number;
+  readonly selfZ: number;
+  /** The viewer's side, which decides whether a dropped bomb is theirs to see. */
+  readonly team: BotTeam;
+  /** The minimap's own two lists, so the two screens cannot disagree about an objective. */
+  readonly objectiveKinds: readonly ObjectiveKind[] | null;
+  readonly objectiveStates: readonly MinimapObjectiveState[];
+  readonly bomb: BombInfo | null;
 }
 //#endregion
 
@@ -71,6 +88,21 @@ const PX_PER_M = 9;
  */
 const COLOR_CURSOR = '#e8604c';
 const COLOR_GRID = 'rgba(232, 234, 238, 0.06)';
+const COLOR_BOMB = '#f2c14e';
+
+/**
+ * The player's own arrow: its size against the minimap's, a blue no objective uses, and the
+ * white edge that finds it on a busy map.
+ */
+const SELF_SCALE = 2.5;
+const COLOR_SELF = '#8fd8f5';
+const COLOR_SELF_EDGE = '#ffffff';
+
+/** The objectives' outline, canvas pixels: the minimap's 2 vanishes on a shrunk canvas. */
+const PIP_STROKE_PX = 5;
+
+/** Half the bomb marker's width, metres. */
+const BOMB_MARK_M = 1.4;
 //#endregion
 
 // ==================================== CLASS MortarOverlay ===================================== \\
@@ -96,6 +128,11 @@ export class MortarOverlay {
   private readonly heightPx: number;
   private open = false;
   private phase = 0;
+  /**
+   * The way the player faced when the map came up. Held, because moving the mortar's mark
+   * turns the view underneath, and an arrow that swings with the mouse points at nothing.
+   */
+  private heading = 0;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -139,8 +176,9 @@ export class MortarOverlay {
   }
 
   /** Open over the player's own position, which is the least surprising starting cursor. */
-  show(playerX: number, playerZ: number): void {
+  show(playerX: number, playerZ: number, playerYaw = 0): void {
     if (this.raster === null) this.raster = this.buildRaster();
+    this.heading = playerYaw;
     this.markX = playerX;
     this.markZ = playerZ;
     this.open = true;
@@ -173,7 +211,7 @@ export class MortarOverlay {
   }
 
   /** One frame. Only runs while open, so a closed overlay costs nothing. */
-  update(dt: number, scatterRadius: number): void {
+  update(dt: number, scatterRadius: number, now?: MortarSituation): void {
     if (!this.open || this.raster === null) return;
     this.phase = (this.phase + dt * 2.4) % (Math.PI * 2);
 
@@ -183,6 +221,7 @@ export class MortarOverlay {
     ctx.fillStyle = 'rgba(9, 11, 14, 0.88)';
     ctx.fillRect(0, 0, this.widthPx, this.heightPx);
     ctx.drawImage(this.raster, 0, 0);
+    if (now !== undefined) this.drawGround(now);
 
     // The strike zone, at the real scatter radius — what you see is what lands.
     const cx = (this.markX - this.minX) * PX_PER_M;
@@ -191,6 +230,8 @@ export class MortarOverlay {
 
     this.drawStrikeZone(cx, cz, r);
     this.drawCrosshairs(cx, cz);
+    // Over the strike zone: a mark dropped on top of yourself must not hide that you are there.
+    if (now !== undefined) this.drawSelf(now);
   }
 
   dispose(): void {
@@ -239,6 +280,41 @@ export class MortarOverlay {
     }
   }
 
+  /** The mode's objectives and the bomb, under the strike zone. */
+  private drawGround(now: MortarSituation): void {
+    const ctx = this.ctx;
+    ctx.setTransform(PX_PER_M, 0, 0, PX_PER_M, -this.minX * PX_PER_M, -this.minZ * PX_PER_M);
+    drawObjectivePips(ctx, this.deps.mapDef.objectives, now.objectiveKinds ?? [], now.objectiveStates, PX_PER_M, PIP_STROKE_PX);
+    const bomb = now.bomb;
+    if (bomb !== null && seesBomb(bomb, now.team)) {
+      ctx.fillStyle = COLOR_BOMB;
+      ctx.beginPath();
+      ctx.moveTo(bomb.x, bomb.z - BOMB_MARK_M);
+      ctx.lineTo(bomb.x + BOMB_MARK_M, bomb.z);
+      ctx.lineTo(bomb.x, bomb.z + BOMB_MARK_M);
+      ctx.lineTo(bomb.x - BOMB_MARK_M, bomb.z);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  private drawSelf(now: MortarSituation): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate((now.selfX - this.minX) * PX_PER_M, (now.selfZ - this.minZ) * PX_PER_M);
+    // Forward is (-sin yaw, -cos yaw), which is the up-pointing arrow turned by -yaw.
+    ctx.rotate(-this.heading);
+    ctx.scale(SELF_SCALE, SELF_SCALE);
+    drawLocalArrow(ctx, 0, 0, COLOR_SELF);
+    ctx.strokeStyle = COLOR_SELF_EDGE;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Over the inner half of the edge, so the white stays outside and the blue keeps its size.
+    ctx.fill();
+    ctx.restore();
+  }
+
   /** The disc the shells will land in, and the pulsing ring that makes it findable. */
   private drawStrikeZone(cx: number, cz: number, r: number): void {
     const ctx = this.ctx;
@@ -276,5 +352,12 @@ export class MortarOverlay {
 
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
-/** Every solid brush, walls first, in this file's own classification. */
+/**
+ * A planted bomb is everybody's to know. A dropped one is marked for the side that can pick it
+ * up, and a carried one for nobody: its position is a living player's.
+ */
+function seesBomb(bomb: BombInfo, team: BotTeam): boolean {
+  if (bomb.state === 'PLANTED') return true;
+  return bomb.state === 'CARRIED' && bomb.carrierId < 0 && bomb.attackers === team;
+}
 //#endregion

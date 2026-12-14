@@ -1119,8 +1119,15 @@ export class Match {
         // the object it points at are the same frame's answer (round 4, F2).
         this.objectives.readBombBearing(bombBearingScratch);
         this.ui.hud.setObjectiveBearing(bombBearingScratch.active, bombBearingScratch.x, bombBearingScratch.z);
-        this.mortarOverlay.update(dt, MORTAR_MARK_RADIUS);
         const sim = this.deps.player.sim;
+        this.mortarOverlay.update(dt, MORTAR_MARK_RADIUS, {
+            selfX: sim.x,
+            selfZ: sim.z,
+            team: this.localTeam,
+            objectiveKinds: this.ui.hud.minimap.objectiveKinds,
+            objectiveStates: this.ui.hud.minimap.objectiveStates,
+            bomb: this.mode.bombInfo,
+        });
         this.ui.update(this.flow, sim.x, sim.z, sim.yaw, dt);
         this.feedback.render(camera);
     }
@@ -2193,7 +2200,7 @@ export class Match {
             // A mortar is *marked* before it is spent: the overlay opens, and the streak is only
             // consumed when the player confirms. Cancelling must not cost them the streak.
             if (id === 'mortar') {
-                this.mortarOverlay.show(sim.x, sim.z);
+                this.mortarOverlay.show(sim.x, sim.z, cmd.yaw);
                 this.overlayYaw = cmd.yaw;
                 this.overlayPitch = cmd.pitch;
                 return;

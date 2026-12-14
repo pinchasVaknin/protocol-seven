@@ -204,26 +204,16 @@ export function minigunWeapon(): WeaponDef {
  *
  * ## What the numbers are trying to be
  *
- * A flamethrower is an **area denial** weapon, not a duel weapon, and every figure here is
- * chosen to keep it on that side of the line. Nine metres is short enough that crossing a lane
- * to use it is a decision; the 16-degree half-angle is wide enough to hold a doorway and too
- * narrow to sweep a room from its middle. Falloff runs from five metres to nine, so the tip of
- * the jet is a *threat* and the root of it is lethal — the same shape a shotgun has, expressed
- * through the term `damageAtRange` already applies.
+ * A flamethrower is an **area denial** weapon, not a duel weapon: short, and lethal to whatever
+ * it reaches. Eight metres is the whole of its reach (2026-12-14, the human — 9 before), and the
+ * 16-degree half-angle is wide enough to hold a doorway and too narrow to sweep a room from its
+ * middle. Falloff runs from five metres to eight, 14 a tick down to 10.
  *
- * **Buffed 2026-09-28**, because at 7 a tick it lost the close fights it exists to win: against
- * the 200 every body has, 70 a second in contact and the burn's 8 alongside took about 2.6 s to
- * kill. The first buff made it 11 a tick and a burn of **10**, about 1.7 s; the human then asked
- * for it to be lethal, in step with the minigun's 40 to 50. So **14** near and 6 far — the same
- * quarter on both — which is 140 a second in contact, and with the burn ticking alongside a body
- * held in the root of the jet is dead on the fourteenth tick, **1.3 s**.
- *
- * Half a second of contact is still not a kill, and that gap is kept on purpose — it is the whole
- * balance of the weapon: five ticks is 70, the burn while it lasts another 5, and the three
- * seconds that follow them out another 30. A hundred and five of two hundred. Brushing the edge of
- * a jet costs a player half their health and leaves them alive to make a decision about it;
- * staying in the middle of one does not. (The first version of this note counted against 100 HP;
- * every figure here is against the real 200.)
+ * **What makes it lethal is the burn**, 40 a second for three seconds (10 before), against the
+ * 200 every body has. Held in the root of the jet a body is dead in **1.1 s**, and half a second
+ * of contact is now a death as well: 70 from the jet and the rest from the fire it leaves. That
+ * is the intent — once the jet has reached you, walking away does not save you. A single tick
+ * still does not kill.
  *
  * No headshot: fire does not care where it lands, and a headshot multiplier on a cone that
  * cannot be aimed at a head would be a coin toss the player has no say in. No penetration, for
@@ -237,9 +227,9 @@ export function flamethrowerWeapon(): WeaponDef {
   if (flamethrower !== null) return flamethrower;
   const def = synthetic('streak_flamethrower', 'FLAMETHROWER', 14, 1);
   def.damage.near = 14;
-  def.damage.far = 6;
+  def.damage.far = 10;
   def.damageFalloff.start = 5;
-  def.damageFalloff.end = 9;
+  def.damageFalloff.end = 8;
   def.limbMult = 1;
   def.upperTorsoMult = 1;
   def.rpm = 600;
@@ -265,10 +255,10 @@ export function flamethrowerWeapon(): WeaponDef {
   def.shakePerShot = def.shakePerShot * 0.3;
   def.muzzleFlashScale = def.muzzleFlashScale * 0.8;
   def.flame = {
-    rangeM: 9,
+    rangeM: 8,
     halfAngleDeg: 16,
     burnSeconds: 3,
-    burnDps: 10,
+    burnDps: 40,
   };
   /**
    * The voice, because ten of these leave the barrel every second.

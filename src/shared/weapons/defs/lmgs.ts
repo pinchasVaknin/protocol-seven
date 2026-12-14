@@ -28,13 +28,13 @@ export const LMG_BASTION: WeaponDef = {
   class: 'LMG',
   slot: 'primary',
 
-  damage: { near: 36, far: 28 },
+  damage: { near: 30, far: 24 },
   damageFalloff: { start: 30, end: 52 },
   headshotMult: 1.5,
   limbMult: 0.86,
   upperTorsoMult: 1,
 
-  rpm: 650,
+  rpm: 550,
   magSize: 100,
   reserveAmmo: 200,
   reloadTime: 4.0,
@@ -155,13 +155,13 @@ export const LMG_MONOLITH: WeaponDef = {
   class: 'LMG',
   slot: 'primary',
 
-  damage: { near: 31, far: 26 },
+  damage: { near: 26, far: 22 },
   damageFalloff: { start: 26, end: 46 },
   headshotMult: 1.45,
   limbMult: 0.88,
   upperTorsoMult: 1,
 
-  rpm: 800,
+  rpm: 650,
   magSize: 125,
   reserveAmmo: 250,
   reloadTime: 4.4,

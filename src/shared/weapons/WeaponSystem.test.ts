@@ -378,10 +378,10 @@ describe('firing', () => {
     sg.damage.register(dummy(7, 0, -6, 'B'));
     sg.raise();
     sg.step(Btn.Fire);
-    // Eight pellets out of one round, five of which found the body six metres away.
-    expect(sg.fired).toEqual(['shotgun_breacher/0/0.9000/-/h/8/5']);
+    // Eight pellets out of one round, four of which found the body six metres away.
+    expect(sg.fired).toEqual(['shotgun_breacher/0/0.9000/-/h/8/4']);
     expect(sg.system.lastPellets.count).toBe(8);
-    expect(sg.system.lastPellets.hits).toBe(5);
+    expect(sg.system.lastPellets.hits).toBe(4);
   });
 });
 

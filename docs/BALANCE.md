@@ -46,8 +46,8 @@ describing the pellets rather than the weapon.
   the pattern plots in the F1 overlay are for — but it does not belong in this table.
 - **The pellet cone is not zeroed.** A shotgun's spread *is* the weapon. Its dash at 25 m is
   the honest answer, and it is exactly the spikiness S6.5 asks to be verified.
-- **Health regeneration is off** for the target, so a slow weapon is measured against 100 HP
-  rather than against 100 HP plus whatever came back while it was firing.
+- **Health regeneration is off** for the target, so a slow weapon is measured against 200 HP
+  rather than against 200 HP plus whatever came back while it was firing.
 - **Reloads count.** A weapon that empties its magazine before it kills keeps firing through
   the reload, because that is what actually happens.
 - Every shot is aimed at the centre of the chest box or the head box, from the eye, aimed
@@ -59,35 +59,35 @@ describing the pellets rather than the weapon.
 
 | Weapon | Class | RPM | 5 m | 15 m | 25 m | 40 m |
 |---|---|---:|---:|---:|---:|---:|
-| M4 CARBINE | AR | 700 | 0.167 / 3 | 0.167 / 3 | 0.167 / 3 | 0.250 / 4 |
-| VULCAN 74 | AR | 620 | 0.183 / 3 | 0.183 / 3 | 0.183 / 3 | 0.283 / 4 |
-| HALCYON B5 | AR | 820 | 0.133 / 3 | 0.133 / 3 | 0.217 / 4 | 0.217 / 4 |
-| LONGBOW MK3 | AR | 480 | 0.250 / 3 | 0.250 / 3 | 0.250 / 3 | 0.250 / 3 |
-| WASP 9 | SMG | 1000 | 0.117 / 3 | 0.233 / 5 | 0.350 / 7 | 0.350 / 7 |
-| MERIDIAN P40 | SMG | 780 | 0.150 / 3 | 0.217 / 4 | 0.383 / 6 | 0.383 / 6 |
-| BREACHER 12 | SHOTGUN | 90 | 0.000 / 1 (6p) | 1.983 / 4 (16p) | — | — |
-| BASTION 249 | LMG | 650 | 0.183 / 3 | 0.183 / 3 | 0.183 / 3 | 0.267 / 4 |
-| MONOLITH 60 | LMG | 800 | 0.217 / 4 | 0.217 / 4 | 0.217 / 4 | 0.217 / 4 |
+| M4 CARBINE | AR | 700 | 0.417 / 6 | 0.417 / 6 | 0.417 / 6 | 0.600 / 8 |
+| VULCAN 74 | AR | 620 | 0.483 / 6 | 0.483 / 6 | 0.483 / 6 | 0.667 / 8 |
+| HALCYON B5 | AR | 820 | 0.350 / 6 | 0.350 / 6 | 0.500 / 8 | 0.500 / 8 |
+| LONGBOW MK3 | AR | 480 | 0.500 / 5 | 0.500 / 5 | 0.500 / 5 | 0.617 / 6 |
+| WASP 9 | SMG | 1000 | 0.283 / 6 | 0.533 / 10 | 0.767 / 14 | 0.767 / 14 |
+| MERIDIAN P40 | SMG | 780 | 0.383 / 6 | 0.450 / 7 | 0.833 / 12 | 0.833 / 12 |
+| BREACHER 12 | SHOTGUN | 90 | 0.000 / 1 (8p) | 1.317 / 3 (12p) | 3.317 / 6 (16p) | — |
+| BASTION 249 | LMG | 550 | 0.650 / 7 | 0.650 / 7 | 0.650 / 7 | 0.750 / 8 |
+| MONOLITH 60 | LMG | 650 | 0.633 / 8 | 0.633 / 8 | 0.633 / 8 | 0.733 / 9 |
 | KESTREL .338 | SNIPER | 48 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 |
-| VANTAGE SR | SNIPER | 200 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 |
-| TALON 9 | PISTOL | 400 | 0.450 / 4 | 0.450 / 4 | 0.600 / 5 | 0.600 / 5 |
+| VANTAGE SR | SNIPER | 100 | 0.583 / 2 | 0.583 / 2 | 0.583 / 2 | 1.183 / 3 |
+| TALON 9 | PISTOL | 400 | 0.900 / 7 | 0.900 / 7 | 1.200 / 9 | 1.350 / 10 |
 
 ## Head
 
 | Weapon | Class | RPM | 5 m | 15 m | 25 m | 40 m |
 |---|---|---:|---:|---:|---:|---:|
-| M4 CARBINE | AR | 700 | 0.083 / 2 | 0.083 / 2 | 0.083 / 2 | 0.167 / 3 |
-| VULCAN 74 | AR | 620 | 0.083 / 2 | 0.083 / 2 | 0.083 / 2 | 0.183 / 3 |
-| HALCYON B5 | AR | 820 | 0.067 / 2 | 0.067 / 2 | 0.133 / 3 | 0.133 / 3 |
-| LONGBOW MK3 | AR | 480 | 0.117 / 2 | 0.117 / 2 | 0.117 / 2 | 0.117 / 2 |
-| WASP 9 | SMG | 1000 | 0.117 / 3 | 0.167 / 4 | 0.283 / 6 | 0.283 / 6 |
-| MERIDIAN P40 | SMG | 780 | 0.150 / 3 | 0.150 / 3 | 0.300 / 5 | 0.300 / 5 |
-| BREACHER 12 | SHOTGUN | 90 | 0.650 / 2 (5p) | 3.317 / 6 (15p) | — | — |
-| BASTION 249 | LMG | 650 | 0.083 / 2 | 0.083 / 2 | 0.083 / 2 | 0.183 / 3 |
-| MONOLITH 60 | LMG | 800 | 0.150 / 3 | 0.150 / 3 | 0.150 / 3 | 0.150 / 3 |
+| M4 CARBINE | AR | 700 | 0.333 / 5 | 0.333 / 5 | 0.333 / 5 | 0.500 / 7 |
+| VULCAN 74 | AR | 620 | 0.383 / 5 | 0.383 / 5 | 0.383 / 5 | 0.567 / 7 |
+| HALCYON B5 | AR | 820 | 0.283 / 5 | 0.283 / 5 | 0.433 / 7 | 0.433 / 7 |
+| LONGBOW MK3 | AR | 480 | 0.367 / 4 | 0.367 / 4 | 0.367 / 4 | 0.367 / 4 |
+| WASP 9 | SMG | 1000 | 0.233 / 5 | 0.467 / 9 | 0.650 / 12 | 0.650 / 12 |
+| MERIDIAN P40 | SMG | 780 | 0.300 / 5 | 0.383 / 6 | 0.767 / 11 | 0.767 / 11 |
+| BREACHER 12 | SHOTGUN | 90 | 0.650 / 2 (6p) | 1.317 / 3 (10p) | 3.317 / 6 (15p) | — |
+| BASTION 249 | LMG | 550 | 0.533 / 6 | 0.533 / 6 | 0.533 / 6 | 0.650 / 7 |
+| MONOLITH 60 | LMG | 650 | 0.550 / 7 | 0.550 / 7 | 0.550 / 7 | 0.633 / 8 |
 | KESTREL .338 | SNIPER | 48 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 |
-| VANTAGE SR | SNIPER | 200 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 | 0.000 / 1 |
-| TALON 9 | PISTOL | 400 | 0.300 / 3 | 0.300 / 3 | 0.450 / 4 | 0.450 / 4 |
+| VANTAGE SR | SNIPER | 100 | 0.583 / 2 | 1.183 / 3 (2p) | 1.183 / 3 (2p) | 1.183 / 3 (2p) |
+| TALON 9 | PISTOL | 400 | 0.750 / 6 | 0.750 / 6 | 1.050 / 8 | 1.200 / 9 |
 
 The shotgun's head column is *worse* than its chest column at close range, which looks
 backwards and is not: aiming at a head puts most of the cone past the silhouette, so fewer
@@ -97,35 +97,28 @@ pellets land. Aiming a shotgun at the chest is correct play and the table says s
 
 ## Does anything dominate all ranges?
 
-No. Every band has a different winner, and every winner loses another band.
+Measured 2026-12-14, against 200 health.
 
 | Band | Fastest chest kill | What it gives up |
 |---|---|---|
-| 0–7 m | **WASP 9**, 0.117 s | 0.350 s past 18 m — a lost fight |
-| 7–15 m | **HALCYON B5**, 0.133 s | 4-shot past 15 m, worst AR falloff |
-| 15–25 m | **CARBINE / BASTION**, 0.167 / 0.183 s | the BASTION's 0.42 s ADS and 4 s reload |
-| 25–40 m | **LONGBOW MK3**, 0.250 s flat | slowest AR rate, hardest pattern to hold |
-| any range, one shot | **KESTREL / VANTAGE** | 0.35–0.44 s scope-in, glint, sway, 48–200 RPM |
+| any range, one shot | **KESTREL** | one round, then a 2.0 s reload; scope glint and sway; a limb does not kill |
+| 0–9 m, one shot | **BREACHER 12** | needs all eight pellets; 3 shells at 15 m, 6 at 25 m, nothing at 40 m |
+| 0–9 m, automatic | **WASP 9**, 0.283 s | 0.767 s from 25 m |
+| 9–40 m, automatic | **HALCYON B5**, 0.350–0.500 s | the worst AR falloff |
 
-The two spiky classes behave the way S6.5 asks:
+The LMGs (0.63–0.65 s) are now slower to kill than every assault rifle; what they keep is the
+magazine. The VANTAGE takes two hits, 0.583 s apart.
 
-- **BREACHER 12** one-shots inside 6 m (6 of 8 pellets, 111.6 damage measured), needs four
-  shells at 15 m, and cannot kill at all past its 13 m falloff end. The whole weapon is one
-  band wide.
-- **KESTREL .338 / VANTAGE SR** one-shot the chest at every range on this map, which is what
-  "one-shot to upper torso" means — and pay for it with a 48/200 RPM cycle, the worst hip
-  spread in the game (6.5° / 5.4°), a scope glint every enemy can see, and breath sway.
-
-The ARs are the baseline: three of the four sit between 0.167 s and 0.250 s across the whole
-table, and nothing else is that flat.
+The flamethrower is a cone and not in these tables: 8 m, and held in the jet a body is dead in
+1.1 s with the burn alongside (asserted in `StreakWeapons.test.ts`). Half a second of contact
+is enough, once the burn has run out.
 
 ### Why "upper torso" and not "torso"
 
-The M2 hitbox rig already splits the torso into a `chest` box and an `abdomen` box. M5 added
-`upperTorsoMult` on the `WeaponDef`, applied to the chest only, and only the two snipers set
-it away from 1.0 — so every M2-verified number is untouched. A KESTREL round to the gut does
-98 and does *not* kill; the same round 30 cm higher does 112.7 and does. That distinction is
-the whole of S6.1's sniper requirement.
+The M2 hitbox rig already splits the torso into a `chest` box and an `abdomen` box, and
+`upperTorsoMult` on the `WeaponDef` applies to the chest only; only the two snipers set it away
+from 1.0. It decides the VANTAGE's two-hit range. It no longer decides anything on the KESTREL,
+whose 200 base kills on the gut as well.
 
 ---
 
@@ -206,6 +199,21 @@ cooldown on exit, both measured from the end of the slide". Only numbers moved.
 held at the old one. Re-verified in play: see PLAN.md's M5 verification table.
 
 ---
+
+## The 200-health re-pricing (2026-12-14)
+
+Health was doubled on 2026-09-23 and the weapon table was left where it was, so both snipers
+had stopped one-shotting and the shotgun could not kill at 15 m. The numbers below are the
+human's calls after playing it.
+
+| Weapon | Change |
+|---|---|
+| KESTREL .338 | damage 98/92 → **200/200**, magazine 5 → **1**, reload 3.1/3.9 → **2.0 s**, no magazine attachment |
+| VANTAGE SR | RPM 200 → **100** |
+| BASTION 249 | RPM 650 → **550**, damage 36/28 → **30/24** |
+| MONOLITH 60 | RPM 800 → **650**, damage 31/26 → **26/22** |
+| BREACHER 12 | damage 18/7 → **26/14**, falloff 6–13 → **9–20 m**, pellet cone 2.6° → **2.1°**; bots push less with it (`pushScale` 1.9 → 1.4) |
+| FLAMETHROWER | range 9 → **8 m**, far damage 6 → **10**, burn 10 → **40** a second |
 
 ## Changes this pass made, and why
 

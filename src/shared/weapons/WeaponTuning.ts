@@ -86,8 +86,8 @@ interface WeaponNumberAccessor {
 const SCOPE_KEY_PREFIX = 'scope.';
 
 export const WEAPON_TUNABLES: Readonly<Record<WeaponNumberKey, TunableMeta>> = {
-  'damage.near': { label: 'Near', group: 'Damage', min: 5, max: 120, step: 1, unit: '' },
-  'damage.far': { label: 'Far', group: 'Damage', min: 5, max: 120, step: 1, unit: '' },
+  'damage.near': { label: 'Near', group: 'Damage', min: 5, max: 250, step: 1, unit: '' },
+  'damage.far': { label: 'Far', group: 'Damage', min: 5, max: 250, step: 1, unit: '' },
   'falloff.start': { label: 'Falloff start', group: 'Damage', min: 2, max: 80, step: 0.5, unit: 'm' },
   'falloff.end': { label: 'Falloff end', group: 'Damage', min: 4, max: 140, step: 0.5, unit: 'm' },
   headshotMult: { label: 'Headshot', group: 'Damage', min: 1, max: 4, step: 0.05, unit: 'x' },

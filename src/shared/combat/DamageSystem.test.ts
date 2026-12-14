@@ -449,7 +449,8 @@ describe('the debug read-out of the last hit', () => {
       penetrationLoss: base * mult - base * mult * 0.5,
       finalDamage: dealt,
       remainingHealth: target.health.current,
-      lethal: false,
+      // Half of the Kestrel's 230 is still more than the 100 this dummy carries.
+      lethal: true,
       atMs: 4242,
     });
   });

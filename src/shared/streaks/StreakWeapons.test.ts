@@ -39,14 +39,14 @@ describe('the flamethrower', () => {
     return Infinity;
   }
 
-  it('kills a body held in the root of the jet in about 1.3 s', () => {
-    expect(contactKillSeconds()).toBeCloseTo(1.3, 5);
+  it('kills a body held in the root of the jet in about 1.1 s', () => {
+    expect(contactKillSeconds()).toBeCloseTo(1.1, 5);
   });
 
-  it('does not kill with half a second of contact, even once the burn has run out', () => {
+  it('kills with half a second of contact once the burn has run out', () => {
     const def = flamethrowerWeapon();
     const ticks = Math.round(0.5 / (60 / def.rpm));
     const burn = (def.flame?.burnDps ?? 0) * (0.5 + (def.flame?.burnSeconds ?? 0));
-    expect(ticks * damageAtRange(def, 0) + burn).toBeLessThan(POOL);
+    expect(ticks * damageAtRange(def, 0) + burn).toBeGreaterThanOrEqual(POOL);
   });
 });

@@ -29,7 +29,7 @@ import type { Combatant } from '../ai/Combatant';
 let fakeNow = 0;
 installClock({ nowMs: () => fakeNow++ });
 
-const HEALTH = { max: 100, regenDelay: 5, regenRate: 40 };
+const HEALTH = { max: 200, regenDelay: 5, regenRate: 40 };
 
 function body(entityId: number, team: 'A' | 'B'): Damageable {
   const rig = new HitboxRig();
@@ -133,14 +133,16 @@ describe('a body that has been in the jet', () => {
     const { damage, burn, enemy } = arena();
     const flame = flamethrowerWeapon().flame;
     const seconds = flame?.burnSeconds ?? 0;
-    // Half a second of contact — five ticks — then out of the fire. Twenty would be 140
+    // Half a second of contact — five ticks — then out of the fire. Twenty would be 280
     // damage and the body would be dead before the burn had anything to do.
     for (let i = 0; i < 5; i++) jet(damage, enemy.entityId);
     const afterJet = enemy.health.current;
     run(burn, seconds + 1);
     const lostToBurn = afterJet - enemy.health.current;
     // One burn's worth, not twenty.
-    expect(lostToBurn).toBeCloseTo((flame?.burnDps ?? 0) * seconds, 0);
+    // To within the one tick the float countdown can run over by.
+    const perTick = (flame?.burnDps ?? 0) * DT;
+    expect(Math.abs(lostToBurn - (flame?.burnDps ?? 0) * seconds)).toBeLessThanOrEqual(perTick + 1e-9);
     expect(burn.isBurning(enemy.entityId)).toBe(false);
   });
 

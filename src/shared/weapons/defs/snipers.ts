@@ -1,17 +1,15 @@
 /**
- * The two sniper rifles (brief S6.1): one-shot to upper torso and head, scope glint, a
- * 0.35 s scope-in with visible breath sway, and hold-breath on Shift.
+ * The two sniper rifles (brief S6.1, re-priced 2026-12-14): scope glint, a 0.35 s scope-in
+ * with visible breath sway, and hold-breath on Shift. Every body has 200 health.
  *
  * **"Upper torso" is the chest box, not the whole torso zone.** The M2 hitbox rig already
  * splits the torso into `chest` and `abdomen`; `upperTorsoMult` applies to the first only.
- * That is why base damage sits below 100 on both rifles — a gut shot has to *not* kill, or
- * "upper torso" means nothing and the rifle is a one-shot to anything vaguely central.
  *
- *  - **KESTREL** is the bolt gun: 98 x 1.15 = 113 to the chest at any range you can see,
- *    and 1.25 s between shots. Miss and the fight is over.
- *  - **VANTAGE** is semi-automatic: 0.3 s between shots, but the one-shot chest expires at
- *    69 m and the pattern throws the second round well off the first. The follow-up is
- *    real; it is just not free.
+ *  - **KESTREL** carries one round and reloads after every shot. 200 at any range: the head,
+ *    the chest and the gut are each a kill, a limb (124) is not. Miss and the fight is over.
+ *    It takes no magazine attachment — a second round is the whole weapon given away.
+ *  - **VANTAGE** is semi-automatic and takes two hits, 0.6 s apart. The pattern throws the
+ *    second round well off the first, so the follow-up is real; it is just not free.
  */
 
 // ========================================== IMPORTS =========================================== \\
@@ -27,18 +25,18 @@ export const SNIPER_KESTREL: WeaponDef = {
   class: 'SNIPER',
   slot: 'primary',
 
-  damage: { near: 98, far: 92 },
+  damage: { near: 200, far: 200 },
   damageFalloff: { start: 65, end: 120 },
   headshotMult: 1.95,
   limbMult: 0.62,
-  /** 98 x 1.15 = 112.7 near, 105.8 far. One-shot chest at every range on every map. */
+  /** 230 to the chest. The base figure alone already kills; this is the margin over it. */
   upperTorsoMult: 1.15,
 
   rpm: 48,
-  magSize: 5,
+  magSize: 1,
   reserveAmmo: 40,
-  reloadTime: 3.1,
-  reloadEmptyTime: 3.9,
+  reloadTime: 2.0,
+  reloadEmptyTime: 2.0,
   adsTime: 0.35,
   sprintOutTime: 0.34,
   /** The heavy bolt gun, and as slow as an LMG: MW3's split, where a one-shot is paid for in feet. */
@@ -88,7 +86,7 @@ export const SNIPER_KESTREL: WeaponDef = {
   penetration: 0.9,
 
   unlockLevel: 11,
-  attachmentSlots: ['optic', 'muzzle', 'barrel', 'magazine', 'stock', 'laser'],
+  attachmentSlots: ['optic', 'muzzle', 'barrel', 'stock', 'laser'],
 
   adsFovScale: 0.34,
   adsViewmodelFovScale: 0.6,
@@ -137,10 +135,10 @@ export const SNIPER_VANTAGE: WeaponDef = {
   damageFalloff: { start: 38, end: 72 },
   headshotMult: 1.8,
   limbMult: 0.58,
-  /** 88 x 1.22 = 107.4 near; the one-shot chest expires at 69 m and it is two after that. */
+  /** 88 x 1.22 = 107.4 near: two to the chest, and the rifle is the follow-up. */
   upperTorsoMult: 1.22,
 
-  rpm: 200,
+  rpm: 100,
   magSize: 10,
   reserveAmmo: 60,
   reloadTime: 2.9,

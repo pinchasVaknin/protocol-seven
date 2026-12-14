@@ -28,14 +28,12 @@ export const SHOTGUN_BREACHER: WeaponDef = {
   slot: 'primary',
 
   /**
-   * Per pellet. `far` raised from 4 to 7 and the falloff shortened to 13 m after the first
-   * balance measurement, which had the shotgun unable to kill *at all* at 15 m inside six
-   * seconds. Spiky is the design (S6.5); a weapon with a hard wall at 14 m past which it
-   * literally cannot win is a weapon nobody carries. At 7 it is a four-shell grind out
-   * there — hopeless, but a fight. See PLAN.md.
+   * Per pellet, against 200 health (re-priced 2026-12-14). All eight on the chest kill out to
+   * about 9 m, two shells to about 12 m, three at 15 m. At 18 / 7 it needed three shells from
+   * 8 m and could not kill at 15 m at all.
    */
-  damage: { near: 18, far: 7 },
-  damageFalloff: { start: 6, end: 13 },
+  damage: { near: 26, far: 14 },
+  damageFalloff: { start: 9, end: 20 },
   headshotMult: 1.4,
   limbMult: 0.8,
   upperTorsoMult: 1,
@@ -58,7 +56,7 @@ export const SHOTGUN_BREACHER: WeaponDef = {
    * 0.27 m of radius at six metres — tight enough that an aimed shot puts six pellets on a
    * chest — and 0.45 m at ten, which is wider than the silhouette.
    */
-  pelletSpread: 2.6,
+  pelletSpread: 2.1,
 
   spread: {
     // The aim cone the whole pattern is *centred* on, on top of the pellet spread. Small,

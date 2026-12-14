@@ -273,7 +273,7 @@ export function verifyAttachmentPurity(base: WeaponDef): PurityFinding[] {
 
   add(
     'effects landed',
-    a.magSize === Math.round(base.magSize * 1.5) &&
+    a.magSize === (fitsWeapon(base, 'mag_extended') ? Math.round(base.magSize * 1.5) : base.magSize) &&
       b.minimapPing === false &&
       b.laserVisible === true &&
       Math.abs(b.damageFalloff.end - base.damageFalloff.end * 0.9) < 1e-9,

@@ -24,7 +24,6 @@ import type { ShotDef } from '../../shared/world/maps/gallery';
 import { CharacterAssetService } from '../characters/CharacterAssetService';
 import { ProceduralTextures } from '../engine/ProceduralTextures';
 import { Renderer } from '../engine/Renderer';
-import { MapModels } from '../world/MapModels';
 import { MenuBackdrop } from '../world/MenuBackdrop';
 //#endregion
 
@@ -70,9 +69,10 @@ export function buildPictureScene(canvas: HTMLCanvasElement, mapId: string): Pic
   const scene = new THREE.Scene();
   // The map is built at 'high' below; the renderer's tier follows once it is in the scene.
   renderer.setShadowQuality('high', scene);
+  const textures = new ProceduralTextures(renderer.three);
   const backdrop = new MenuBackdrop({
     scene,
-    textures: new ProceduralTextures(renderer.three),
+    textures,
     shadowQuality: () => 'high',
     characterAssets: new CharacterAssetService(),
     anisotropy: () => 1,
@@ -81,19 +81,16 @@ export function buildPictureScene(canvas: HTMLCanvasElement, mapId: string): Pic
   backdrop.combat = false;
   backdrop.prepare(entry.id);
 
-  const models = new MapModels();
   let settling: Promise<void> | null = null;
 
   async function settle(): Promise<void> {
+    // The studio's stone, paving, grass and earth are pictures on disk. The game asks for
+    // them at boot; without this a shot shows them as flat colour.
+    await textures.loadImages();
     const deadline = performance.now() + 60_000;
     while (backdrop.frame(DT, PICTURE_ASPECT) === null) {
       if (performance.now() > deadline) throw new Error(`map picture: "${entry.id}" did not build within 60 s`);
       await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    const root = backdrop.world?.root;
-    if (root !== undefined && (entry.def.models?.length ?? 0) > 0) {
-      const drawn = await models.load(root, entry.def);
-      if (drawn === 0) throw new Error(`map picture: "${entry.id}" lists models and not one of them loaded`);
     }
     const frames = Math.round(ELAPSED_SECONDS / DT);
     for (let i = 0; i < frames; i++) backdrop.frame(DT, PICTURE_ASPECT);
@@ -114,7 +111,6 @@ export function buildPictureScene(canvas: HTMLCanvasElement, mapId: string): Pic
       return camera;
     },
     dispose: (): void => {
-      models.dispose();
       backdrop.dispose();
     },
   };

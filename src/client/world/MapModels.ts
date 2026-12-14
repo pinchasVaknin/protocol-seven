@@ -124,8 +124,14 @@ export class MapModels {
 
   /** One template's placements into the scene. Answers how many meshes it added. */
   private place(root: THREE.Object3D, template: ModelTemplate, placements: ModelDef[]): number {
-    // The world may be gone by the time a file lands; the root is what to ask.
-    if (this.disposed || root.parent === null) {
+    // The world may be gone by the time a file lands, and `disposed` is what says so. It
+    // used to ask whether the root was still in a scene as well, which read as the same
+    // question and is not: a launch reads its map's scenery before the map is put in the
+    // scene at all, so that test threw away every placement of every file and handed over
+    // a map with its ground and none of its buildings. Both owners of this object dispose
+    // it when they go -- the world in `MatchWorld.dispose`, a dropped launch in
+    // `Game.cancelSoloLaunch` -- so the flag alone is the whole of the question.
+    if (this.disposed) {
       disposeTemplate(template);
       return 0;
     }

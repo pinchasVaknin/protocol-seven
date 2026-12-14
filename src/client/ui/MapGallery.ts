@@ -98,6 +98,9 @@ export class MapGallery {
   private index = 0;
   private elapsed = 0;
   private seen = 0;
+
+  /** How far down the range the round has got. It only ever rises. */
+  private flown = 0;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -151,6 +154,7 @@ export class MapGallery {
     this.index = 0;
     this.elapsed = 0;
     this.seen = 0;
+    this.flown = 0;
     this.caption.textContent = nameOf(mapId);
     this.range.dataset['hit'] = '0';
     this.trail.style.width = '0%';
@@ -187,7 +191,13 @@ export class MapGallery {
     const through = clamp01(this.elapsed / PICTURE_SECONDS);
     this.picture.style.transform = `scale(${(1 + PUSH * through).toFixed(4)})`;
 
-    const flown = clamp01(ratio);
+    // The round never flies back down the range. Both the work and the *amount* of work
+    // are discovered as the launch runs -- the build finds chunks, the map finds files --
+    // so the honest ratio can fall even though nothing was undone, and a meter that goes
+    // backwards reads as broken (the human, 2026-12-14). The furthest it has got is what
+    // it shows.
+    const flown = Math.max(this.flown, clamp01(ratio));
+    this.flown = flown;
     this.round.style.left = `${(flown * 100).toFixed(1)}%`;
     this.trail.style.width = `${(flown * 100).toFixed(1)}%`;
     this.range.dataset['hit'] = flown >= 1 ? '1' : '0';

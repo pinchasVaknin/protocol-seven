@@ -89,6 +89,8 @@ let chopper: unknown = null;
 let buildQueue: BuildQueueDouble;
 /** The launch's byte warming. Finished by default; a test that cares holds it open. */
 let launchQueue: { total: number; finished: number; started: string[][]; cancelled: number };
+/** The reading of a map's model files. `settle` finishes it; set `places` to have any. */
+let scenery: { places: number; reads: number; disposed: number; settle: (() => void) | null };
 let handshakeResult: (() => Promise<unknown>) | null;
 let gpuHold: boolean;
 
@@ -271,6 +273,23 @@ vi.mock('./MatchWorld', async (importOriginal) => ({
 
         applyMovementConfig(): void {}
         applyWeaponConfig(): void {}
+    },
+}));
+
+vi.mock('./world/MapModels', () => ({
+    MapModels: class {
+        load(_root: unknown, _def: unknown, sink: { add: (n: string, t: Promise<unknown>) => void }): Promise<number> {
+            scenery.reads += 1;
+            const task = new Promise<void>((resolve) => {
+                scenery.settle = resolve;
+            });
+            sink.add('scenery', task);
+            return task.then(() => 1);
+        }
+
+        dispose(): void {
+            scenery.disposed += 1;
+        }
     },
 }));
 
@@ -547,6 +566,7 @@ function installEnvironment(): void {
     handshakeResult = null;
     lastHandshakeOptions = null;
     launchQueue = { total: 0, finished: 0, started: [], cancelled: 0 };
+    scenery = { places: 0, reads: 0, disposed: 0, settle: null };
     buildQueue = {
         started: [],
         taken: [],
@@ -561,7 +581,8 @@ function installEnvironment(): void {
             buildQueue.taken.push(mapId);
             if (buildQueue.ready !== mapId) return null;
             buildQueue.ready = null;
-            return { def: { id: mapId } };
+            const models = Array.from({ length: scenery.places }, (_, i) => ({ url: `/m/${i}.glb` }));
+            return { def: { id: mapId, models }, dispose: (): void => undefined };
         },
         pump: (budget?: number): number => {
             buildQueue.pumped.push(budget ?? 0);
@@ -1108,7 +1129,9 @@ describe('Game: rotation and migration', () => {
         onNewMatch(welcome({ mapId: 'mp_depot' }));
         r.frame();
         expect(buildQueue.taken).toEqual(['mp_depot']);
-        expect((worlds[1]?.deps['server'] as Record<string, unknown>)['prebuiltMap']).toEqual({ def: { id: 'mp_depot' } });
+        expect(
+            ((worlds[1]?.deps['server'] as Record<string, unknown>)['prebuiltMap'] as { def: { id: string } }).def.id,
+        ).toBe('mp_depot');
     });
 
     it('a migration with the build ready moves in the same frame', async () => {
@@ -1667,7 +1690,7 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(r.game.currentState).toBe('MATCH');
         expect(buildQueue.taken).toEqual(['mp_foundry']);
         // Adopted, not rebuilt: this is the whole point of having waited.
-        expect(worlds[0]?.deps['prebuiltMap']).toEqual({ def: { id: 'mp_foundry' } });
+        expect((worlds[0]?.deps['prebuiltMap'] as { def: { id: string } }).def.id).toBe('mp_foundry');
     });
 
     it('keeps the pictures up until the map\'s files are in, not only until it is built', () => {
@@ -1683,6 +1706,52 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         launchQueue.finished = 3;
         r.frame(16);
         expect(r.game.currentState).toBe('MATCH');
+    });
+
+    it('waits for the map\'s scenery to be read, not only for its bytes', async () => {
+        // The files were fetched but read inside the world\'s constructor, so the flyover
+        // opened on ground and brushes with none of the buildings on them (the human,
+        // 2026-12-14). The reading happens with the pictures up now, and is waited for.
+        scenery.places = 3;
+        const r = launched();
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+
+        expect(scenery.reads).toBe(1);
+        expect(r.game.currentState).toBe('MENU');
+
+        scenery.settle?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        r.frame(16);
+        expect(r.game.currentState).toBe('MATCH');
+    });
+
+    it('hands the scenery to the world, so it is not read a second time', async () => {
+        scenery.places = 2;
+        const r = launched();
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+        scenery.settle?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        r.frame(16);
+
+        expect(worlds[0]?.deps['prebuiltModels']).not.toBeNull();
+        expect(scenery.reads).toBe(1);
+    });
+
+    it('throws away a map it dressed when the launch is abandoned', () => {
+        // Taken from the queue early so it could be dressed, which makes dropping it ours.
+        scenery.places = 2;
+        const r = launched();
+        buildQueue.ready = 'mp_foundry';
+        r.frame(16);
+        expect(scenery.reads).toBe(1);
+
+        r.game.transitionTo('MATCH');
+        r.frame(16);
+        expect(scenery.disposed).toBe(1);
     });
 
     it('asks for the opening pictures before the map\'s models', () => {
@@ -1742,20 +1811,27 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         r.frame(1500);
 
         expect(r.game.currentState).toBe('MENU');
-        expect(buildQueue.taken).toEqual([]);
+        // Taken from the queue the moment it is built, because its scenery is read into it
+        // while the pictures are still up; what waits is the cut, not the handover.
+        expect(buildQueue.taken).toEqual(['mp_foundry']);
     });
 
-    it('goes straight through when the queue already holds the map', () => {
+    it('shows the pictures even for a map the queue already holds, and builds nothing twice', () => {
+        // Cutting straight in was the one path that could hand the world a map whose scenery
+        // had not been read yet -- the flyover over a world still arriving. A map built in
+        // the background during the last match is still announced like any other.
         const r = rig();
         r.game.start();
         r.runTimers();
         buildQueue.ready = 'mp_foundry';
 
         r.game.beginSoloLaunch();
-
-        expect(r.game.currentState).toBe('MATCH');
+        expect(r.game.currentState).toBe('MENU');
         expect(buildQueue.started).toEqual([]);
-        expect(worlds[0]?.deps['prebuiltMap']).toEqual({ def: { id: 'mp_foundry' } });
+
+        seeTheMinimum(r);
+        expect(r.game.currentState).toBe('MATCH');
+        expect((worlds[0]?.deps['prebuiltMap'] as { def: { id: string } }).def.id).toBe('mp_foundry');
     });
 
     it('drops the build when the player leaves while it runs', () => {

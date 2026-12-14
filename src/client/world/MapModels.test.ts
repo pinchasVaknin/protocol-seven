@@ -163,4 +163,41 @@ describe('what the loading gate is told', () => {
     // Three placements, one file, one fetch: the whole point of grouping by url.
     expect(gate.progress.total).toBe(1);
   });
+
+  it('places into a root that is not in a scene yet', async () => {
+    // A launch reads its map's scenery while the pictures are up, before the map is put
+    // in the scene. Asking whether the root had a parent read as "is the world still
+    // there" and is not: it threw away every placement and left a map with its ground
+    // and none of its buildings (the human, 2026-12-14).
+    loadAsyncStub.mockImplementation(async () => ({ scene: boxScene(1, 1, 1) }));
+    const root = new THREE.Group();
+    expect(root.parent).toBeNull();
+    const def = { models: [placed('house.glb', 0)] } as unknown as MapDef;
+
+    const added = await new MapModels().load(root, def);
+
+    expect(added).toBe(1);
+    expect(root.children.length).toBe(1);
+  });
+
+  it('places nothing once it has been disposed, which is what says the owner is gone', async () => {
+    let release = (): void => undefined;
+    loadAsyncStub.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { scene: boxScene(1, 1, 1) };
+    });
+    const root = new THREE.Group();
+    new THREE.Scene().add(root);
+    const models = new MapModels();
+    const def = { models: [placed('house.glb', 0)] } as unknown as MapDef;
+
+    const run = models.load(root, def);
+    models.dispose();
+    release();
+
+    expect(await run).toBe(0);
+    expect(root.children.length).toBe(0);
+  });
 });

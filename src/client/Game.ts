@@ -64,6 +64,8 @@ import { viewport } from './ui/Viewport';
 import { LoadingScreen } from './ui/LoadingScreen';
 import { galleryPaths, MapGallery, MINIMUM_PICTURES } from './ui/MapGallery';
 import { LaunchQueue } from './world/LaunchQueue';
+import { LoadGate } from './world/LoadGate';
+import { MapModels } from './world/MapModels';
 import type { MapBuildProgress } from './world/MapRender';
 import { VoteOverlay } from './ui/VoteOverlay';
 import { QuickLoadout } from './ui/QuickLoadout';
@@ -312,6 +314,22 @@ export class Game {
 
   /** The finished map, from `soloLaunchMapId`'s build, handed to the next world built. */
   private pendingSoloMap: LoadedMap | null = null;
+  /** Its scenery, read while the pictures were still up. Handed to the world with it. */
+  private pendingSoloModels: MapModels | null = null;
+  /** The map of a launch in flight: taken from the queue early, so it can be dressed. */
+  private soloMap: LoadedMap | null = null;
+  /** The reading of that map's model files, or null for a map that places none. */
+  private soloScenery: LoadGate | null = null;
+  /**
+   * How many files that reading will have, known at the launch and not when it starts.
+   *
+   * The meter's denominator has to be whole from the first frame. Counting the files only
+   * once the map was built made the bar jump backwards as they appeared -- 91% to 51% --
+   * which is worse than a bar that does not move (the human, 2026-12-14).
+   */
+  private soloSceneryTotal = 0;
+  /** The instances read into it, owned here until the world takes them over. */
+  private soloModels: MapModels | null = null;
 
   /**
    * Which class the editor opens on: the range's, from the testbed plate, or the five, from the
@@ -1480,18 +1498,20 @@ export class Game {
       return;
     }
     const mapId = this.selection.mapId;
-    if (this.buildQueue.hasReady(mapId)) {
-      this.pendingSoloMap = this.buildQueue.take(mapId);
-      this.transitionTo('MATCH');
-      return;
-    }
-    this.buildQueue.start(mapId);
+    // A map already built in the background still goes through the pictures. Cutting
+    // straight in was the one path that could hand the world a map whose scenery had not
+    // been read, and that is the fault the pictures are there to prevent -- the flyover
+    // over a world still arriving (the human, 2026-12-14). It is also where the map and
+    // the mode are announced, which a map built early has no less need of.
+    if (!this.buildQueue.hasReady(mapId)) this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
     this.gallery.show(mapId, this.selection.modeId);
     // The pictures the player is about to look at, then the map's models behind them. Both
     // are warmed here rather than left to race: the launch does not end until they are in.
     const pictures = galleryPaths(mapId, this.selection.modeId);
-    this.launchQueue.start(pictures.slice(0, MINIMUM_PICTURES), modelUrlsOf(mapId));
+    const files = modelUrlsOf(mapId);
+    this.soloSceneryTotal = files.length;
+    this.launchQueue.start(pictures.slice(0, MINIMUM_PICTURES), files);
     this.soloWarmSeconds = 0;
   }
 
@@ -1514,7 +1534,8 @@ export class Game {
     const spent = this.buildQueue.pump(SOLO_BUILD_BUDGET_MS);
     if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
 
-    const built = this.buildQueue.hasReady(mapId);
+    if (this.soloMap === null && this.buildQueue.hasReady(mapId)) this.dressSoloMap(mapId);
+    const built = this.soloMap !== null;
     // Ready is both: the geometry built and the files in. The models used to be fetched after
     // the cut, which is why the intro camera flew over a world still arriving -- it did not
     // hide the loading, it showed it (fix plan, the fact behind all of stage 2). The meter
@@ -1524,17 +1545,57 @@ export class Game {
     // decode. Past the cap the match starts and the stragglers land in it, which is exactly
     // the behaviour this replaced, for the one launch in a thousand that needs it.
     this.soloWarmSeconds += Math.max(0, dt);
-    const warmed = this.launchQueue.complete || this.soloWarmSeconds >= WARM_CAP_SECONDS;
+    const warmed =
+      (this.launchQueue.complete && sceneryIn(this.soloScenery)) ||
+      this.soloWarmSeconds >= WARM_CAP_SECONDS;
     const ready = built && warmed;
-    this.gallery.update(dt, ready ? 1 : readinessOf(this.buildQueue.progress, this.launchQueue));
+    this.gallery.update(
+      dt,
+      ready
+        ? 1
+        : readinessOf(
+            this.buildQueue.progress,
+            this.launchQueue,
+            this.soloScenery,
+            this.soloSceneryTotal,
+          ),
+    );
     // The pictures are also how the map and the mode are announced, so a build that lands in
     // one frame is still looked at. `MapGallery` says why two of them.
     if (!ready || this.gallery.shown < MINIMUM_PICTURES) return;
 
-    this.pendingSoloMap = this.buildQueue.take(mapId);
+    this.pendingSoloMap = this.soloMap;
+    this.pendingSoloModels = this.soloModels;
+    this.soloMap = null;
+    this.soloModels = null;
+    this.soloScenery = null;
     this.soloLaunchMapId = null;
     this.gallery.hide();
     this.transitionTo('MATCH');
+  }
+
+  /**
+   * Take the built map out of the queue and read its scenery into it, with the pictures up.
+   *
+   * The map's model files were fetched by `LaunchQueue` but reading them -- parsing each
+   * file, building its geometry and placing its instances -- happened inside the world's
+   * constructor, after the cut. So the flyover opened on a map with its ground and its
+   * brushes and none of its buildings, which is the fault this whole stage exists to stop:
+   * the camera was not hiding the loading, it was showing it (the human, 2026-12-14).
+   *
+   * Reading it here costs the launch the same milliseconds it used to cost the first frames
+   * of the match, except that here there is something to look at while it happens, and the
+   * meter has the file count to show.
+   */
+  private dressSoloMap(mapId: string): void {
+    const map = this.buildQueue.take(mapId);
+    this.soloMap = map;
+    if (map === null || (map.def.models?.length ?? 0) === 0) return;
+    const gate = new LoadGate();
+    const models = new MapModels();
+    this.soloScenery = gate;
+    this.soloModels = models;
+    void models.load(map.root, map.def, gate);
   }
 
   /** Drop a launch in flight, and the map it was building with it. */
@@ -1543,6 +1604,13 @@ export class Game {
     this.soloLaunchMapId = null;
     this.buildQueue.cancel();
     this.launchQueue.cancel();
+    // Taken from the queue early so it could be dressed, which means dropping it is ours to
+    // do: a half-dressed map is real GPU memory rather than a cancelled intention.
+    this.soloModels?.dispose();
+    this.soloMap?.dispose();
+    this.soloModels = null;
+    this.soloMap = null;
+    this.soloScenery = null;
     this.gallery.hide();
   }
 
@@ -1555,6 +1623,7 @@ export class Game {
     this.world = new MatchWorld(this.worldDeps(characterSelector));
     // Handed over, so a later world cannot adopt a map this one already owns and disposes.
     this.pendingSoloMap = null;
+    this.pendingSoloModels = null;
     // A new map is a new light setup, and every program in the scene is compiled for one: the
     // first frame of the world prepares them instead of stalling on them. See `GpuWarmup`.
     gpuWarmup.requestScene();
@@ -1612,6 +1681,7 @@ export class Game {
       transport: this.transport,
       server: this.session.server,
       prebuiltMap: this.pendingSoloMap,
+      prebuiltModels: this.pendingSoloModels,
       uiHost: this.uiHost,
       debugHost: this.debugHost,
       stats: this.stats,
@@ -2046,12 +2116,25 @@ function clampFov(v: number): number {
  * not a guess: the meter's whole promise is that it is the real count of work (`LoadingScreen`
  * states the rule, `MapGallery` inherits it).
  */
-function readinessOf(progress: MapBuildProgress | null, queue: LaunchQueue): number {
+function readinessOf(
+  progress: MapBuildProgress | null,
+  queue: LaunchQueue,
+  scenery: LoadGate | null,
+  sceneryTotal: number,
+): number {
   const chunks = progress === null ? 0 : Math.max(0, progress.total);
-  const total = chunks + queue.total;
+  const total = chunks + queue.total + sceneryTotal;
   if (total <= 0) return 0;
-  const done = (progress === null ? 0 : Math.min(progress.done, chunks)) + queue.finished;
-  return Math.min(1, done / total);
+  const built = progress === null ? 0 : Math.min(progress.done, chunks);
+  const read = scenery === null ? 0 : Math.min(scenery.progress.done, sceneryTotal);
+  return Math.min(1, (built + queue.finished + read) / total);
+}
+
+/** Whether a map's scenery has been read, which a map that places none always has. */
+function sceneryIn(scenery: LoadGate | null): boolean {
+  if (scenery === null) return true;
+  const { done, total } = scenery.progress;
+  return done >= total;
 }
 
 /** Every distinct model file this map places, in the order the map lists them. */

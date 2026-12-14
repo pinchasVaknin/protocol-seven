@@ -148,6 +148,14 @@ export interface MatchWorldDeps {
    * See `Game.beginSoloLaunch`.
    */
   readonly prebuiltMap?: LoadedMap | null;
+  /**
+   * The scenery of `prebuiltMap`, already read and placed into its root.
+   *
+   * A launch that waited for the map's model files has them in the map it hands over, and
+   * the world must not read them a second time. It takes this one over instead and disposes
+   * it with everything else, because the files belong to the map and the map belongs here.
+   */
+  readonly prebuiltModels?: MapModels | null;
   /** M9 (S7): handed to the debug overlay, which reports the source of simulation. */
   readonly transport: ICommandQueue;
   readonly modeEntry: ModeEntry;
@@ -243,6 +251,9 @@ export interface NetworkedMatchOptions {
    * is the §4.18 slow-client case: late, visible, and correct.
    */
   readonly prebuiltMap?: LoadedMap | null;
+
+  /** Its scenery, if the launch read it. See `MatchWorldDeps.prebuiltModels`. */
+  readonly prebuiltModels?: MapModels | null;
 }
 //#endregion
 
@@ -292,7 +303,7 @@ export class MatchWorld {
    */
   private readonly propModels = new PropModels();
   /** The scenery an imported map places from model files, drawn as instances. */
-  private readonly mapModels = new MapModels();
+  private readonly mapModels: MapModels;
 
   /**
    * What this world is still fetching, for anything that wants to wait for it.
@@ -337,9 +348,16 @@ export class MatchWorld {
 
     this.particulate = this.createParticulate(map);
     this.preloadStationModel(map);
-    // Still not awaited -- a constructor cannot be -- but no longer dropped: every file is a
-    // task on `assets`, so the screen can wait for them and a file that fails still counts.
-    if ((map.def.models?.length ?? 0) > 0) void this.mapModels.load(map.root, map.def, this.assets);
+    // A launch that waited for these hands them over already placed, and then there is
+    // nothing to read: the world is whole on its first frame, which is the point of having
+    // waited. Without one -- the networked path, or a launch that gave up on a file -- this
+    // reads them here, not awaited because a constructor cannot be, but no longer dropped:
+    // every file is a task on `assets`, so a screen can wait and a failure still counts.
+    const handed = deps.prebuiltModels ?? null;
+    this.mapModels = handed ?? new MapModels();
+    if (handed === null && (map.def.models?.length ?? 0) > 0) {
+      void this.mapModels.load(map.root, map.def, this.assets);
+    }
     map.collision.configure(deps.movementConfig.maxSlopeDeg, deps.movementConfig.collisionSkin);
 
     const player = this.createPlayer(deps, map);

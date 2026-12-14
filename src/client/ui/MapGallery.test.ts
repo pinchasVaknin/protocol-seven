@@ -256,8 +256,9 @@ describe('MapGallery: the meter is the readiness it was handed', () => {
         r.gallery.update(0.016, 4);
         expect(flown(r)).toBe('100.0%');
 
+        // Backwards is the one direction it will not go, however badly it is asked.
         r.gallery.update(0.016, -1);
-        expect(flown(r)).toBe('0.0%');
+        expect(flown(r)).toBe('100.0%');
     });
 
     it('starts from the muzzle on every show, rather than where the last one left it', () => {
@@ -303,5 +304,26 @@ describe('MapGallery: going away', () => {
         r.gallery.dispose();
 
         expect(r.host.children).toHaveLength(0);
+    });
+
+    it('never flies the round back down the range', () => {
+        // Both the work and the amount of work are discovered as the launch runs, so the
+        // honest ratio can fall with nothing undone -- 58% to 51% on Crownstone. The
+        // furthest it has got is what it shows (the human, 2026-12-14).
+        const r = rig();
+        r.gallery.show('mp_foundry', 'TDM');
+        r.gallery.update(0.1, 0.6);
+        expect(flown(r)).toBe('60.0%');
+
+        r.gallery.update(0.1, 0.3);
+        expect(flown(r)).toBe('60.0%');
+
+        r.gallery.update(0.1, 0.8);
+        expect(flown(r)).toBe('80.0%');
+
+        // A new launch starts the round back at the muzzle.
+        r.gallery.show('mp_foundry', 'TDM');
+        r.gallery.update(0.1, 0.05);
+        expect(flown(r)).toBe('5.0%');
     });
 });

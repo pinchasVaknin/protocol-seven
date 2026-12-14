@@ -115,8 +115,14 @@ const UPLOAD_BUDGET_MS = 8;
  */
 const AERIAL_MIN_WIDTH = 100;
 /** The aerial circle, as shares of the map's width: how far out, and how high. */
-const AERIAL_RADIUS = 0.45;
-const AERIAL_HEIGHT = 0.24;
+const AERIAL_RADIUS = 0.41;
+const AERIAL_HEIGHT = 0.19;
+/**
+ * The menu's buttons stand down the right side, so the middle of the free screen is left of
+ * the middle of the frame. The lens is shifted by this share of the width, which moves the map
+ * over without turning the camera.
+ */
+const AERIAL_SHIFT = 0.12;
 const AERIAL_LANE = 'THE WHOLE MAP';
 
 const VISTA_BACK = 14;
@@ -314,9 +320,10 @@ export class MenuBackdrop {
     if (map === null) return null;
 
     this.elapsed += dt;
-    const cam = this.reprojected(aspect);
-
     const path = this.cameraPath;
+    const shifted = path !== null && path.lane === AERIAL_LANE;
+    const cam = this.reprojected(aspect, shifted ? AERIAL_SHIFT : 0);
+
     if (path !== null && path.kind === 'dolly') placeDollyCamera(cam, path, this.elapsed);
     else if (path !== null) placeOrbitCamera(cam, path, this.elapsed);
 
@@ -369,9 +376,11 @@ export class MenuBackdrop {
   }
 
   /** The one camera, re-projected only when the aspect it is asked for has changed. */
-  private reprojected(aspect: number): THREE.PerspectiveCamera {
+  private reprojected(aspect: number, shift = 0): THREE.PerspectiveCamera {
     const cam = this.camera;
-    if (cam.aspect !== aspect) {
+    const offset = shift * cam.filmGauge * Math.min(aspect, 1);
+    if (cam.aspect !== aspect || cam.filmOffset !== offset) {
+      cam.filmOffset = offset;
       cam.aspect = aspect;
       cam.updateProjectionMatrix();
     }

@@ -76,6 +76,23 @@ vi.mock('./MapModels', () => ({
 }));
 
 /**
+ * The navmesh bake, counted rather than run: the thing under test is *which frame* it falls
+ * on, and the real bake is ~190 ms of work that has nothing to say about that.
+ */
+const bakes: string[] = [];
+vi.mock('../../shared/world/NavBake', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../shared/world/NavBake')>();
+  return {
+    ...actual,
+    // Not delegated: the real bake reads the simulation clock, which no unit test installs.
+    bakeNavmesh: (): unknown => {
+      bakes.push('bake');
+      return { cells: [], width: 0, depth: 0 };
+    },
+  };
+});
+
+/**
  * Characterization tests for the menu's backdrop (C10).
  *
  * Written against the unmodified file and green on it before a line of production code moved.
@@ -519,5 +536,72 @@ describe('MenuBackdrop.dispose', () => {
     for (let i = 0; i < 200; i++) backdrop.frame(1 / 60, 16 / 9);
     expect(backdrop.ready).toBe(false);
     expect(scene.children).toEqual([]);
+  });
+});
+
+/**
+ * The navmesh bake is ~190 ms that cannot be chunked, and it used to run inside `prepare` —
+ * on the splash's frame, and then on the frame the menu is first painted. These pin that it
+ * is no longer on the frame it is asked on (2026-12-15).
+ */
+describe('MenuBackdrop and the navmesh bake', () => {
+  function withCombat(): MenuBackdrop {
+    bakes.length = 0;
+    const { backdrop } = makeBackdrop();
+    backdrop.combat = true;
+    return backdrop;
+  }
+
+  it('bakes nothing on the frame the map is asked for', () => {
+    const backdrop = withCombat();
+    backdrop.prepare('mp_foundry');
+    expect(bakes).toHaveLength(0);
+  });
+
+  it('still bakes nothing on the first frames the menu is drawn', () => {
+    const backdrop = withCombat();
+    backdrop.prepare('mp_foundry');
+    backdrop.frame(1 / 60, 16 / 9);
+    backdrop.frame(1 / 60, 16 / 9);
+    expect(bakes).toHaveLength(0);
+  });
+
+  it('bakes once, on a later frame, and before the map is ever adopted', () => {
+    const backdrop = withCombat();
+    // A map with model files, held back, so it cannot land first and make the ordering a
+    // coincidence. Foundry has none and would be adopted the frame it is built.
+    modelFiles.held = true;
+    backdrop.prepare('mp_map1');
+    for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
+    expect(bakes).toHaveLength(1);
+    expect(backdrop.ready).toBe(false);
+    modelFiles.held = false;
+  });
+
+  it('bakes a map only once per page, however many menus show it', () => {
+    const backdrop = withCombat();
+    backdrop.prepare('mp_foundry');
+    for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
+    backdrop.dispose();
+    backdrop.prepare('mp_foundry');
+    for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
+    expect(bakes).toHaveLength(1);
+  });
+
+  it('owes no bake for a map that was dropped before the wait ran out', () => {
+    const backdrop = withCombat();
+    backdrop.prepare('mp_foundry');
+    backdrop.frame(1 / 60, 16 / 9);
+    backdrop.dispose();
+    for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
+    expect(bakes).toHaveLength(0);
+  });
+
+  it('bakes nothing at all with the fight behind the menu off', () => {
+    bakes.length = 0;
+    const { backdrop } = makeBackdrop();
+    backdrop.prepare('mp_foundry');
+    for (let i = 0; i < 400; i++) backdrop.frame(1 / 60, 16 / 9);
+    expect(bakes).toHaveLength(0);
   });
 });

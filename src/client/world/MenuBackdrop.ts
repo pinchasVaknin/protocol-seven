@@ -109,6 +109,18 @@ const ORBIT_SAMPLES = 24;
 const UPLOAD_BUDGET_MS = 8;
 
 /**
+ * Frames between a map being asked for and its navmesh being baked.
+ *
+ * The bake is ~190 ms on Crownstone and cannot be chunked. It used to run inside `prepare`,
+ * on the frame the caller asked on — which is the splash's, under the logo, and then the one
+ * the menu is first painted on. Neither may carry it (the human, 2026-12-15: *"the logo and
+ * the sound have to run perfectly smooth"*). It goes a few frames later instead: the build
+ * queue is already chunking by then, the menu is up and composited, and the fight that needs
+ * the grid does not start until the map is adopted, hundreds of frames after that.
+ */
+const NAV_BAKE_DELAY_FRAMES = 8;
+
+/**
  * A map at least this wide is looked at from the air, going round its middle: a walk down one
  * street of Crownstone (120 m) showed a fountain and little else (the human, 2026-12-15). The
  * arenas, 80 m and under, keep the walk.
@@ -212,6 +224,9 @@ export class MenuBackdrop {
   private skirmish: MenuSkirmish | null = null;
   /** Navmeshes baked so far, by map id: a bake is once per map per page, not once per menu. */
   private readonly navs = new Map<string, NavGrid>();
+  /** The map whose navmesh the fight still needs, and the frames left before it is baked. */
+  private navWanted: MapDef | null = null;
+  private navDueIn = 0;
   /** Consecutive skirmishes deal different decks and fight different fights. */
   private skirmishesBuilt = 0;
   /**
@@ -285,7 +300,12 @@ export class MenuBackdrop {
     }
     this.release();
     this.wantedMapId = mapId;
-    if (this.combat) this.bakeNav(entry.def);
+    // Asked for, not done: see `NAV_BAKE_DELAY_FRAMES`. Nothing is owed for a map whose grid
+    // is already in `navs`, which is every map after the first menu it was shown on.
+    if (this.combat && !this.navs.has(entry.def.id)) {
+      this.navWanted = entry.def;
+      this.navDueIn = NAV_BAKE_DELAY_FRAMES;
+    }
     this.queue.start(mapId);
   }
 
@@ -315,6 +335,7 @@ export class MenuBackdrop {
    */
   frame(dt: number, aspect: number, alpha = 1): THREE.PerspectiveCamera | null {
     this.queue.pump();
+    this.serviceNav();
     this.serviceDressing();
     const map = this.map;
     if (map === null) return null;
@@ -361,12 +382,27 @@ export class MenuBackdrop {
   /**
    * The skirmish's navmesh, baked here rather than on the frame the map lands (E).
    *
-   * A bake is ~230 ms on Foundry and cannot be chunked, so it goes where a stall is not seen:
-   * before the map's first frame, on a menu that has not started moving yet, once per map per
-   * page. Against a `loadMapCollision` of the same def rather than the built map's collision —
+   * A bake is ~230 ms on Foundry and ~190 ms on Crownstone, and cannot be chunked, so it goes
+   * where a stall is not seen: `NAV_BAKE_DELAY_FRAMES` after the map is asked for, which is
+   * still long before the map's first frame, and once per map per page. It is *not* on the
+   * frame it is asked on any more — that frame is the splash's or the menu's first, and both
+   * are frames the player is waiting on. Against a `loadMapCollision` of the same def rather
+   * than the built map's collision —
    * the same geometry, so the same grid, and exactly how the server's `MapBakery` bakes at
    * boot before any match wraps it. Measured before this: a 475 ms frame as the map appeared.
    */
+  /** One frame of the wait before the bake, and the bake on the frame it runs out. */
+  private serviceNav(): void {
+    const def = this.navWanted;
+    if (def === null) return;
+    if (this.navDueIn > 0) {
+      this.navDueIn -= 1;
+      return;
+    }
+    this.navWanted = null;
+    this.bakeNav(def);
+  }
+
   private bakeNav(def: MapDef): void {
     if (this.navs.has(def.id)) return;
     const t0 = performance.now();
@@ -427,6 +463,11 @@ export class MenuBackdrop {
   }
 
   private buildSkirmish(map: LoadedMap): MenuSkirmish {
+    // A fight never starts on a grid that was never baked: if the wait has not run out by
+    // the time the map lands, it runs out here, where the alternative is `MenuSkirmish`
+    // baking its own on this same frame for the same cost.
+    this.navDueIn = 0;
+    this.serviceNav();
     const mapEntry = findMap(map.def.id);
     const built = new MenuSkirmish({
       scene: this.deps.scene,
@@ -449,6 +490,8 @@ export class MenuBackdrop {
 
   private release(): void {
     this.queue.cancel();
+    // A map nobody is waiting for owes nobody a navmesh.
+    this.navWanted = null;
     this.dropSkirmish();
     this.dressing?.dispose();
     this.dressing = null;

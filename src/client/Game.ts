@@ -180,6 +180,17 @@ const SOLO_BUILD_BUDGET_MS = 20;
 
 /** Of one launch frame, how long may go on uploading the map's textures. */
 const SOLO_UPLOAD_BUDGET_MS = 20;
+
+/**
+ * Frames the menu is drawn for before the map behind it is asked for (2026-12-15).
+ *
+ * The backdrop is a few hundred chunked build frames and, since the map behind the menu is
+ * dressed, thirty-eight model files and the textures in them — on Crownstone 92.7 MB fetched
+ * and 1.7 GB of texture memory. Asking for it on the frame the menu is composited puts all
+ * of that on the one frame the player pressed a button to see. The menu goes up first and
+ * the world behind it arrives after, which is the order the human asked for.
+ */
+const MENU_BACKDROP_DELAY_FRAMES = 2;
 //#endregion
 
 // ========================================= CLASS Game ========================================= \\
@@ -318,6 +329,8 @@ export class Game {
   private soloStaged = false;
   /** The online map the pictures are up for, and how long its world has been warming. */
   private opening: { readonly mapId: string; warmSeconds: number } | null = null;
+  /** Frames left before the menu's backdrop is asked for, or -1 when none is wanted. */
+  private backdropDueIn = -1;
   /** The built map's textures still to be uploaded; null until its files are in. */
   private soloUploads: THREE.Texture[] | null = null;
 
@@ -951,12 +964,16 @@ export class Game {
   /**
    * The splash (M17, C6), unless something is driving the page: the bot harness
    * starts its match from the menu and cannot press a key, and `?nosplash` is for
-   * the developer who has seen it. The menu's map is rolled and built *behind* the
-   * splash, so the menu lands on a built map rather than a bare canvas — the one
-   * loading screen this project has ever needed, hiding the one build it has.
+   * the developer who has seen it.
+   *
+   * **Nothing of the world is built under it** (2026-12-15). The menu's map used to be
+   * rolled and built here, so that the menu landed on a built map rather than a bare
+   * canvas. That bargain stopped paying when the backdrop began reading the map's models:
+   * on Crownstone the logo screen was carrying a 190 ms navmesh bake, a chunked build and
+   * 92.7 MB of model files, and the logo and its three cues are the one thing on screen.
+   * `MENU`'s own `enter` asks for the map now, a couple of frames after the menu is up.
    */
   private playSplash(): void {
-    this.prepareBackdrop();
     this.splash = new Splash({
       host: this.uiHost,
       audio: this.audio,
@@ -983,8 +1000,10 @@ export class Game {
      * two maps). A return from Settings or Create-a-Class finds the one already there and
      * keeps it — a re-roll is a rebuild, and a rebuild is a few hundred frames of bare
      * canvas for a hop to a sibling screen and back.
+     *
+     * Asked for a couple of frames from now rather than here: see `MENU_BACKDROP_DELAY_FRAMES`.
      */
-    this.prepareBackdrop();
+    this.wantBackdrop();
   }
 
   /**
@@ -1516,6 +1535,19 @@ export class Game {
     if (!this.buildQueue.hasReady(mapId)) this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
     this.gallery.show(mapId, this.selection.modeId);
+    /**
+     * One copy of a map's scenery on the GPU, ever (2026-12-15).
+     *
+     * `buildWorld` disposes the backdrop too, but that is after the launch has read the new
+     * map's thirty-eight files into memory of its own — so for the length of the pictures
+     * both sets were live. Measured on Crownstone: 713 textures at the peak against 535 in
+     * the match that followed, which is most of a second copy of 1.7 GB.
+     *
+     * Here is where it costs nothing: the line above put the pictures over the whole screen,
+     * so there is no frame of the menu's world left for anybody to look at.
+     */
+    this.backdropDueIn = -1;
+    this.backdrop.dispose();
     // The cursor is taken here, in the click that started this, and not when the match
     // opens. A browser only grants it on a fresh gesture, and the pictures now stand
     // between the two for five seconds or more -- long enough that the gesture has expired
@@ -1708,6 +1740,9 @@ export class Game {
     this.soloMap = null;
     this.soloScenery = null;
     this.gallery.hide();
+    // The launch took the menu's map with it. A player who backed out is on a bare menu
+    // until this rolls another one.
+    this.wantBackdrop();
   }
 
   private buildWorld(): void {
@@ -1906,6 +1941,33 @@ export class Game {
     this.profile.patchSettings({ fov: this.cameraConfig.fov });
   }
 
+  /**
+   * Ask for a map behind the menu, once the menu itself has been on screen for a frame or
+   * two. Idempotent, and a no-op while one is already there.
+   */
+  private wantBackdrop(): void {
+    if (this.backdrop.mapId !== '') return;
+    this.backdropDueIn = MENU_BACKDROP_DELAY_FRAMES;
+  }
+
+  /**
+   * One frame of that wait, from the render pass.
+   *
+   * The state is checked when the wait runs out rather than when it starts: a player who
+   * pressed MULTIPLAYER on the frame after the menu appeared is not owed a build they are
+   * about to leave, and coming back to the menu arms this again through `MENU`'s `enter`.
+   */
+  private serviceBackdropRequest(): void {
+    if (this.backdropDueIn < 0) return;
+    if (this.backdropDueIn > 0) {
+      this.backdropDueIn -= 1;
+      return;
+    }
+    this.backdropDueIn = -1;
+    if (this.state !== 'MENU') return;
+    this.prepareBackdrop();
+  }
+
   /** The map behind the menu, rolled when there is none — see `MENU`'s `enter`. */
   private prepareBackdrop(): void {
     if (this.backdrop.mapId !== '') return;
@@ -2037,6 +2099,7 @@ export class Game {
     if (this.soloLaunchMapId === null) this.session.pumpBackgroundBuild();
     this.serviceSoloLaunch(dt);
     this.serviceOpening(dt);
+    this.serviceBackdropRequest();
 
     const world = this.world;
     if (world === null) {

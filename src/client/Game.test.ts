@@ -1950,3 +1950,129 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
         expect(worlds.length).toBe(0);
     });
 });
+
+/**
+ * Where the map behind the menu is paid for (2026-12-15).
+ *
+ * Measured before this: the backdrop was asked for under the splash's logo and again on the
+ * frame the menu was painted, and on Crownstone that is a 190 ms navmesh bake, a chunked
+ * build and thirty-eight model files — 92.7 MB fetched, 1.7 GB of texture memory. The launch
+ * then read its own copy of the same files while the menu still held its, which peaked at
+ * 713 live textures against 535 in the match that followed.
+ */
+describe('Game: the map behind the menu, and when it is paid for', () => {
+    interface FakeBackdrop {
+        readonly prepared: string[];
+        readonly mapId: string;
+    }
+
+    function backdropOf(r: Rig): FakeBackdrop {
+        return r.game.backdrop as unknown as FakeBackdrop;
+    }
+
+    it('builds nothing at all under the splash', () => {
+        // The logo, its three cues and nothing else. The map used to be rolled and built
+        // here so the menu would land on one; on Crownstone that put a 190 ms navmesh bake
+        // and thirty-eight model files under the one screen the player is looking at.
+        search = '';
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+
+        expect(r.game.currentState).toBe('BOOT');
+        expect(backdropOf(r).prepared).toEqual([]);
+        for (let i = 0; i < 10; i++) r.frame();
+        expect(backdropOf(r).prepared).toEqual([]);
+    });
+
+    it('asks for nothing on the frame the menu is entered', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+
+        expect(r.game.currentState).toBe('MENU');
+        expect(backdropOf(r).prepared).toEqual([]);
+    });
+
+    it('still asks for nothing on the first frames the menu is drawn', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        r.frame();
+        r.frame();
+
+        expect(backdropOf(r).prepared).toEqual([]);
+    });
+
+    it('asks for one once the menu has been on screen', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        for (let i = 0; i < 4; i++) r.frame();
+
+        expect(backdropOf(r).prepared).toHaveLength(1);
+        expect(backdropOf(r).mapId).not.toBe('');
+    });
+
+    it('asks only once, however many frames the menu is left up for', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        for (let i = 0; i < 40; i++) r.frame();
+
+        expect(backdropOf(r).prepared).toHaveLength(1);
+    });
+
+    it('never asks for one on a screen the player left before the wait ran out', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        r.game.transitionTo('SETTINGS');
+        for (let i = 0; i < 10; i++) r.frame();
+
+        expect(backdropOf(r).prepared).toEqual([]);
+    });
+
+    it('lets go of the menu\'s map as the pictures go up, not when the world is built', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        for (let i = 0; i < 4; i++) r.frame();
+        expect(backdropOf(r).mapId).not.toBe('');
+
+        r.game.beginSoloLaunch();
+
+        // Before a single frame of the launch: the launch reads its own copy of the same
+        // thirty-eight files, and two sets of them must never be live at once.
+        expect(backdropOf(r).mapId).toBe('');
+        expect(worlds).toHaveLength(0);
+    });
+
+    it('does not quietly build another one while the pictures are up', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        for (let i = 0; i < 4; i++) r.frame();
+        r.game.beginSoloLaunch();
+        const asked = backdropOf(r).prepared.length;
+        for (let i = 0; i < 10; i++) r.frame();
+
+        expect(backdropOf(r).prepared).toHaveLength(asked);
+    });
+
+    it('rolls another one for a player who backed out of a launch', () => {
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        for (let i = 0; i < 4; i++) r.frame();
+        r.game.beginSoloLaunch();
+        r.game.transitionTo('SETTINGS');
+        r.frame();
+        expect(backdropOf(r).mapId).toBe('');
+
+        r.game.transitionTo('MENU');
+        for (let i = 0; i < 4; i++) r.frame();
+
+        expect(backdropOf(r).mapId).not.toBe('');
+    });
+});

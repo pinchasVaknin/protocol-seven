@@ -93,6 +93,9 @@ let launchQueue: { total: number; finished: number; started: string[][]; cancell
 let scenery: { places: number; reads: number; disposed: number; settle: (() => void) | null };
 let handshakeResult: (() => Promise<unknown>) | null;
 let gpuHold: boolean;
+/** Textures a map's scenery has to put on the GPU, and whether the GPU is taking them yet. */
+let gpuTextures: number;
+let gpuUploadStalled: boolean;
 
 interface BuildQueueDouble {
     readonly started: string[];
@@ -450,7 +453,7 @@ vi.mock('./world/MenuBackdrop', async (importOriginal) => ({
 
 vi.mock('./engine/GpuWarmup', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    texturesOf: (): unknown[] => [],
+    texturesOf: (): unknown[] => Array.from({ length: gpuTextures }, () => ({})),
     gpuWarmup: {
         attach: (): void => undefined,
         requestScene: (): void => undefined,
@@ -460,7 +463,7 @@ vi.mock('./engine/GpuWarmup', async (importOriginal) => ({
         },
         adopt: (): void => undefined,
         upload: (queue: unknown[]): void => {
-            queue.length = 0;
+            if (!gpuUploadStalled) queue.length = 0;
         },
     },
 }));
@@ -571,6 +574,8 @@ function installEnvironment(): void {
     pageHidden = false;
     rafCallback = null;
     gpuHold = false;
+    gpuTextures = 0;
+    gpuUploadStalled = false;
     handshakeResult = null;
     lastHandshakeOptions = null;
     launchQueue = { total: 0, finished: 0, started: [], cancelled: 0 };
@@ -1129,6 +1134,54 @@ describe('Game: the skirmish sink', () => {
         await Promise.resolve();
         r.frame(16);
         expect(worlds[0]?.net?.client.sent).toContain('ready(9)');
+    });
+
+    it('says ready once the scenery is placed, and goes on putting its textures up after', async () => {
+        // The human, 2026-12-15: ready must not wait for the GPU. A map with 760 MB of texture
+        // held the whole match at the server's door for the upload.
+        scenery.places = 2;
+        gpuTextures = 3;
+        gpuUploadStalled = true;
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        search = '?server=127.0.0.1:8080';
+        await connect(r);
+        sinkOf().onPrepare?.(9 as never, 'mp_map1' as never);
+        buildQueue.complete?.('mp_map1', builtMap('mp_map1', 2), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
+        scenery.settle?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        r.frame(16);
+
+        const dressing = (r.game as unknown as { session: { dressing: { placed: boolean; done: boolean } | null } }).session.dressing;
+        expect(dressing?.placed).toBe(true);
+        expect(dressing?.done).toBe(false);
+        expect(worlds[0]?.net?.client.sent).toContain('ready(9)');
+        // Said once, however long the upload takes.
+        r.frame(16);
+        r.frame(16);
+        expect(worlds[0]?.net?.client.sent.filter((s) => s === 'ready(9)')).toHaveLength(1);
+
+        // And the upload was not abandoned by saying so: it goes on until the GPU has it all.
+        gpuUploadStalled = false;
+        r.frame(16);
+        expect(dressing?.done).toBe(true);
+    });
+
+    it('does not say ready for scenery that is still being read, whatever the GPU is doing', async () => {
+        scenery.places = 2;
+        gpuTextures = 0;
+        const r = rig();
+        r.game.start();
+        r.runTimers();
+        search = '?server=127.0.0.1:8080';
+        await connect(r);
+        sinkOf().onPrepare?.(9 as never, 'mp_map1' as never);
+        buildQueue.complete?.('mp_map1', builtMap('mp_map1', 2), { elapsedMs: 1, workMs: 1, chunks: 1, worstChunkMs: 1 });
+        r.frame(16);
+        r.frame(16);
+        expect(worlds[0]?.net?.client.sent).not.toContain('ready(9)');
     });
 
     it('onMigrated discards the streaks, the projectiles and the ballot before deferring', async () => {

@@ -450,15 +450,28 @@ export class GameSession {
   }
 
   /**
-   * Read the next map's scenery in, a little a frame, and say ready once it is all there: what
-   * `READY_WAIT` waits on is a map that can be shown, not only one that has been built.
+   * Read the next map's scenery in, and say ready once it is placed.
+   *
+   * What `READY_WAIT` waits on is a map that can be shown, not only one that has been built, so
+   * the files have to be in. It does **not** have to wait for their textures to be on the GPU
+   * (the human, 2026-12-15: *"sendReady must not wait for the textures to finish uploading"*).
+   * That upload is a few milliseconds a frame for as long as it takes, and it used to be part
+   * of ready: a client with a slow GPU, or a map with 760 MB of texture, held the whole match
+   * at the server's door for it. Now the upload goes on behind the opening pictures, which
+   * stay up until it is finished (`Game.serviceOpening` asks `sceneryPending`), so the player
+   * is no more exposed to a half-uploaded map than they were -- they are only no longer making
+   * everybody else wait for it.
+   *
+   * So the upload is pumped every frame the dressing exists, in the arena and after the world
+   * has taken it. It used to stop the moment ready was said, which was fine only because
+   * ready was the moment it finished.
    */
   private serviceDressing(): void {
     this.handed?.pump(ARENA_UPLOAD_BUDGET_MS);
     const dressing = this.dressing;
-    if (dressing === null || !this.readyOwed) return;
+    if (dressing === null) return;
     dressing.pump(ARENA_UPLOAD_BUDGET_MS);
-    if (!dressing.done) return;
+    if (!this.readyOwed || !dressing.placed) return;
     this.readyOwed = false;
     const client = this.deps.world()?.net?.client;
     /**

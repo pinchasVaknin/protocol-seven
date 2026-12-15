@@ -44,6 +44,15 @@ export class MapDressing {
 
   // ====================================== PUBLIC METHODS ====================================== \\
   //#region Public Methods
+  /**
+   * The files are in and placed in the map: its geometry, materials and textures all exist, and
+   * what is left is putting the textures on the GPU. This is what a server waiting on a client
+   * is owed -- a map that can be shown -- and not `done`, which is the GPU's business.
+   */
+  get placed(): boolean {
+    return this.uploads !== null;
+  }
+
   /** The files are in and their textures are up. */
   get done(): boolean {
     return this.uploads !== null && this.uploads.length === 0;

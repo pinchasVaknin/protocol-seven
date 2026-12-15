@@ -27,6 +27,7 @@ import type { MatchHarness } from './MatchHarness';
 import { simulateXp, simulationToLines } from '../../shared/meta/XpSimulator';
 import { cssHex, palette } from '../ui/Palette';
 import { gpuWarmup } from '../engine/GpuWarmup';
+import { modelCache } from '../world/MapModels';
 
 /**
  * `window.__p7`, the console surface the acceptance measurements are read from.
@@ -84,6 +85,8 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
     speedometer: () => game.speedo,
     stats: () => game.stats,
     gpu: () => game.gpuMemory,
+    /** The model files held for a world, and the ones kept for the next (`ModelCache`). */
+    modelCache: () => modelCache.report(),
     /**
      * The three counts a leak shows in (M15, E): live bus subscriptions across every bus in
      * the page, the renderer's geometries and textures, and the JS heap where the browser

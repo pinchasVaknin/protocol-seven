@@ -28,6 +28,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { logger } from '../../shared/core/Log';
 import type { MapDef, ModelDef } from '../../shared/world/maps/types';
 import type { LoadSink } from './LoadGate';
+import { ModelCache, type ModelLease } from './ModelCache';
 import { freezeSubtree } from './StaticMatrices';
 //#endregion
 
@@ -66,8 +67,15 @@ export class MapModels {
   // ========================================== FIELDS ========================================== \\
   //#region Fields
   private readonly meshes: THREE.InstancedMesh[] = [];
-  private readonly templates: ModelTemplate[] = [];
+  /** One lease per file this world draws; the cache frees a template when the last is gone. */
+  private readonly leases: ModelLease[] = [];
   private disposed = false;
+  //#endregion
+
+  // ======================================= CONSTRUCTOR ======================================== \\
+  //#region Constructor
+  /** `cache` is the game's one cache; a test hands in its own over a fake loader. */
+  constructor(private readonly cache: ModelCache = modelCache) {}
   //#endregion
 
   // ====================================== PUBLIC METHODS ====================================== \\
@@ -89,17 +97,20 @@ export class MapModels {
   async load(root: THREE.Object3D, def: MapDef, sink?: LoadSink): Promise<number> {
     const groups = groupByUrl(def.models ?? []);
     let added = 0;
-    await Promise.all(
-      [...groups].map(async ([url, placements]) => {
-        const task = this.loadOne(root, url, placements);
-        sink?.add(url, task);
-        try {
-          added += await task;
-        } catch (error) {
-          log.warn(`${url} did not load; its placements stay undrawn. ${String(error)}`);
-        }
-      }),
-    );
+    const tasks = [...groups].map(async ([url, placements]) => {
+      const task = this.loadOne(root, url, placements);
+      sink?.add(url, task);
+      try {
+        added += await task;
+      } catch (error) {
+        log.warn(`${url} did not load; its placements stay undrawn. ${String(error)}`);
+      }
+    });
+    // Every file has been asked for by now (each `loadOne` leases before its first await), so a
+    // template that is idle and not among them belongs to some other map and goes: one map's
+    // scenery is on the GPU at a time, however recently the last one was let go.
+    this.cache.evictIdleExcept(new Set(groups.keys()));
+    await Promise.all(tasks);
     return added;
   }
 
@@ -110,8 +121,8 @@ export class MapModels {
       mesh.dispose();
     }
     this.meshes.length = 0;
-    for (const template of this.templates) disposeTemplate(template);
-    this.templates.length = 0;
+    for (const lease of this.leases) lease.release();
+    this.leases.length = 0;
   }
   //#endregion
 
@@ -119,11 +130,11 @@ export class MapModels {
   //#region Private Methods
   /** One file: read it, instance its placements, answer how many meshes it added. May reject. */
   private async loadOne(root: THREE.Object3D, url: string, placements: ModelDef[]): Promise<number> {
-    return this.place(root, await loadTemplate(url), placements);
+    return this.place(root, await this.cache.acquire(url), placements);
   }
 
-  /** One template's placements into the scene. Answers how many meshes it added. */
-  private place(root: THREE.Object3D, template: ModelTemplate, placements: ModelDef[]): number {
+  /** One file's placements into the scene. Answers how many meshes it added. */
+  private place(root: THREE.Object3D, lease: ModelLease, placements: ModelDef[]): number {
     // The world may be gone by the time a file lands, and `disposed` is what says so. It
     // used to ask whether the root was still in a scene as well, which read as the same
     // question and is not: a launch reads its map's scenery before the map is put in the
@@ -132,12 +143,12 @@ export class MapModels {
     // it when they go -- the world in `MatchWorld.dispose`, a dropped launch in
     // `Game.cancelSoloLaunch` -- so the flag alone is the whole of the question.
     if (this.disposed) {
-      disposeTemplate(template);
+      lease.release();
       return 0;
     }
-    this.templates.push(template);
+    this.leases.push(lease);
     let added = 0;
-    for (const mesh of buildInstances(template, placements)) {
+    for (const mesh of buildInstances(lease.template, placements)) {
       this.meshes.push(mesh);
       root.add(mesh);
       freezeSubtree(mesh);
@@ -236,8 +247,29 @@ export function buildInstances(template: ModelTemplate, placements: readonly Mod
     mesh.instanceMatrix.needsUpdate = true;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    // A map's placements are spread over all of it, so one bound would cull nothing useful.
-    mesh.frustumCulled = false;
+    /**
+     * Culled by the bound of **every instance**, not by the file's own geometry.
+     *
+     * This was switched off with the reasoning that a map's placements are spread over all of
+     * it, so one bound would cull nothing useful. The reasoning was right about the benefit and
+     * wrong about the remedy, because the bound that is wrong is the *default* one: an
+     * InstancedMesh with no bound of its own is culled by its geometry's sphere at the mesh's
+     * origin, which is one model's worth of space at the middle of the map, and every placement
+     * outside it vanishes at some angle. Computing the sphere and the box over the instance
+     * matrices -- after they are all written, which is why this comes last -- makes culling
+     * exact: a mesh is dropped only when no instance of it can be in view.
+     *
+     * Measured rather than assumed (2026-12-15, map 1, 60 poses, GPU timer queries over the
+     * whole frame including shadows): this and the file's instances cut triangles by 5% and
+     * draw calls by 4%. Splitting each file into spatial cells so that culling could do more
+     * was tried at 40 m and 60 m: it cut triangles by 16% and added 20-30% draw calls, and the
+     * GPU time was inside the 1 ms the same pose measures from one run to the next. So the
+     * bound is exact and the meshes are not split; a scene with a deeper map is where that
+     * would be worth trying again.
+     */
+    mesh.computeBoundingSphere();
+    mesh.computeBoundingBox();
+    mesh.frustumCulled = true;
     mesh.name = `model:${placements[0]?.url ?? ''}`;
     return mesh;
   });
@@ -247,9 +279,8 @@ export function buildInstances(template: ModelTemplate, placements: readonly Mod
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
 /**
- * A template belongs to the world that loaded it, which frees it. A second world on the same map
- * reads the files again; the browser's HTTP cache makes that a decode and not a download, and it
- * means no template is ever shared by two worlds that dispose at different times.
+ * A file read into a template. Not called by a world: `modelCache` calls it once per file, and
+ * a world holds a lease on the result (see `ModelCache`).
  */
 function loadTemplate(url: string): Promise<ModelTemplate> {
   return new GLTFLoader().loadAsync(url).then((gltf) => templateOf(gltf.scene));
@@ -258,6 +289,14 @@ function loadTemplate(url: string): Promise<ModelTemplate> {
 function disposeTemplate(template: ModelTemplate): void {
   for (const d of template.disposables) d.dispose();
 }
+
+/** A cache over the real reader. A test makes its own so that no file outlives the test that read it. */
+export function newModelCache(): ModelCache {
+  return new ModelCache(loadTemplate, disposeTemplate);
+}
+
+/** The game's one cache of model files: the menu's map, the launch, the arena and a rematch share it. */
+export const modelCache = newModelCache();
 
 /**
  * The game's surface model for a file's PBR material: the file's own, kept whole.

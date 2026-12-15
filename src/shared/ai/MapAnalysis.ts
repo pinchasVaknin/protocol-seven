@@ -26,6 +26,7 @@
 //#region Imports
 import { Rng } from '../core/Rng';
 import type { NavGrid } from '../world/NavGrid';
+import type { BakedExposure } from './BakedExposure';
 import type { CoverSink } from './Cover';
 import { Path, type PathClient, type Pathfinder } from './Pathing';
 import type { Perception } from './Perception';
@@ -180,6 +181,7 @@ export class MapAnalysis {
     seed: number,
     cover: CoverSink,
     spread = false,
+    baked: BakedExposure | null = null,
   ) {
     this.nav = nav;
     this.perception = perception;
@@ -203,6 +205,7 @@ export class MapAnalysis {
     this.latticeCount = this.latticeX * this.latticeZ * nav.layers;
     this.scanStride = spread ? scatterStride(this.latticeCount) : 1;
     this.findSamples();
+    this.takeBaked(baked);
     this.client = new AnalysisPathClient();
   }
   //#endregion
@@ -249,6 +252,22 @@ export class MapAnalysis {
     return true;
   }
 
+  /**
+   * The exposure pass's answer as counts of observers, for `scripts/bake-analysis.test.mjs` to
+   * write down. Only meaningful once that pass is over, which `exposureDone` says.
+   */
+  bakedExposure(): BakedExposure {
+    const observers = this.observers.length;
+    const counts = new Uint16Array(this.bucketCount);
+    for (let i = 0; i < counts.length; i++) counts[i] = Math.round((this.bucketExposure[i] ?? 0) * observers);
+    return { observers, counts };
+  }
+
+  /** True once every bucket has its exposure, whether it was worked out or handed over. */
+  get exposureDone(): boolean {
+    return this.cursor >= this.bucketCount;
+  }
+
   /** Median exposure and the busiest bucket, for the report the stage asks to print. */
   report(): MapAnalysisReport {
     return {
@@ -265,6 +284,23 @@ export class MapAnalysis {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  /**
+   * Take exposure that was worked out ahead of time, if it was cut for this map.
+   *
+   * The two numbers it must agree on are how many buckets the navmesh has and how many observers
+   * the patrol sampling found. A table for a map that has since changed shape fails one of
+   * them, and the pass is then worked out as it always was: a stale table is slow, not wrong.
+   * Dividing here by the same observer count the live pass divides by makes the result the same
+   * `Float32` bit for bit.
+   */
+  private takeBaked(baked: BakedExposure | null): void {
+    const observers = this.observers.length;
+    if (baked === null || observers === 0) return;
+    if (baked.observers !== observers || baked.counts.length !== this.bucketCount) return;
+    for (let i = 0; i < this.bucketCount; i++) this.bucketExposure[i] = (baked.counts[i] ?? 0) / observers;
+    this.cursor = this.bucketCount;
+  }
+
   /** The first walkable cell of every bucket, which is the place the bucket is measured at. */
   private findSamples(): void {
     const nav = this.nav;

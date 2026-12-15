@@ -47,6 +47,7 @@ import { BOT_TIERS, type PerceptionConfig, type TierTable } from './DifficultyTi
 import { Callouts } from './Callouts';
 import { NoiseKind, Perception } from './Perception';
 import { SquadCoordinator } from './SquadCoordinator';
+import { bakedExposureFor, type BakedExposure } from './BakedExposure';
 import { MapAnalysis } from './MapAnalysis';
 import { Pathfinder } from './Pathing';
 import { dealTiers, seatToVacate } from './RosterDeal';
@@ -108,6 +109,14 @@ export interface BotDirectorDeps {
    * The menu fight passes false: a backdrop must not pay for analysis nothing looks at.
    */
   readonly analyse?: boolean;
+  /**
+   * Exposure worked out ahead of time, in place of the analysis's first pass.
+   *
+   * Undefined takes the table's entry for this map, which is what every match wants. Null
+   * takes none, so the pass is worked out live: that is how `scripts/bake-analysis.test.mjs`
+   * produces the table in the first place, and how it checks it is still true.
+   */
+  readonly bakedExposure?: BakedExposure | null;
   /**
    * Issue every bot this weapon instead of drawing from its tier's pool. Harness only.
    *
@@ -1037,6 +1046,7 @@ export class BotDirector extends Disposable {
       deps.seed,
       this.cover,
       deps.mapDef.coverSpread === true,
+      deps.bakedExposure === undefined ? bakedExposureFor(deps.mapDef.id) : deps.bakedExposure,
     );
   }
 

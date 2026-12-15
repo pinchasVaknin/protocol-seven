@@ -10,6 +10,7 @@ import { Pathfinder } from './Pathing';
 import { Perception } from './Perception';
 import type { CoverSink } from './Cover';
 import { MapAnalysis } from './MapAnalysis';
+import type { BakedExposure } from './BakedExposure';
 
 /**
  * What a bot team works out about a map on its own (bot AI plan, S5c-A) — pinned.
@@ -90,6 +91,7 @@ function analysisOver(
   observers: Int32Array,
   seed = 7,
   cover: CoverSink = sink(),
+  baked: BakedExposure | null = null,
 ): MapAnalysis {
   const m = DEFAULT_MOVEMENT_CONFIG;
   return new MapAnalysis(
@@ -99,6 +101,8 @@ function analysisOver(
     () => new Pathfinder(nav, m.stepHeight, m.groundSnapDist),
     seed,
     cover,
+    false,
+    baked,
   );
 }
 
@@ -296,5 +300,69 @@ describe('the cover it derives from the walls (bot AI plan, S5c-B)', () => {
   it('finds nothing in an empty room', () => {
     const { taken } = scan([]);
     expect(taken).toEqual([]);
+  });
+});
+
+describe('exposure handed over ready-made (baked ahead of time)', () => {
+  function rooms() {
+    const collision = world([6, 1.5, 12, 10.4, 3, 0.6], [18.4, 1.5, 12, 10.4, 3, 0.6]);
+    const nav = bakeNavmesh(collision, BOUNDS, bakeOptions());
+    const observers = Int32Array.of(cellAt(nav, 4, 4), cellAt(nav, 20, 20), cellAt(nav, 12, 5));
+    return { collision, nav, observers };
+  }
+
+  function live(r: ReturnType<typeof rooms>): MapAnalysis {
+    const analysis = analysisOver(r.collision, r.nav, r.observers, 99);
+    run(analysis);
+    return analysis;
+  }
+
+  it('hands back the numbers it worked out, as counts of observers', () => {
+    const r = rooms();
+    const baked = live(r).bakedExposure();
+    expect(baked.observers).toBe(3);
+    expect(baked.counts.length).toBeGreaterThan(0);
+    expect(Math.max(...baked.counts)).toBeLessThanOrEqual(3);
+    expect(Math.max(...baked.counts)).toBeGreaterThan(0);
+  });
+
+  it('ends up with exactly the exposure and the traffic it would have worked out', () => {
+    const r = rooms();
+    const first = live(r);
+    const second = analysisOver(r.collision, r.nav, r.observers, 99, sink(), first.bakedExposure());
+    run(second);
+    expect(Array.from(second.exposure)).toEqual(Array.from(first.exposure));
+    expect(Array.from(second.traffic)).toEqual(Array.from(first.traffic));
+  });
+
+  it('casts none of the exposure rays, and so finishes in fewer slices', () => {
+    const r = rooms();
+    const first = analysisOver(r.collision, r.nav, r.observers, 99);
+    const firstSlices = run(first, 50);
+    const second = analysisOver(r.collision, r.nav, r.observers, 99, sink(), first.bakedExposure());
+    const secondSlices = run(second, 50);
+    expect(second.report().rays).toBeLessThan(first.report().rays);
+    expect(secondSlices).toBeLessThan(firstSlices);
+  });
+
+  it('works the pass out itself when the numbers were cut for a map of another size', () => {
+    const r = rooms();
+    const first = live(r);
+    const good = first.bakedExposure();
+    const wrong: BakedExposure = { observers: good.observers, counts: good.counts.slice(1) };
+    const second = analysisOver(r.collision, r.nav, r.observers, 99, sink(), wrong);
+    run(second);
+    expect(second.report().rays).toBe(first.report().rays);
+    expect(Array.from(second.exposure)).toEqual(Array.from(first.exposure));
+  });
+
+  it('works the pass out itself when the numbers were cut for another set of observers', () => {
+    const r = rooms();
+    const first = live(r);
+    const wrong: BakedExposure = { observers: 7, counts: first.bakedExposure().counts };
+    const second = analysisOver(r.collision, r.nav, r.observers, 99, sink(), wrong);
+    run(second);
+    expect(second.report().rays).toBe(first.report().rays);
+    expect(Array.from(second.exposure)).toEqual(Array.from(first.exposure));
   });
 });

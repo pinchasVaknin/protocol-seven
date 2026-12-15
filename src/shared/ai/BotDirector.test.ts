@@ -958,10 +958,13 @@ describe('what a tick of that analysis is allowed to cost, per map', () => {
   it('casts Crownstone rays at the rate its own cost allows, not at the greybox rate', () => {
     const entry = MAPS.find((m) => m.id === 'mp_map1');
     if (entry === undefined) throw new Error('Crownstone is on the ballot');
+    // Worked out live (`bakedExposure: null`): the baked table would skip the very pass whose
+    // rate this pins.
     const { director } = rig({
       world: loadMapCollision(entry.def).collision,
       mapDef: entry.def,
       seed: 81007,
+      bakedExposure: null,
     });
     director.populate(5, 5, entry.tierMix);
     const analysis = director.analysis;
@@ -973,6 +976,49 @@ describe('what a tick of that analysis is allowed to cost, per map', () => {
     const rays = analysis.report().rays;
     expect(rays).toBeGreaterThan(100 * 50);
     expect(rays).toBeLessThan(100 * 250);
+  });
+});
+
+describe('exposure the bots do not have to work out (baked ahead of time)', () => {
+  function crownstone(over: Partial<BotDirectorDeps> = {}) {
+    const entry = MAPS.find((m) => m.id === 'mp_map1');
+    if (entry === undefined) throw new Error('Crownstone is on the ballot');
+    const { director } = rig({
+      world: loadMapCollision(entry.def).collision,
+      mapDef: entry.def,
+      seed: 81007,
+      ...over,
+    });
+    director.populate(5, 5, entry.tierMix);
+    const analysis = director.analysis;
+    if (analysis === null) throw new Error('the analysis is on by default');
+    return { director, analysis };
+  }
+
+  it('starts a mapped map with its exposure already in hand', () => {
+    expect(crownstone().analysis.exposureDone).toBe(true);
+  });
+
+  it('starts a map it is told has no table with the pass still to do', () => {
+    expect(crownstone({ bakedExposure: null }).analysis.exposureDone).toBe(false);
+  });
+
+  it('gives the table and the live pass the same exposure on Crownstone', () => {
+    const baked = crownstone().analysis;
+    const live = crownstone({ bakedExposure: null }).analysis;
+    while (!live.exposureDone) live.step(20000);
+    expect(Array.from(baked.bakedExposure().counts)).toEqual(Array.from(live.bakedExposure().counts));
+  });
+
+  it('finishes Crownstone\'s whole analysis in a fraction of the 7,900 ticks it took without', () => {
+    const { director, analysis } = crownstone();
+    let tick = 0;
+    while (!analysis.ready && tick < 8000) {
+      tick++;
+      director.simulate(tick, tick * 16);
+    }
+    expect(analysis.ready).toBe(true);
+    expect(tick).toBeLessThan(3000);
   });
 });
 

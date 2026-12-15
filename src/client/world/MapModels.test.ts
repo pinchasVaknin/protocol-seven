@@ -103,11 +103,45 @@ describe('instancing', () => {
     expect(centre.z).toBeCloseTo(4, 6);
   });
 
-  it('turns a PBR material into the game\'s Lambert and keeps its colour', () => {
-    const template = templateOf(boxScene(1, 1, 1));
-    const material = template.meshes[0]?.material as THREE.MeshLambertMaterial;
-    expect(material.isMeshLambertMaterial).toBe(true);
+  it('keeps the file\'s PBR material, with every map on it', () => {
+    const source = new THREE.MeshStandardMaterial({
+      color: 0x336699,
+      metalness: 0.85,
+      roughness: 0.55,
+      map: new THREE.Texture(),
+      normalMap: new THREE.Texture(),
+      roughnessMap: new THREE.Texture(),
+      metalnessMap: new THREE.Texture(),
+    });
+    const scene = new THREE.Group();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), source));
+    const template = templateOf(scene);
+    const material = template.meshes[0]?.material as THREE.MeshStandardMaterial;
+    expect(material.isMeshStandardMaterial).toBe(true);
     expect(material.color.getHex()).toBe(0x336699);
+    // Lambert carried the first two and dropped the rest. That is the whole change.
+    expect(material.metalness).toBe(0.85);
+    expect(material.roughness).toBe(0.55);
+    expect(material.roughnessMap).toBe(source.roughnessMap);
+    expect(material.metalnessMap).toBe(source.metalnessMap);
+    expect(material.normalMap).toBe(source.normalMap);
+  });
+
+  it('frees every map it loaded, not the three Lambert could hold', () => {
+    const maps = {
+      map: new THREE.Texture(),
+      normalMap: new THREE.Texture(),
+      roughnessMap: new THREE.Texture(),
+      metalnessMap: new THREE.Texture(),
+      aoMap: new THREE.Texture(),
+      emissiveMap: new THREE.Texture(),
+    };
+    const scene = new THREE.Group();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(maps)));
+    const template = templateOf(scene);
+    for (const [slot, texture] of Object.entries(maps)) {
+      expect(template.disposables.includes(texture), `${slot} is leaked`).toBe(true);
+    }
   });
 });
 

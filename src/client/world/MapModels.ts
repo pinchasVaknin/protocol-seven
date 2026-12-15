@@ -193,7 +193,7 @@ export function normaliseScene(scene: THREE.Object3D): void {
   scene.updateMatrixWorld(true);
 }
 
-/** Every static mesh of a normalised scene, with its material turned into the game's Lambert. */
+/** Every static mesh of a normalised scene, on the materials its file describes. */
 export function templateOf(scene: THREE.Object3D): ModelTemplate {
   normaliseScene(scene);
   const meshes: TemplateMesh[] = [];
@@ -206,12 +206,15 @@ export function templateOf(scene: THREE.Object3D): ModelTemplate {
     if (source === undefined) return;
     let material = converted.get(source);
     if (material === undefined) {
-      material = toLambert(source);
+      material = toSceneryMaterial(source);
       converted.set(source, material);
       disposables.push(material);
-      const lambert = material as THREE.MeshLambertMaterial;
-      for (const texture of [lambert.map, lambert.normalMap, lambert.emissiveMap]) {
-        if (texture !== null) disposables.push(texture);
+      const pbr = material as THREE.MeshStandardMaterial;
+      // Every map the file carries, so a template frees what it loaded and not a subset of it.
+      // A map two materials of one file share is pushed twice, which three treats as one free.
+      const maps = [pbr.map, pbr.normalMap, pbr.roughnessMap, pbr.metalnessMap, pbr.aoMap, pbr.emissiveMap, pbr.alphaMap];
+      for (const texture of maps) {
+        if (texture !== null && texture !== undefined) disposables.push(texture);
       }
     }
     meshes.push({ geometry: mesh.geometry, material, matrix: mesh.matrixWorld.clone() });
@@ -256,25 +259,33 @@ function disposeTemplate(template: ModelTemplate): void {
   for (const d of template.disposables) d.dispose();
 }
 
-/** The game's surface model for a file's PBR material: Lambert, with the same maps. */
-function toLambert(source: THREE.Material): THREE.Material {
-  const m = source as THREE.MeshStandardMaterial;
-  const material = new THREE.MeshLambertMaterial({
-    color: m.color ?? new THREE.Color(0xffffff),
-    map: m.map ?? null,
-    normalMap: m.normalMap ?? null,
-    emissive: m.emissive ?? new THREE.Color(0x000000),
-    emissiveMap: m.emissiveMap ?? null,
-    emissiveIntensity: m.emissiveIntensity ?? 1,
-    transparent: m.transparent,
-    opacity: m.opacity,
-    alphaTest: m.alphaTest,
-    side: m.side,
-    vertexColors: m.vertexColors,
-    dithering: true,
-  });
-  if (m.normalScale !== undefined) material.normalScale.copy(m.normalScale);
-  material.name = m.name;
+/**
+ * The game's surface model for a file's PBR material: the file's own, kept whole.
+ *
+ * This used to build a `MeshLambertMaterial` from four of the source's fields. Lambert carries
+ * `map` and `normalMap`, so colour and relief did survive -- but **metalness and roughness did
+ * not**, and 52 of Crownstone's 160 materials describe themselves with them: 33 through a
+ * metallic-roughness map and 19 more through a factor, every iron hinge, strap, nail and gate.
+ * Lambert has no BRDF to spend them on, so all of it came out as flat diffuse paint and the
+ * studio's own preview and the game disagreed about what the map looked like (the human,
+ * 2026-12-15: *"restore full `MeshStandardMaterial` so the game shows the roughness and the
+ * metallicity too"*).
+ *
+ * So nothing is converted now. `GLTFLoader` has already built the material the file describes,
+ * with every map, factor, texture transform and extension on it, and that material is what the
+ * template keeps. Copying field by field is how a map gets lost; the fields this *does* set are
+ * the two the game has an opinion about, and they are set on the loader's material rather than
+ * on a copy of it.
+ *
+ * The cost is real and was measured rather than guessed: see the part report of 2026-12-15.
+ * Note too that there is no `scene.environment` behind this, so a metal here is lit by the sun
+ * and not by a sky -- a dark hinge with a highlight, which is nearer the truth than the flat
+ * grey Lambert gave it.
+ */
+function toSceneryMaterial(source: THREE.Material): THREE.Material {
+  const material = source as THREE.MeshStandardMaterial;
+  // Banding across a large flat wall under one directional light, for free.
+  material.dithering = true;
   return material;
 }
 //#endregion

@@ -17,8 +17,9 @@
  *  - **Nothing shared.** Its own `Rng`, its own `Pathfinder`; the only borrowed thing is
  *    `Perception.clearLine`, which owns no state across calls.
  *
- * It finishes about twelve seconds into a match at the latest, and until then bots behave as
- * they did before S5c.
+ * It finishes about ten seconds into a match on the small maps. A dense map is given fewer rays
+ * a tick (`analysisBudgetFor`, in the director) so its cost per tick stays flat, and takes
+ * minutes instead. Until it finishes, bots behave as they did before S5c.
  */
 
 // ========================================== IMPORTS =========================================== \\

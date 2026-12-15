@@ -246,11 +246,45 @@ const SQUAD_TICK_A = 7;
 const SQUAD_TICK_B = 22;
 
 /**
- * Rays of map analysis per tick (S5c-A), and so one route search per tick.
+ * Rays of map analysis per tick (S5c-A), and so one route search per tick, on a map small
+ * enough to afford it.
  *
  * Counts, never milliseconds: the same work on a fast machine and a slow one.
  */
 const ANALYSIS_BUDGET = 600;
+
+/**
+ * The most colliders a map can have and still be given the full `ANALYSIS_BUDGET`.
+ *
+ * Foundry has 110, Depot 134, Dunes 173, so all three keep exactly the rate they were tuned at
+ * (600 rays cost 0.6-0.8 ms there, and the analysis is done 9-11 s into a match).
+ */
+const ANALYSIS_FULL_RATE_COLLIDERS = 175;
+
+/** The least a huge map is held to, so the analysis still finishes inside a match. */
+const ANALYSIS_BUDGET_FLOOR = 60;
+
+/**
+ * Rays of map analysis a tick may cast on a map with `colliders` colliders.
+ *
+ * Still a count, so a seeded match is reproducible and the analysis computes exactly what it
+ * did before: only the tick it finishes on moves. What the count is *for* is a cost that
+ * stays flat from one map to the next. A ray costs more on a denser map (about 1.2 us on
+ * Foundry, 5 us on Crownstone's 2,472 colliders, so roughly the square root of the collider
+ * count) and a large map also needs eight times as many of them (1.05 million against
+ * 131,000), so at 600 a tick Crownstone's analysis cost 3.1 ms a tick for 25 s on a fast
+ * machine, and 40-90 ms a tick on the free instance, against a 16.7 ms tick. The server
+ * skipped 15-43 ticks every half second for a minute (production log, 2026-12-15 14:42).
+ *
+ * Scaling by the square root holds the cost near the 0.8 ms the small maps pay. The price is
+ * time: Crownstone's analysis finishes in minutes rather than in 36 s, and the bots play as
+ * they did before S5c until it does.
+ */
+export function analysisBudgetFor(colliders: number): number {
+  if (colliders <= ANALYSIS_FULL_RATE_COLLIDERS) return ANALYSIS_BUDGET;
+  const scaled = Math.round(ANALYSIS_BUDGET * Math.sqrt(ANALYSIS_FULL_RATE_COLLIDERS / colliders));
+  return Math.max(ANALYSIS_BUDGET_FLOOR, scaled);
+}
 
 /**
  * Ticks before the analysis starts (S5c-A).
@@ -421,6 +455,8 @@ export class BotDirector extends Disposable {
   /** What the bots have worked out about this map (S5c-A), or null when `analyse` is false. */
   readonly analysis: MapAnalysis | null;
 
+  /** Rays of that analysis cast each tick, set once from how dense this map is. */
+  private readonly analysisBudget: number;
   private readonly deps: BotDirectorDeps;
   private readonly brainDeps: BrainDeps;
   private readonly tally = new TacticalTally();
@@ -467,6 +503,7 @@ export class BotDirector extends Disposable {
     this.callouts = new Callouts({ seed: deps.seed, tally: this.tally });
     this.squad = this.makeSquad();
 
+    this.analysisBudget = analysisBudgetFor(deps.world.colliders.count);
     this.analysis = this.makeAnalysis(patrolCells);
     this.brainDeps = this.makeBrainDeps(patrolCells);
 
@@ -1036,13 +1073,14 @@ export class BotDirector extends Disposable {
    * One tick's worth of map analysis, inside the block the scheduler times (S5c-A).
    *
    * Budgeted in ray counts rather than milliseconds, so the work is the same on every machine
-   * and a seeded match stays reproducible. It ends about twelve seconds in and costs nothing
+   * and a seeded match stays reproducible. The count is set per map (`analysisBudgetFor`): it
+   * ends about ten seconds in on the small maps, later on a dense one, and costs nothing
    * after that.
    */
   private stepAnalysis(): void {
     const analysis = this.analysis;
     if (analysis === null || analysis.ready || this.tick < ANALYSIS_WARMUP_TICKS) return;
-    analysis.step(ANALYSIS_BUDGET);
+    analysis.step(this.analysisBudget);
     // The tick it finishes, and only then, routes start paying for open ground (S5c-C).
     if (analysis.ready) this.pathfinder.setCosts(analysis.exposure, analysis.traffic);
   }

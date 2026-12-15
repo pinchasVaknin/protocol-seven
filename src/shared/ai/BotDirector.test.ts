@@ -14,7 +14,7 @@ import { GREYBOX_MAP } from '../world/maps/greybox';
 import { MAPS } from '../modes/ModeRegistry';
 import { DEFAULT_SCHEDULER } from './AiScheduler';
 import { Bot } from './Bot';
-import { BOT_ID_BASE, BotDirector, type BotDirectorDeps } from './BotDirector';
+import { BOT_ID_BASE, BotDirector, analysisBudgetFor, type BotDirectorDeps } from './BotDirector';
 import type { Combatant } from './Combatant';
 import { DEFAULT_PERCEPTION, DEFAULT_TIERS } from './DifficultyTiers';
 import { dealTiers, seatToVacate } from './RosterDeal';
@@ -921,6 +921,58 @@ describe('working the map out while the match runs (bot AI plan, S5c-A)', () => 
     expect(director.analysis).toBeNull();
     for (let tick = 1; tick <= 10; tick++) director.simulate(tick, tick * 16);
     expect(director.bots.length).toBe(4);
+  });
+});
+
+describe('what a tick of that analysis is allowed to cost, per map', () => {
+  // The colliders each shipped map has: Foundry, Depot, Dunes, and the studio's Crownstone.
+  const SMALL_MAPS = [110, 134, 173, 175];
+  const CROWNSTONE = 2472;
+
+  it('keeps the full 600 rays a tick on every map small enough to afford it', () => {
+    for (const colliders of SMALL_MAPS) {
+      expect(analysisBudgetFor(colliders), `${colliders} colliders`).toBe(600);
+    }
+  });
+
+  it('spends fewer rays a tick as a map gets denser, and never fewer than the floor', () => {
+    const counts = [0, 100, 175, 176, 500, 1000, CROWNSTONE, 10_000, 1_000_000];
+    const budgets = counts.map(analysisBudgetFor);
+    for (let i = 1; i < budgets.length; i++) {
+      expect(budgets[i], `${counts[i]} colliders`).toBeLessThanOrEqual(budgets[i - 1] ?? 0);
+    }
+    expect(Math.min(...budgets)).toBeGreaterThanOrEqual(60);
+    expect(analysisBudgetFor(CROWNSTONE)).toBeLessThan(250);
+  });
+
+  it('reads the collider count off the real maps, not off a table', () => {
+    const counts = new Map(
+      MAPS.map((m) => [m.id, loadMapCollision(m.def).stats.colliders] as const),
+    );
+    for (const id of ['mp_foundry', 'mp_dunes', 'mp_depot']) {
+      expect(analysisBudgetFor(counts.get(id) ?? 0), id).toBe(600);
+    }
+    expect(counts.get('mp_map1')).toBe(CROWNSTONE);
+  });
+
+  it('casts Crownstone rays at the rate its own cost allows, not at the greybox rate', () => {
+    const entry = MAPS.find((m) => m.id === 'mp_map1');
+    if (entry === undefined) throw new Error('Crownstone is on the ballot');
+    const { director } = rig({
+      world: loadMapCollision(entry.def).collision,
+      mapDef: entry.def,
+      seed: 81007,
+    });
+    director.populate(5, 5, entry.tierMix);
+    const analysis = director.analysis;
+    if (analysis === null) throw new Error('the analysis is on by default');
+    // Thirty ticks of warm-up, then one hundred of analysis. At 600 a tick that is 60,000 rays,
+    // which is the 3 ms a tick the production server paid for the first half minute (a
+    // production stall log, 14:42:31, showed 40-90 ms a tick on the free instance).
+    for (let tick = 1; tick <= 130; tick++) director.simulate(tick, tick * 16);
+    const rays = analysis.report().rays;
+    expect(rays).toBeGreaterThan(100 * 50);
+    expect(rays).toBeLessThan(100 * 250);
   });
 });
 

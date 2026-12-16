@@ -456,16 +456,6 @@ function toBoxLocalRay(
   const ry = oy - set.centerY(i);
   const rz = oz - set.centerZ(i);
 
-  basis0 = set.basisAt(i, 0);
-  basis1 = set.basisAt(i, 1);
-  basis2 = set.basisAt(i, 2);
-  basis3 = set.basisAt(i, 3);
-  basis4 = set.basisAt(i, 4);
-  basis5 = set.basisAt(i, 5);
-  basis6 = set.basisAt(i, 6);
-  basis7 = set.basisAt(i, 7);
-  basis8 = set.basisAt(i, 8);
-
   if (set.isAxisAligned(i)) {
     localOx = rx;
     localOy = ry;
@@ -475,6 +465,17 @@ function toBoxLocalRay(
     localDz = dz;
     return true;
   }
+  // Read only for a turned box: most of a map is not, this runs once per box per ray, and nothing
+  // looks at the basis of an aligned one.
+  basis0 = set.basisAt(i, 0);
+  basis1 = set.basisAt(i, 1);
+  basis2 = set.basisAt(i, 2);
+  basis3 = set.basisAt(i, 3);
+  basis4 = set.basisAt(i, 4);
+  basis5 = set.basisAt(i, 5);
+  basis6 = set.basisAt(i, 6);
+  basis7 = set.basisAt(i, 7);
+  basis8 = set.basisAt(i, 8);
   localOx = rx * basis0 + ry * basis1 + rz * basis2;
   localOy = rx * basis3 + ry * basis4 + rz * basis5;
   localOz = rx * basis6 + ry * basis7 + rz * basis8;

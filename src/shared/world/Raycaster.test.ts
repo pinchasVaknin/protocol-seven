@@ -169,3 +169,47 @@ describe('the output record', () => {
     expect(hit?.nx).toBe(-1);
   });
 });
+
+describe('segmentClear', () => {
+  it('stops at the first thing in the way, because it needs a yes or a no and not the nearest wall', () => {
+    // Four posts in one cell, all across the line. The nearest hit needs all four tested.
+    const caster = scene([0.5, 0.5, 0.5, 0.5, 1, 1], [1.5, 0.5, 0.5, 0.5, 1, 1], [2.5, 0.5, 0.5, 0.5, 1, 1], [3.5, 0.5, 0.5, 0.5, 1, 1]);
+    cast(caster, [-3, 0.5, 0.5], [1, 0, 0], 12);
+    const nearest = caster.tests;
+    caster.tests = 0;
+
+    expect(caster.segmentClear(-3, 0.5, 0.5, 9, 0.5, 0.5, makeRayHit())).toBe(false);
+    expect(nearest).toBe(4);
+    expect(caster.tests).toBe(1);
+  });
+
+  it('gives the same answer as casting for the nearest hit, over boxes at every angle', () => {
+    let seed = 11;
+    const rnd = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const span = (h: number): number => rnd() * 2 * h - h;
+    const set = new ColliderSet(200);
+    for (let i = 0; i < 200; i++) {
+      const yaw = i % 2 === 0 ? 0 : span(Math.PI);
+      const pitch = i % 5 === 0 ? span(0.6) : 0;
+      set.add({ x: span(15), y: span(3), z: span(15) }, { x: 0.3 + rnd() * 3, y: 0.3 + rnd() * 3, z: 0.3 + rnd() * 3 }, yaw, pitch, 0, 'concrete');
+    }
+    const hash = new SpatialHash(4);
+    hash.build(set, BOUNDS);
+    const caster = new Raycaster(set, hash);
+
+    let blocked = 0;
+    for (let i = 0; i < 4000; i++) {
+      // Some ends lie outside the grid, which is the other way into the walk.
+      const a = [span(20), span(5), span(20)] as const;
+      const b = [span(20), span(5), span(20)] as const;
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+      const dist = Math.hypot(...d);
+      const hit = cast(caster, a, [d[0] / dist, d[1] / dist, d[2] / dist], dist);
+      expect(caster.segmentClear(...a, ...b, makeRayHit())).toBe(hit === null);
+      if (hit !== null) blocked++;
+    }
+    // Both answers have to occur, or the comparison proves nothing.
+    expect(blocked).toBeGreaterThan(400);
+    expect(blocked).toBeLessThan(3600);
+  });
+});

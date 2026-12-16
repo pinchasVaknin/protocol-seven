@@ -47,6 +47,13 @@ export class Raycaster {
   private rayDx = 0;
   private rayDy = 0;
   private rayDz = 0;
+  /**
+   * Set while `segmentClear` walks: any hit ends the walk, nearest or not.
+   *
+   * "Is the way clear" has the same answer whichever wall is found first, and the blocked case is
+   * the expensive one — a hidden enemy costs up to thirty of these per viewer per snapshot.
+   */
+  private firstHitEnds = false;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -122,7 +129,7 @@ export class Raycaster {
 
       const tExit = Math.min(tMaxX, Math.min(tMaxY, tMaxZ));
       // A hit inside the current cell is final: no later cell can be nearer.
-      if (found && bestT <= tExit) return true;
+      if (found && (this.firstHitEnds || bestT <= tExit)) return true;
       if (tExit > maxDist) break;
 
       if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
@@ -141,7 +148,12 @@ export class Raycaster {
     return found;
   }
 
-  /** True when nothing blocks the segment from A to B. */
+  /**
+   * True when nothing blocks the segment from A to B.
+   *
+   * Stops at the first blocker it meets, so `out` is scratch: it may hold a wall that is not the
+   * nearest one. A caller that needs the hit itself asks `cast`.
+   */
   segmentClear(
     ax: number,
     ay: number,
@@ -157,7 +169,10 @@ export class Raycaster {
     const dist = Math.hypot(dx, dy, dz);
     if (dist < 1e-6) return true;
     const inv = 1 / dist;
-    return !this.cast(ax, ay, az, dx * inv, dy * inv, dz * inv, dist, out);
+    this.firstHitEnds = true;
+    const hit = this.cast(ax, ay, az, dx * inv, dy * inv, dz * inv, dist, out);
+    this.firstHitEnds = false;
+    return !hit;
   }
   //#endregion
 
@@ -220,6 +235,7 @@ export class Raycaster {
       out.ny = this.scratch.ny;
       out.nz = this.scratch.nz;
       out.index = idx;
+      if (this.firstHitEnds) break;
     }
     return best;
   }

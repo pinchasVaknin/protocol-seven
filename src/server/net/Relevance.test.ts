@@ -161,6 +161,68 @@ describe('the tracker', () => {
   });
 });
 
+describe('a hidden body is probed around the corner every other snapshot', () => {
+  const STEP = 0.05;
+  const viewer = body(1, -5, 0, 'A');
+  const staggered = (world = ROOM, lookAheadSec = 0.15): RelevanceContext => ({ ...ctx(lookAheadSec, false, world), snapshotSec: STEP });
+
+  /** The rays each of `n` successive evaluations of one body cost. */
+  function costs(context: (world: CollisionWorld) => RelevanceContext, target: EntitySnapshot, n: number): number[] {
+    const world = room();
+    let rays = 0;
+    const real = world.segmentClear.bind(world);
+    world.segmentClear = (...args) => (rays++, real(...args));
+    const tracker = new RelevanceTracker();
+    const c = context(world);
+    return Array.from({ length: n }, (_, i) => {
+      rays = 0;
+      tracker.relevant(i * 50, c, viewer, target);
+      return rays;
+    });
+  }
+
+  it('tests everything the first time, then alternates the direct rays with the full set', () => {
+    const [first, second, third, fourth, fifth] = costs((w) => staggered(w), body(2, 5, 8, 'B'), 5) as [number, number, number, number, number];
+    expect(first).toBeGreaterThan(20);
+    expect(Math.min(second, third)).toBe(5);
+    expect(Math.max(second, third)).toBe(first);
+    expect([fourth, fifth]).toEqual([second, third]);
+  });
+
+  it('spreads two bodies across different snapshots, so a seat does not pay for all of them at once', () => {
+    const even = costs((w) => staggered(w), body(2, 5, 8, 'B'), 3);
+    const odd = costs((w) => staggered(w), body(3, 5, 8, 'B'), 3);
+    expect(even[1]).not.toBe(odd[1]);
+  });
+
+  it('probes every snapshot when it is not told how long a snapshot is', () => {
+    const [first, second, third] = costs((w) => ctx(0.15, false, w), body(2, 5, 8, 'B'), 3) as [number, number, number];
+    expect([second, third]).toEqual([first, first]);
+  });
+
+  it('looks one snapshot further ahead round the corner, to make up for asking half as often', () => {
+    // The nearest-to-the-doorway place where a body standing behind the wall is still hidden at
+    // this look-ahead and found one snapshot further out.
+    let z = 0;
+    for (let at = 1.2; at < 9 && z === 0; at += 0.05) {
+      if (!relevant(ctx(0.15), viewer, body(2, 5, at, 'B')) && relevant(ctx(0.15 + STEP), viewer, body(2, 5, at, 'B'))) z = at;
+    }
+    expect(z).toBeGreaterThan(0);
+
+    expect(relevant(staggered(), viewer, body(2, 5, z, 'B'))).toBe(true);
+  });
+
+  it('still shows a body through the doorway at once, however long it was hidden', () => {
+    const tracker = new RelevanceTracker();
+    for (let i = 0; i < 4; i++) expect(tracker.relevant(i * 50, staggered(), viewer, body(2, 5, 8, 'B'))).toBe(false);
+    for (const i of [4, 5]) {
+      const fresh = new RelevanceTracker();
+      for (let k = 0; k < i; k++) fresh.relevant(k * 50, staggered(), viewer, body(2, 5, 8, 'B'));
+      expect(fresh.relevant(i * 50, staggered(), viewer, body(2, 5, 0, 'B'))).toBe(true);
+    }
+  });
+});
+
 describe('clearLine', () => {
   it('tries the last clear ray first and finds it again', () => {
     const viewer = body(1, -5, 0, 'A');

@@ -187,6 +187,13 @@ records), `MatchInstance.sendSnapshots` (per seat), `EFlag.Dormant` (protocol 28
   Both ends are now also tested displaced across the line of sight by sprint speed × the
   look-ahead (or the body's own speed, if faster), and the head and the eye are measured as if
   standing, so a crouched body behind low cover is sent before it stands.
+- **A hidden body is asked round the corner every other snapshot** (2026-12-16, server CPU). The
+  sideways rays are 24 of the 31, and on Crownstone relevance was a quarter of the server tick.
+  A body the last look found hidden gets them in turns, reaching one snapshot further to keep the
+  warning as early; the direct and velocity rays are still cast every time. Replaying one recorded
+  Crownstone match (8 bots, 2,590 snapshots) through the real code: a third fewer rays, late
+  appearances 1.74% to 1.65% at 80 ms round trip, 2.52% to 2.35% at 200 ms, and 1.13% to 2.00% at
+  0 ms. No hard misses at any of the three.
 - **The feet are among the displaced points.** With head and chest alone, 34 of 40 late wakes on
   FOUNDRY were bodies that came into view feet-first — under a catwalk, past a ledge's lip.
 - **Dormant records keep alive and death live.** The design froze everything; the HUD's alive strip

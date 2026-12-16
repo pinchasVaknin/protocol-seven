@@ -16,6 +16,9 @@
  *   after `lookAheadSec` moving sideways at up to sprint speed, and from where their velocities
  *   take them; the head and the eye as if standing. So nobody rounds a corner, or stands up behind
  *   cover, faster than the data;
+ *   A body the last look found hidden is asked round the corner only every other snapshot, and then
+ *   one snapshot further out, so the warning is as early as it was (`snapshotSec`). The five direct
+ *   lines and the velocity ones are cast every time;
  * - **R6** relevant at any time in the last `LINGER_MS`, which stops flicker at the edge of a
  *   doorway and covers a lost snapshot;
  * - **R9** it hurt the viewer within the last `LINGER_MS` (`RelevanceTracker.reveal`) — the
@@ -46,6 +49,11 @@ export interface RelevanceContext {
   readonly freeForAll: boolean;
   /** R4's horizon for this viewer, seconds: RTT/2 + interpolation delay + one snapshot. */
   readonly lookAheadSec: number;
+  /**
+   * One snapshot interval, seconds. Given, a hidden body's sideways rays are cast every other
+   * snapshot and reach this much further; left out or zero, every ray is cast every time.
+   */
+  readonly snapshotSec?: number;
 }
 
 /**
@@ -183,6 +191,10 @@ export class RelevanceTracker {
   //#region Fields
   private readonly until = new Map<number, number>();
   private readonly hints = new Map<number, number>();
+  /** Bodies the last evaluation found no line to: the ones whose corner rays may wait a turn. */
+  private readonly hidden = new Set<number>();
+  /** Evaluations per body, counted from its id so that neighbours take turns on different snapshots. */
+  private readonly turns = new Map<number, number>();
   private readonly hit = makeRayHit();
   //#endregion
 
@@ -191,7 +203,13 @@ export class RelevanceTracker {
   /** Is `target` relevant to `viewer` at `nowMs`? Updates the linger and the ray hint. */
   relevant(nowMs: number, ctx: RelevanceContext, viewer: EntitySnapshot, target: EntitySnapshot): boolean {
     const id = target.entityId;
-    const verdict = relevantNow(ctx, viewer, target, this.hints.get(id) ?? -1, this.hit);
+    const turn = (this.turns.get(id) ?? id) + 1;
+    this.turns.set(id, turn);
+    // A body that is new, or was seen last time, is always asked everything.
+    const waits = (ctx.snapshotSec ?? 0) > 0 && this.hidden.has(id) && (turn & 1) === 1;
+    const verdict = relevantNow(ctx, viewer, target, this.hints.get(id) ?? -1, this.hit, !waits);
+    if (verdict.relevant) this.hidden.delete(id);
+    else this.hidden.add(id);
     return this.settle(nowMs, id, verdict.relevant, verdict.ray);
   }
 
@@ -227,6 +245,8 @@ export class RelevanceTracker {
   forget(entityId: number): void {
     this.until.delete(entityId);
     this.hints.delete(entityId);
+    this.hidden.delete(entityId);
+    this.turns.delete(entityId);
   }
   //#endregion
 
@@ -309,6 +329,9 @@ export function collectTeammates(
  * `hint` is the index that was clear last time for this pair, tried first — a body that was
  * visible a snapshot ago almost always still is along the same line, so a visible pair usually
  * costs one ray. The order otherwise runs from now-to-now outward, cheapest truth first.
+ *
+ * `reachSec` is how far ahead the sideways rays reach, and `withReach` false leaves them out
+ * altogether (`RelevanceTracker` takes them in turns for a hidden body).
  */
 export function clearLine(
   world: CollisionWorld,
@@ -317,12 +340,14 @@ export function clearLine(
   lookAheadSec: number,
   hint: number,
   hit: RayHit = makeRayHit(),
+  reachSec: number = lookAheadSec,
+  withReach = true,
 ): number {
-  fillProbe(viewer, target, lookAheadSec);
+  fillProbe(viewer, target, lookAheadSec, reachSec);
 
   if (hint >= 0 && hint < MAX_RAYS_PER_PAIR && rayClear(world, viewer, target, hint, hit)) return hint;
   for (let i = 0; i < MAX_RAYS_PER_PAIR; i++) {
-    if (i === hint) continue;
+    if (i === hint || (!withReach && isReachRay(i))) continue;
     if (rayClear(world, viewer, target, i, hit)) return i;
   }
   return -1;
@@ -337,6 +362,7 @@ export function relevantNow(
   target: EntitySnapshot,
   hint: number,
   hit: RayHit,
+  withReach = true,
 ): { readonly relevant: boolean; readonly ray: number } {
   if (viewer.entityId === target.entityId) return ALWAYS;
   if (!ctx.freeForAll && teamOf(viewer) === teamOf(target)) return ALWAYS;
@@ -344,7 +370,10 @@ export function relevantNow(
   const dy = target.y - viewer.y;
   const dz = target.z - viewer.z;
   if (dx * dx + dy * dy + dz * dz <= NEAR_RADIUS_M * NEAR_RADIUS_M) return ALWAYS;
-  const ray = clearLine(ctx.world, viewer, target, ctx.lookAheadSec, hint, hit);
+  // Asked half as often, the corner rays reach one snapshot further: a body found on this turn
+  // may not be asked about again until the one after next.
+  const reachSec = ctx.lookAheadSec + (ctx.snapshotSec ?? 0);
+  const ray = clearLine(ctx.world, viewer, target, ctx.lookAheadSec, hint, hit, reachSec, withReach);
   return ray >= 0 ? { relevant: true, ray } : NEVER;
 }
 //#endregion
@@ -361,15 +390,16 @@ function reachableHeight(e: EntitySnapshot): number {
 }
 
 /** Derive `PROBE` for one pair and one look-ahead. Called once per `clearLine`. */
-function fillProbe(viewer: EntitySnapshot, target: EntitySnapshot, lookAheadSec: number): void {
+function fillProbe(viewer: EntitySnapshot, target: EntitySnapshot, lookAheadSec: number, reachSec: number): void {
   const t = Math.min(Math.max(lookAheadSec, 0), MAX_LOOK_AHEAD_S);
+  const r = Math.min(Math.max(reachSec, 0), MAX_LOOK_AHEAD_S);
   PROBE.vdx = viewer.vx * t;
   PROBE.vdz = viewer.vz * t;
   PROBE.tdx = target.vx * t;
   PROBE.tdz = target.vz * t;
   PROBE.moving = Math.hypot(PROBE.vdx, PROBE.vdz) > STILL_M || Math.hypot(PROBE.tdx, PROBE.tdz) > STILL_M;
-  PROBE.viewerReach = Math.max(Math.hypot(viewer.vx, viewer.vz), REACH_SPEED) * t;
-  PROBE.targetReach = Math.max(Math.hypot(target.vx, target.vz), REACH_SPEED) * t;
+  PROBE.viewerReach = Math.max(Math.hypot(viewer.vx, viewer.vz), REACH_SPEED) * r;
+  PROBE.targetReach = Math.max(Math.hypot(target.vx, target.vz), REACH_SPEED) * r;
   PROBE.reaching = PROBE.viewerReach > STILL_M || PROBE.targetReach > STILL_M;
 
   PROBE.ey = eyeY(viewer);
@@ -388,6 +418,12 @@ function fillProbe(viewer: EntitySnapshot, target: EntitySnapshot, lookAheadSec:
   }
   PROBE.px = px;
   PROBE.pz = pz;
+}
+
+/** A ray that moves an eye or a body sideways off where it is: the look round a corner. */
+function isReachRay(index: number): boolean {
+  const ray = RAYS[index];
+  return ray !== undefined && (ray[0] !== 0 || ray[1] !== 0);
 }
 
 /** One ray of `RAYS` against the static map, from `PROBE`. False when it is not live at all. */

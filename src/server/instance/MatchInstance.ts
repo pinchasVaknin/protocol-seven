@@ -204,7 +204,7 @@ export abstract class MatchInstance {
     this.match = deps.match;
     this.clock = new InstanceClock(deps.startTick, deps.snapshotHz, deps.instanceIndex);
     this.channels = new SeatChannels(deps.match, this.roster);
-    this.relevanceCtx = { world: deps.match.world, freeForAll: false, lookAheadSec: 0 };
+    this.relevanceCtx = { world: deps.match.world, freeForAll: false, lookAheadSec: 0, snapshotSec: 0 };
 
     // Pooled per instance, per S4.7's "pool everything recurring". Sized for the largest
     // roster any mode fields plus headroom for backfill.
@@ -527,6 +527,7 @@ export abstract class MatchInstance {
     const ctx = this.relevanceCtx;
     ctx.world = this.match.world;
     ctx.freeForAll = this.match.modeEntry.freeForAll === true;
+    ctx.snapshotSec = snapshotMs / 1000;
 
     for (const seat of this.roster.all()) {
       const { session, player } = seat;

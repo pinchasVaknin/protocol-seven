@@ -26,6 +26,7 @@ import type { NetPlayer } from './NetPlayer';
 import { ClientRequests } from './ClientRequests';
 import { SessionDesk } from './SessionDesk';
 import { SkirmishFlow } from './SkirmishFlow';
+import { SlowTickReporter } from './SlowTick';
 import { WsServer, type WsLink } from './net/WsServer';
 //#endregion
 
@@ -131,6 +132,11 @@ export class Server {
 
   private lastMetricsMs = 0;
 
+  /** Which ticks get a line saying what they spent their time on (`SlowTick.ts`). */
+  private readonly slowTicks: SlowTickReporter;
+  /** Clock readings across one tick, reused: start, drained, arena, match, flow, finished. */
+  private readonly tickMarks = new Float64Array(6);
+
   private stopping = false;
 
   /** Total ms across every instance for the most recent tick. §8.28's number. */
@@ -162,6 +168,7 @@ export class Server {
       log.warn('REWIND_DISABLED=1 — lag compensation is OFF. Diagnostic only (S8.6).');
     }
 
+    this.slowTicks = new SlowTickReporter(cfg.slowTickMs);
     this.migration = new Migration(this.router);
     this.voteCycle = this.createVoteCycle();
     this.flow = this.createFlow();
@@ -636,6 +643,8 @@ export class Server {
   // -- the tick ---------------------------------------------------------------
 
   private tick(tickIndex: number): void {
+    const marks = this.tickMarks;
+    marks[0] = nowMs();
     /**
      * 1. Drain sockets. Commands land in input buffers before anything simulates.
      *
@@ -651,22 +660,27 @@ export class Server {
      * state — S4.16's answer to anything the server does not like is to close the link.
      */
     this.desk.receiveAll((s, err) => this.onReceiveFault(s, err));
+    marks[1] = nowMs();
 
     // 2. Step every RUNNING instance, each wrapped (§4.18).
     let total = 0;
     this.stepInstance(this.warmup, tickIndex);
     total += this.warmup.lastStepMs;
+    marks[2] = nowMs();
 
     const live = this.flow.instance;
+    const liveRuns = live !== null && live.running;
     if (live !== null) {
       this.stepInstance(live, tickIndex);
       total += live.lastStepMs;
     }
+    marks[3] = nowMs();
     this.totalStepMs = total;
     this.meanTotalStepMs = this.meanTotalStepMs * 0.98 + total * 0.02;
 
     // 3. The flow: vote, allocate, wait for readiness, migrate, end, tear down.
     this.flow.stepFlowGuarded(tickIndex);
+    marks[4] = nowMs();
 
     // 4. Release whatever the per-link condition simulator has been holding.
     this.desk.flushOutbound();
@@ -676,6 +690,30 @@ export class Server {
     this.reap();
 
     this.maybeLogMetrics();
+    marks[5] = nowMs();
+    if (this.slowTicks.isSlow(marks[5] - marks[0])) this.reportSlowTick(tickIndex, live, liveRuns);
+  }
+
+  /**
+   * One line for a tick that ran long, naming the part that did (`SlowTick.ts`).
+   *
+   * Off the fast path: it is reached only past the threshold, so the record it builds costs
+   * nothing on the ticks that matter least.
+   */
+  private reportSlowTick(tickIndex: number, live: MatchInstance | null, liveRuns: boolean): void {
+    const m = this.tickMarks;
+    const total = (m[5] ?? 0) - (m[0] ?? 0);
+    const line = this.slowTicks.check(m[5] ?? 0, tickIndex, total, {
+      drainMs: (m[1] ?? 0) - (m[0] ?? 0),
+      warmupMs: (m[2] ?? 0) - (m[1] ?? 0),
+      liveMs: (m[3] ?? 0) - (m[2] ?? 0),
+      liveSimMs: live !== null && liveRuns ? live.lastSimMs : 0,
+      liveSnapshotMs: live !== null && liveRuns ? live.lastSnapshotMs : 0,
+      liveEventsMs: live !== null && liveRuns ? live.lastEventsMs : 0,
+      flowMs: (m[4] ?? 0) - (m[3] ?? 0),
+      flushMs: (m[5] ?? 0) - (m[4] ?? 0),
+    });
+    if (line !== null) log.warn(line);
   }
 
   /**

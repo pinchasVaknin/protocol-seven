@@ -184,6 +184,13 @@ export abstract class MatchInstance {
   /** Milliseconds the last step took. Per-instance half of the §7 instance panel. */
   lastStepMs = 0;
   meanStepMs = 0;
+  /**
+   * Where the last step's milliseconds went: the simulation, the snapshots and channels, the
+   * events. Read by the slow-tick line (`SlowTick.ts`), which says which of them ran long.
+   */
+  lastSimMs = 0;
+  lastSnapshotMs = 0;
+  lastEventsMs = 0;
   private stepSamples = 0;
 
   protected readonly deps: MatchInstanceDeps;
@@ -342,6 +349,8 @@ export abstract class MatchInstance {
     this.clock.advance(absoluteTick);
 
     this.match.step(absoluteTick);
+    const tSim = nowMs();
+    this.lastSimMs = tSim - t0;
 
     /**
      * Force a snapshot on any tick that ends the stepping (handover Tier 2 §A).
@@ -386,9 +395,13 @@ export abstract class MatchInstance {
        */
       this.channels.sendStateHash(absoluteTick);
     }
+    const tSnap = nowMs();
+    this.lastSnapshotMs = tSnap - tSim;
     this.sendEvents();
 
-    this.lastStepMs = nowMs() - t0;
+    const tEnd = nowMs();
+    this.lastEventsMs = tEnd - tSnap;
+    this.lastStepMs = tEnd - t0;
     this.stepSamples++;
     // Exponential mean rather than a running average: the number that matters is what the
     // instance costs *now*, and an average over an hour of uptime cannot show a regression.

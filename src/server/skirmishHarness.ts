@@ -2225,6 +2225,7 @@ function harnessConfig(opts: HarnessOptions): ServerConfig {
     host: '127.0.0.1',
     faultInjection: opts.fault !== 'none',
     metricsSeconds: 0,
+    slowTickMs: 0,
     // F14. `--cheats` on its own leaves this at the shipped default of off, which is what makes
     // the plain run the red control rather than a second thing to remember to arrange.
     // `--wallet-streak` is a purchase, not a probe of the refusal, so it turns cheats on itself.

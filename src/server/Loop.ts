@@ -147,10 +147,16 @@ export class ServerLoop {
     if (!this.running) return;
 
     let ran = 0;
+    // What this wake did, for the stall line below: how late it began, and what its ticks cost.
+    let enteredLateMs = -1;
+    let tickSumMs = 0;
+    let tickMaxMs = 0;
+    let tickMaxAt = 0;
     while (this.running) {
       const now = nowMs();
       const dueMs = this.startMs + this.tickIndex * TICK_MS;
       if (now < dueMs) break;
+      if (enteredLateMs < 0) enteredLateMs = now - dueMs;
 
       if (ran >= MAX_CATCHUP_TICKS) {
         // Too far behind to catch up without starving the event loop. Skip the backlog and
@@ -160,8 +166,13 @@ export class ServerLoop {
         const skipped = Math.floor(behind / TICK_MS);
         this.droppedTicks += skipped;
         this.startMs += skipped * TICK_MS;
+        // The two numbers after the dash tell a long block from a run of long ticks: a wake that
+        // began late but whose ticks were short was held up outside them (sockets, the
+        // collector); one that began on time with a high mean had ticks that each ran over.
         log.warn(
-          `stalled ${behind.toFixed(0)}ms; skipped ${skipped} tick(s) and rebased the schedule.`,
+          `stalled ${behind.toFixed(0)}ms; skipped ${skipped} tick(s) and rebased the schedule.` +
+            ` Woke ${enteredLateMs.toFixed(0)}ms late; its ${ran} ticks took ${tickSumMs.toFixed(0)}ms` +
+            ` (mean ${(tickSumMs / ran).toFixed(1)}, slowest ${tickMaxMs.toFixed(1)} at no. ${tickMaxAt}).`,
         );
         break;
       }
@@ -171,7 +182,13 @@ export class ServerLoop {
 
       const t0 = nowMs();
       this.opts.tick(this.tickIndex);
-      this.simMsTotal += nowMs() - t0;
+      const took = nowMs() - t0;
+      this.simMsTotal += took;
+      tickSumMs += took;
+      if (took > tickMaxMs) {
+        tickMaxMs = took;
+        tickMaxAt = ran + 1;
+      }
       this.tickIndex++;
       ran++;
 

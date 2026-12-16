@@ -23,6 +23,7 @@ import { describeConditions } from '../shared/net/NetSim';
 import { PROTOCOL_VERSION } from '../shared/net/Protocol';
 import { loadConfig, productionHazards, type ServerConfig } from './Config';
 import { Server } from './Server';
+import { watchGc } from './GcWatch';
 import { installServerLogging, metric } from './log';
 import { nodeClock } from './NodeClock';
 //#endregion
@@ -57,6 +58,8 @@ async function main(): Promise<number> {
 
   installSignalHandlers(server, log);
   installLastResort(log);
+  // The same switch as the slow-tick line: SLOW_TICK_MS=0 turns both off.
+  if (cfg.slowTickMs > 0) watchGc();
 
   // Resolves only on shutdown; the loop keeps the process alive.
   return new Promise<number>(() => {

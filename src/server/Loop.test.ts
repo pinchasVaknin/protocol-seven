@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { installClock } from '../shared/core/Clock';
+import { installClock, nowMs } from '../shared/core/Clock';
+import { installLogSink, type LogLevel, type LogSink } from '../shared/core/Log';
 import { DT } from '../shared/core/Loop';
 import { ServerLoop } from './Loop';
 import { nodeClock } from './NodeClock';
@@ -122,6 +123,40 @@ describe('ServerLoop', () => {
       l.stop();
       l.stop();
       expect(stopped).toBe(1);
+    });
+  });
+
+  describe('when the ticks cannot keep up', () => {
+    it('says how late the wake began and what its ticks cost, so a long block can be told from slow ticks', async () => {
+      const warnings: string[] = [];
+      const capture: LogSink = {
+        log(level: LogLevel, _tag: string, message: string): void {
+          if (level === 'warn') warnings.push(message);
+        },
+      };
+      installLogSink(capture);
+      try {
+        // Every tick burns 22 ms against a 16.7 ms budget, so the loop falls further behind with
+        // each one and, fifteen ticks into a catch-up, gives up and rebases.
+        const l = loop({
+          tick: () => {
+            const until = nowMs() + 22;
+            while (nowMs() < until) {
+              /* busy */
+            }
+          },
+        });
+        l.start();
+        await sleep(900);
+        l.stop();
+      } finally {
+        installLogSink({ log: () => {} });
+      }
+      const stall = warnings.find((w) => w.startsWith('stalled'));
+      expect(stall, warnings.join(' | ')).toBeDefined();
+      expect(stall).toMatch(
+        /^stalled \d+ms; skipped \d+ tick\(s\) and rebased the schedule\. Woke -?\d+ms late; its 15 ticks took \d+ms \(mean 2\d\.\d, slowest [\d.]+ at no\. \d+\)\.$/,
+      );
     });
   });
 });

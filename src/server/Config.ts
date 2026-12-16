@@ -82,6 +82,12 @@ export interface ServerConfig {
   /** Emit one metrics record every this many seconds. Zero disables it. */
   readonly metricsSeconds: number;
   /**
+   * A tick that takes longer than this many milliseconds gets a log line saying which part of it
+   * did (`SlowTick.ts`). Zero turns it off. The budget is 16.7 ms, so 25 is a tick that was
+   * clearly late, not one that merely used its time.
+   */
+  readonly slowTickMs: number;
+  /**
    * Turn lag compensation off (S8.6).
    *
    * Exists so the value of rewind can be **measured** rather than asserted. S4.13 justifies
@@ -266,6 +272,7 @@ export function loadConfig(env: Record<string, string | undefined>): ServerConfi
     staticDir: env['STATIC_DIR'] ?? 'dist',
     conditions: parsed ?? NET_PERFECT,
     metricsSeconds: intOr(env['METRICS_SECONDS'], 30, 0, 3600),
+    slowTickMs: intOr(env['SLOW_TICK_MS'], 25, 0, 1000),
     rewindDisabled: (env['REWIND_DISABLED'] ?? '') === '1',
     warmupBots: intOr(env['WARMUP_BOTS'], 3, 0, 8),
     botDifficulty: difficultyOr(env['BOT_DIFFICULTY'], 'MIX'),

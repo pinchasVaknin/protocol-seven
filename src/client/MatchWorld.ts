@@ -48,6 +48,7 @@ import type { CameraRig } from './engine/CameraRig';
 import type { ProceduralAudio } from './engine/ProceduralAudio';
 import type { ProceduralTextures } from './engine/ProceduralTextures';
 import type { Renderer } from './engine/Renderer';
+import { shadowStage } from './engine/ShadowStage';
 import { BotHarness, type BotHarnessOptions } from './debug/BotHarness';
 import { DebugSuite } from './debug/DebugSuite';
 import { DivergenceChecker } from '../shared/debug/DivergenceChecker';
@@ -344,6 +345,10 @@ export class MatchWorld {
     const map = this.createMap(deps);
     this.map = map;
     deps.scene.add(map.root);
+    // The world the sun's shadow map is allowed to be baked from: everything under this root
+    // is placed by the build and never moves again, including the props and stations that
+    // arrive later. See `engine/ShadowStage`.
+    shadowStage.register(map.root, 'static');
     applyAmbient(deps.scene, map.def);
 
     this.particulate = this.createParticulate(map);
@@ -499,6 +504,7 @@ export class MatchWorld {
     this.match.dispose();
 
     this.deps.scene.remove(this.map.root);
+    shadowStage.forget(this.map.root);
     this.propModels.dispose();
     this.mapModels.dispose();
     this.particulate?.dispose();

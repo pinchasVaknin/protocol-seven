@@ -20,6 +20,7 @@ import { DT } from '../shared/core/Loop';
 import { clamp01 } from '../shared/core/MathUtil';
 import { Rng } from '../shared/core/Rng';
 import type { CameraRig } from './engine/CameraRig';
+import { shadowStage } from './engine/ShadowStage';
 import type { ProceduralAudio } from './engine/ProceduralAudio';
 import { BotThrower, type MutableThrowIntent } from '../shared/equipment/BotThrower';
 import { ALL_EQUIPMENT, SMOKE } from '../shared/equipment/EquipmentDefs';
@@ -179,6 +180,8 @@ export class MatchEquipment extends Disposable {
     this.fx = new EquipmentFx(PROJECTILE_MESH_POOL, SMOKE_MESH_POOL, deps.weaponAssets ?? null);
     this.audio = new EquipmentAudio(deps.audio);
     deps.scene.add(this.fx.group);
+    // Grenades in flight and claymores planted mid-match: both arrive after the bake.
+    shadowStage.register(this.fx.group, 'dynamic');
 
     // The whole point of S6.3's smoke: it feeds the M3 perception raycast rather than
     // being drawn over it.
@@ -370,6 +373,7 @@ export class MatchEquipment extends Disposable {
     this.deps.bots.perception.blindSource = null;
     this.system.clear();
     this.deps.scene.remove(this.fx.group);
+    shadowStage.forget(this.fx.group);
     this.fx.dispose();
   }
 

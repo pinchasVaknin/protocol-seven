@@ -11,6 +11,7 @@ import { loadMapCollision } from '../../shared/world/MapLoader';
 import { bakeNavmesh } from '../../shared/world/NavBake';
 import type { ProceduralTextures } from '../engine/ProceduralTextures';
 import { gpuWarmup } from '../engine/GpuWarmup';
+import { shadowStage } from '../engine/ShadowStage';
 import type { NavGrid } from '../../shared/world/Navmesh';
 import type { CharacterAssetService } from '../characters/CharacterAssetService';
 import { MapBuildQueue } from './MapBuildQueue';
@@ -450,6 +451,8 @@ export class MenuBackdrop {
     const scene = this.deps.scene;
     this.map = built;
     scene.add(built.root);
+    // The rolled map behind the menu is as static as a match's is.
+    shadowStage.register(built.root, 'static');
     applyAmbient(scene, built.def);
     // A new light setup for everything in the scene: prepared before it is first drawn.
     gpuWarmup.requestScene();
@@ -501,6 +504,7 @@ export class MenuBackdrop {
     const map = this.map;
     if (map !== null) {
       this.deps.scene.remove(map.root);
+      shadowStage.forget(map.root);
       this.particulate?.dispose();
       this.particulate = null;
       map.dispose();

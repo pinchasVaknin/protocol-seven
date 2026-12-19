@@ -554,6 +554,17 @@ export class Game {
   }
 
   /**
+   * The world scene, for the shadow-caster audit.
+   *
+   * Read-only, and read by one caller: `__p7.shadowAudit()` has to walk the same scene the
+   * renderer draws, and the alternative — threading the scene into `ConsoleApi` separately —
+   * would be a second reference to the same object that could go stale.
+   */
+  get sceneRoot(): THREE.Scene {
+    return this.scene;
+  }
+
+  /**
    * The loop, for the hand-over tools (M8).
    *
    * Exposed rather than passed, because `installConsoleApi` is called from inside `BOOT`

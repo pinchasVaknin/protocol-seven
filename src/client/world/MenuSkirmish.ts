@@ -30,6 +30,7 @@ import type { CharacterAssetService } from '../characters/CharacterAssetService'
 import { characterDefinition } from '../characters/CharacterCatalog';
 import { RandomCharacterSelector } from '../characters/RandomCharacterSelector';
 import { Fx } from '../engine/Fx';
+import { shadowStage } from '../engine/ShadowStage';
 import type { LoadedMap } from './MapRender';
 //#endregion
 
@@ -188,6 +189,7 @@ export class MenuSkirmish extends Disposable {
     this.renderer = this.createBotRenderer(deps);
     this.fx = new Fx(deps.anisotropy());
     deps.scene.add(this.fx.group);
+    shadowStage.register(this.fx.group, 'dynamic');
     this.subscribeToEffects();
 
     const size = deps.mapEntry.teamSize;
@@ -236,8 +238,10 @@ export class MenuSkirmish extends Disposable {
     this.score.dispose();
     this.bots.dispose();
     this.deps.scene.remove(this.renderer.group);
+    shadowStage.forget(this.renderer.group);
     this.renderer.dispose();
     this.deps.scene.remove(this.fx.group);
+    shadowStage.forget(this.fx.group);
     this.fx.dispose();
   }
   //#endregion
@@ -322,6 +326,7 @@ export class MenuSkirmish extends Disposable {
     // No nameplates, no health bars, no pads: a backdrop is a picture, not a HUD.
     renderer.setIndicatorsVisible(false);
     deps.scene.add(renderer.group);
+    shadowStage.register(renderer.group, 'dynamic');
     return renderer;
   }
 

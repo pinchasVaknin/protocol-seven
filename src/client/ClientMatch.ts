@@ -56,6 +56,7 @@ import type { CameraRig } from './engine/CameraRig';
 import type { CameraConfig } from './player/CameraConfig';
 import { FlameFx } from './engine/FlameFx';
 import { Fx } from './engine/Fx';
+import { shadowStage } from './engine/ShadowStage';
 import type { ProceduralAudio } from './engine/ProceduralAudio';
 import { LatencyProbe } from './debug/LatencyProbe';
 import type { EquipmentConfig } from '../shared/equipment/EquipmentConfig';
@@ -559,6 +560,8 @@ export class Match {
         this.burn = new BurnSystem(deps.bus, this.damage, burnWeapon());
         this.botRenderer = this.createBotRenderer(deps);
         deps.scene.add(this.botRenderer.group);
+        // The bodies: the one group in the scene whose casters move every tick.
+        shadowStage.register(this.botRenderer.group, 'dynamic');
 
         // ---- the mode ---------------------------------------------------------
         this.score = this.createScore(deps);
@@ -582,8 +585,10 @@ export class Match {
          */
         this.fx.decalVeto = (x, y, z) => this.insideBody(x, y, z);
         deps.scene.add(this.fx.group);
+        shadowStage.register(this.fx.group, 'dynamic');
         this.flame = new FlameFx();
         deps.scene.add(this.flame.group);
+        shadowStage.register(this.flame.group, 'dynamic');
 
         // Every mesh the hands can hold, built in one place and in one order. See `MatchArsenal`:
         // the weapons are built up front because a swap must not stutter, and everything else —
@@ -601,6 +606,9 @@ export class Match {
         this.ledger = this.createStreakLedger(deps);
         this.streakRenderer = this.createStreakRenderer();
         deps.scene.add(this.streakRenderer.group);
+        // Sentries, care packages and the chopper: placed mid-match, and the first two keep
+        // turning after they land, so none of them can be in a map the bake froze.
+        shadowStage.register(this.streakRenderer.group, 'dynamic');
         this.applyStreakRules(deps);
         this.objectives = this.createObjectives(deps);
         this.mortarOverlay = this.createMortarOverlay(deps);
@@ -1174,15 +1182,20 @@ export class Match {
         this.ui.dispose();
         this.bots.dispose();
         this.botRenderer.dispose();
+        shadowStage.forget(this.botRenderer.group);
         this.streakRenderer.dispose();
+        shadowStage.forget(this.streakRenderer.group);
         if (this.range !== null) {
             this.range.dispose();
             this.deps.scene.remove(this.range.group);
+            shadowStage.forget(this.range.group);
         }
         this.fx.dispose();
         this.deps.scene.remove(this.fx.group);
+        shadowStage.forget(this.fx.group);
         this.flame.dispose();
         this.deps.scene.remove(this.flame.group);
+        shadowStage.forget(this.flame.group);
         this.swapSubscription?.();
         this.swapSubscription = null;
         this.life.dispose();
@@ -1316,6 +1329,8 @@ export class Match {
             (x, y, z, radius, height) => void this.fx.clearDecalsIn(x, y, z, radius, height),
         );
         deps.scene.add(range.group);
+        // Dynamic, not static: `popup`, `strafe` and `faller` dummies all move their group.
+        shadowStage.register(range.group, 'dynamic');
         return range;
     }
 

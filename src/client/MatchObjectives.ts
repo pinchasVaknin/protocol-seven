@@ -60,6 +60,7 @@ import * as THREE from 'three';
 import type { GameBus } from '../shared/core/Events';
 import type { GameMode } from '../shared/modes/GameMode';
 import { palette } from './ui/Palette';
+import { shadowStage } from './engine/ShadowStage';
 import { Domination } from '../shared/modes/Domination';
 import { stackRate } from '../shared/modes/ObjectiveZone';
 import { KillConfirmed } from '../shared/modes/KillConfirmed';
@@ -276,6 +277,9 @@ export class MatchObjectives extends Disposable {
       }),
     );
     deps.scene.add(this.group);
+    // Static: the flags, poles and sites are placed when the mode is built and stand still
+    // for the whole match, so the bake may have them.
+    shadowStage.register(this.group, 'static');
   }
   //#endregion
 
@@ -315,6 +319,7 @@ export class MatchObjectives extends Disposable {
   override dispose(): void {
     super.dispose();
     this.deps.scene.remove(this.group);
+    shadowStage.forget(this.group);
     this.group.clear();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;

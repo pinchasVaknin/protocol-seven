@@ -27,6 +27,7 @@ import type { MatchHarness } from './MatchHarness';
 import { simulateXp, simulationToLines } from '../../shared/meta/XpSimulator';
 import { cssHex, palette } from '../ui/Palette';
 import { gpuWarmup } from '../engine/GpuWarmup';
+import { shadowStage } from '../engine/ShadowStage';
 import { modelCache } from '../world/MapModels';
 
 /**
@@ -165,6 +166,13 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
     frameReport: () => handover.frameReport(),
     /** Part 5: how many frames were held for a shader compile, and how long the last one took. */
     gpuWarmup: () => gpuWarmup.report(),
+    /**
+     * Shadow casters by role, and the ones no system claimed.
+     *
+     * `unclassified` must be 0 before the static shadow map may be frozen: a caster nobody
+     * classified gets neither a baked shadow nor a contact one. See `engine/ShadowStage`.
+     */
+    shadowAudit: () => shadowStage.audit(game.sceneRoot),
     /** Input latency, in milliseconds and in frames. Needs a live match. */
     latencyReport: () => handover.latencyReport(),
     /** Drive the per-tick sim path and watch the heap, with a control. Needs a live match. */

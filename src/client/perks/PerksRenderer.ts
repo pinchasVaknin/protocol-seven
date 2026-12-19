@@ -27,6 +27,7 @@ import {
   type PerksRuntime,
 } from '../../shared/perks/PerksRuntime';
 import { Disposable } from '../../shared/core/Disposable';
+import { shadowStage } from '../engine/ShadowStage';
 //#endregion
 
 // ========================================= CONSTANTS ========================================== \\
@@ -90,6 +91,9 @@ export class PerksRenderer extends Disposable {
     this.group.add(this.trailCloud);
 
     scene.add(this.group);
+    // Nothing here casts a shadow today. Registered anyway, so that the day a pickup does,
+    // it is a moving caster the audit already knows about rather than a stray one.
+    shadowStage.register(this.group, 'dynamic');
     this.subscribeToBus(bus);
   }
   //#endregion
@@ -125,6 +129,7 @@ export class PerksRenderer extends Disposable {
   override dispose(): void {
     super.dispose();
     this.group.removeFromParent();
+    shadowStage.forget(this.group);
     this.group.clear();
     this.pickupGeometry.dispose();
     this.pickupMaterial.dispose();

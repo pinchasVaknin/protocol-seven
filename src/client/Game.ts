@@ -76,6 +76,8 @@ import { ProceduralAudio } from './engine/ProceduralAudio';
 import { ProceduralTextures } from './engine/ProceduralTextures';
 import { Renderer } from './engine/Renderer';
 import { gpuWarmup, texturesOf } from './engine/GpuWarmup';
+import { shadowBake } from './engine/ShadowBake';
+import { shadowStage } from './engine/ShadowStage';
 import { parseHarnessOptions } from './debug/BotHarness';
 import type { BotHarness } from './debug/BotHarness';
 import type { DebugSuite } from './debug/DebugSuite';
@@ -697,6 +699,10 @@ export class Game {
     this.cameraRig.resize(this.renderer.aspect);
     this.viewmodel.resize(this.renderer.aspect);
     this.renderer.setShadowQuality(s.shadowQuality, this.scene);
+    // A quality change disposes the render target a frozen map is holding, which would leave
+    // the light pointing at nothing. The bake notices this by itself within half a second;
+    // saying so here means the picture never has the half-second.
+    shadowBake.invalidate();
     this.renderer.setMotionBlur(s.motionBlur);
     // A trail of the frame before a resolution change is a smear at the wrong size.
     this.renderer.resetMotionBlur();
@@ -1769,6 +1775,9 @@ export class Game {
     // A new map is a new light setup, and every program in the scene is compiled for one: the
     // first frame of the world prepares them instead of stalling on them. See `GpuWarmup`.
     gpuWarmup.requestScene();
+    // A new map is also a new sun, so whatever the last one baked is a picture of a world
+    // that is gone.
+    shadowBake.invalidate();
     this.bindDebugOverlay();
   }
 
@@ -2111,6 +2120,11 @@ export class Game {
     this.serviceSoloLaunch(dt);
     this.serviceOpening(dt);
     this.serviceBackdropRequest();
+
+    // Before anything is drawn: the bake frame is a frame whose shadow pass is set up by this
+    // call and performed by the render below it. Costs nothing in `realtime`, which is the
+    // default, and nothing on all but one frame in thirty once a map is frozen.
+    shadowBake.serviceFrame(this.scene, shadowStage);
 
     const world = this.world;
     if (world === null) {

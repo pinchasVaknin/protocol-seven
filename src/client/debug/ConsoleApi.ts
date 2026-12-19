@@ -27,6 +27,7 @@ import type { MatchHarness } from './MatchHarness';
 import { simulateXp, simulationToLines } from '../../shared/meta/XpSimulator';
 import { cssHex, palette } from '../ui/Palette';
 import { gpuWarmup } from '../engine/GpuWarmup';
+import { shadowBake } from '../engine/ShadowBake';
 import { shadowStage } from '../engine/ShadowStage';
 import { modelCache } from '../world/MapModels';
 
@@ -173,6 +174,18 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
      * classified gets neither a baked shadow nor a contact one. See `engine/ShadowStage`.
      */
     shadowAudit: () => shadowStage.audit(game.sceneRoot),
+    /**
+     * The static shadow map: `shadowBake(true)` freezes it, `shadowBake(false)` goes back to
+     * drawing it every frame, `shadowBake()` just reports. Off until somebody asks.
+     *
+     * While it is on, nothing the stage calls dynamic has a shadow at all — the contact
+     * shadows that replace them are a later part. That is the point of the switch: it is here
+     * to be looked at next to `false`, on the same frame of the same map.
+     */
+    shadowBake: (on?: boolean) => {
+      if (on !== undefined) shadowBake.setMode(on ? 'baked' : 'realtime');
+      return shadowBake.report();
+    },
     /** Input latency, in milliseconds and in frames. Needs a live match. */
     latencyReport: () => handover.latencyReport(),
     /** Drive the per-tick sim path and watch the heap, with a control. Needs a live match. */

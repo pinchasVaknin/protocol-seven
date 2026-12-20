@@ -27,42 +27,27 @@ services:
       # The build targets node24 and the code uses APIs that assume it.
       - key: NODE_VERSION
         value: "24"
-      # A bigger young generation, to stop the collector stopping the world (2026-12-20).
+      # No NODE_OPTIONS here, and the measurement that says why (2026-12-20).
       #
-      # Measured, because the obvious suspect was wrong. A V8 allocation profile of ten
-      # simulated minutes of a match says the simulation allocates **230 bytes a tick** over
-      # 20,862 ticks, with no hot site -- so the pauses are not this code being wasteful.
-      # `--trace-gc` on the idle arena for 100 seconds locally produced **no major collection
-      # at all**: only scavenges every 5-8 s at 0.24-1.32 ms, over a live set of ~26 MB.
+      # A `--max-semi-space-size=16` entry sat here for one deploy, on the theory that a 512 MB
+      # container makes V8 run mark-compacts a developer machine never runs. The boot line
+      # (`collectorShape` in `serve.ts`) was added to read the result, and it answered two
+      # questions at once:
       #
-      # The same build on this instance logs **five major collections of 93.7-100.1 ms in
-      # thirteen minutes** (`GcWatch.ts`, whose header already noted 2-5 ms locally against
-      # ~100 ms here). The difference is the box: 512 MB makes V8 pick a low heap ceiling and
-      # run full mark-compacts it never runs on a developer machine, and half a CPU makes each
-      # one cost a hundred milliseconds instead of a few.
+      #   - `nodeOptions: ""` -- **the entry never reached the process.** This file governs a
+      #     service only while that service is linked to a Blueprint and the sync has run; one
+      #     created by hand in the dashboard ignores it. Check `NODE_VERSION` under the
+      #     service's own Environment tab before believing anything written here is in force.
+      #   - `heapLimitMb: 259, newSpaceMb: 2` against 4288 and 16 locally. The container does
+      #     shrink V8 hard -- but a **2 MB** young generation cannot take 90 ms to copy, so the
+      #     `gc pause 97 ms (minor)` lines were never collection work. They are wall clock in
+      #     which the process was not scheduled, with whatever collection happened to be open
+      #     charged for the freeze.
       #
-      # Why it matters to a player: the client interpolates on a 100 ms buffer, so a ~100 ms
-      # stop-the-world is exactly long enough to empty it. Measured against this deploy, the
-      # gaps between snapshot bursts run p95 82 ms, p99 89 ms and worst **402 ms** against a
-      # nominal 50 ms, and the burst that ends each gap carries two to four times the usual
-      # number of messages -- held and released, not lost. That is the jump.
-      #
-      # A young generation that holds several seconds of garbage promotes far less into old
-      # space, and it is old space that mark-compact walks. 16 MB a semi-space costs ~32 MB of
-      # the 512 and no code.
-      #
-      # **Not verified locally, and it may do nothing.** On a 64-bit machine with real memory
-      # V8 already defaults to 16 MB a semi-space, so setting it here is a no-op on a developer
-      # box -- a 60 s run with the flag scavenged every 3.5 s against every 5-8 s without it,
-      # which is run-to-run noise, not an effect. Whether V8 sizes the young generation down
-      # inside a 512 MB container is the thing this entry is asking, and only that instance's
-      # log can answer it.
-      #
-      # **This is an experiment, and the log says whether it worked**: watch `tag: "gc"` for
-      # major pauses and `jitterP99` / `ticksLate` on the metrics line. If they do not move,
-      # the answer is a full CPU, not a flag, and this entry should come back out.
-      - key: NODE_OPTIONS
-        value: --max-semi-space-size=16
+      # So the collector is not the lever and no flag is. `ticksLate` goes from 0.53 a second on
+      # an idle instance to 17-33 a second the moment one player joins, and a tick that costs
+      # 0.14-0.26 ms locally is measured at 48-99 ms here. That is half a CPU, and the only
+      # fixes are a full one or less work per tick.
       # Read at BUILD time by Vite and baked into the client. "1" means "connect to the origin
       # this page was served from", which is the only answer that survives Render assigning
       # the hostname after the fact.

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compile, COMPILE_GIVE_UP_MS, gpuWarmup, type Compiler } from './GpuWarmup';
 
 /**
@@ -354,5 +354,157 @@ describe('gpuWarmup: the hold limit', () => {
     expect(gpuWarmup.hold(scene, warmupCamera)).toBe(true);
     await vi.advanceTimersByTimeAsync(200);
     expect(gpuWarmup.hold(scene, warmupCamera)).toBe(false);
+  });
+});
+
+/**
+ * The hold's texture upload, spread over frames (2026-12-20).
+ *
+ * Entering a match on Crownstone, the hold's first pass put 22 textures up in one unbroken
+ * 212 ms block, inside the 549 ms stretch where the browser got no frame at all. The launch
+ * path had had a budget since 2026-12-14; this one did not. What these pin is that the upload
+ * now comes back for the thread between chunks, and that it lets go when the hold does.
+ *
+ * Time is a counter here rather than the clock: the only thing that decides where a chunk ends
+ * is `performance.now`, so a test that wants to see two chunks has to own it.
+ */
+describe('gpuWarmup: the hold uploads over frames', () => {
+  let frames: FrameRequestCallback[] = [];
+  let realRaf: typeof globalThis.requestAnimationFrame | undefined;
+  let clock = 0;
+
+  beforeEach(() => {
+    frames = [];
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    realRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number =>
+      frames.push(cb)) as typeof globalThis.requestAnimationFrame;
+  });
+
+  afterEach(async () => {
+    // Leave no hold in flight. `gpuWarmup` is one object for the whole page, so a compile left
+    // suspended here is one the next test's `hold` joins instead of starting its own -- and it
+    // would be measured against a `holdStartedMs` from a counter that has since gone back to
+    // zero. Drained before the clock is handed back, for the same reason.
+    for (let i = 0; i < 200 && frames.length > 0; i++) {
+      for (const cb of frames.splice(0, frames.length)) cb(0);
+      await new Promise<void>((resolve) => void setTimeout(resolve, 0));
+    }
+    await new Promise<void>((resolve) => void setTimeout(resolve, 0));
+    vi.restoreAllMocks();
+    if (realRaf === undefined) {
+      delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    } else {
+      globalThis.requestAnimationFrame = realRaf;
+    }
+  });
+
+  /**
+   * A scene of `count` meshes, each with a texture of its own that costs `costMs` to put up.
+   * The cost is charged to the counter, which is what the budget reads.
+   */
+  function slowScene(count: number, costMs: number): { scene: THREE.Scene; fake: FakeWarmupRenderer } {
+    const scene = new THREE.Scene();
+    for (let i = 0; i < count; i++) {
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: imaged() })));
+    }
+    const fake = fakeWarmup(scene);
+    const renderer = fake.renderer as unknown as { initTexture: (tex: THREE.Texture) => void };
+    const record = renderer.initTexture.bind(renderer);
+    renderer.initTexture = (tex: THREE.Texture): void => {
+      record(tex);
+      clock += costMs;
+    };
+    return { scene, fake };
+  }
+
+  /** Run every frame the upload is waiting on, and let its continuation run. */
+  async function runFrames(limit = 200): Promise<number> {
+    let turns = 0;
+    while (frames.length > 0 && turns < limit) {
+      for (const cb of frames.splice(0, frames.length)) cb(0);
+      turns++;
+      await new Promise<void>((resolve) => void setTimeout(resolve, 0));
+    }
+    return turns;
+  }
+
+  it('puts up a chunk and then asks for a frame, rather than the whole scene at once', async () => {
+    // Seven textures at 3 ms against a 4 ms budget: a chunk is two of them, because the budget
+    // is read after each one and two have already overrun it.
+    const { scene, fake } = slowScene(7, 3);
+    gpuWarmup.attach(fake.renderer, scene, warmupCamera);
+
+    gpuWarmup.requestScene();
+    expect(gpuWarmup.hold(scene, warmupCamera)).toBe(true);
+
+    // The first chunk ran inside `hold`, and then it stopped and waited.
+    expect(fake.uploaded).toHaveLength(2);
+    expect(frames).toHaveLength(1);
+  });
+
+  it('comes back for the thread between chunks until the scene is up', async () => {
+    const { scene, fake } = slowScene(7, 3);
+    gpuWarmup.attach(fake.renderer, scene, warmupCamera);
+
+    gpuWarmup.requestScene();
+    gpuWarmup.hold(scene, warmupCamera);
+    const turns = await runFrames();
+
+    // Two passes over the scene, seven textures each, two a chunk: six frames at least, and
+    // the point of the test is that it is more than one.
+    expect(turns).toBeGreaterThan(4);
+    expect(fake.uploaded.length).toBe(14);
+    expect(gpuWarmup.hold(scene, warmupCamera)).toBe(false);
+  });
+
+  it('never puts more than a budget\'s worth up in one go', async () => {
+    const { scene, fake } = slowScene(9, 3);
+    gpuWarmup.attach(fake.renderer, scene, warmupCamera);
+    // Each chunk, as the uploader itself counted it.
+    const chunks: number[] = [];
+    const real = gpuWarmup.upload.bind(gpuWarmup);
+    vi.spyOn(gpuWarmup, 'upload').mockImplementation((queue: THREE.Texture[], budgetMs: number): void => {
+      const before = queue.length;
+      real(queue, budgetMs);
+      chunks.push(before - queue.length);
+    });
+
+    gpuWarmup.requestScene();
+    gpuWarmup.hold(scene, warmupCamera);
+    let last = 0;
+    const perFrame: number[] = [];
+    while (frames.length > 0 && perFrame.length < 200) {
+      for (const cb of frames.splice(0, frames.length)) cb(0);
+      await new Promise<void>((resolve) => void setTimeout(resolve, 0));
+      perFrame.push(fake.uploaded.length - last);
+      last = fake.uploaded.length;
+    }
+
+    // A texture cannot go up in halves, so a chunk is the budget plus one of them -- here two
+    // textures, never the nine the old code put up in a single block.
+    expect(chunks.length).toBeGreaterThan(4);
+    for (const n of chunks) expect(n).toBeLessThanOrEqual(2);
+    // A frame carries one chunk, except where a pass ends on it: the tail of one pass and the
+    // head of the next share a turn, and on the second pass every texture is already resident.
+    for (const n of perFrame) expect(n).toBeLessThanOrEqual(4);
+  });
+
+  it('leaves the rest for the frame that samples it once the hold has outlasted its cap', async () => {
+    // One texture that costs more than the whole hold is allowed: it is already up, and the
+    // alternative is never uploading it. What must not happen is the *next* one going up too,
+    // on frames that are being drawn again by then.
+    const { scene, fake } = slowScene(8, 400);
+    gpuWarmup.attach(fake.renderer, scene, warmupCamera);
+
+    gpuWarmup.requestScene();
+    gpuWarmup.hold(scene, warmupCamera);
+    await runFrames();
+
+    // 1500 ms of cap at 400 ms a texture: four of them, and the other four are left.
+    expect(fake.uploaded.length).toBeLessThan(8);
+    // And it stopped asking for frames rather than going on uploading into drawn ones.
+    expect(frames).toHaveLength(0);
   });
 });

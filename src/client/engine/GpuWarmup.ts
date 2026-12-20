@@ -61,6 +61,21 @@ const MAX_HOLD_MS = 1500;
 /** The longest `compile` waits for the GPU to report a program linked before it stops asking. */
 export const COMPILE_GIVE_UP_MS = 10_000;
 
+/**
+ * Of one held frame, how long may go on putting textures up.
+ *
+ * Measured entering a match on Crownstone (2026-12-20): the hold's first pass uploaded 22
+ * textures in one unbroken 212 ms block -- 9.6 ms each on average and one of them 31 ms -- as
+ * part of the 549 ms stretch in which the browser got no frame at all. The launch path had had
+ * a budget since 2026-12-14 (`upload`); this one never did.
+ *
+ * Small on purpose. A texture cannot be uploaded in halves, so the worst frame is this budget
+ * plus the largest single texture, and with textures this expensive the number of frames is
+ * decided by how many there are, not by the budget: 4 ms or 12 ms both come out at roughly one
+ * texture a frame. The small number is the one that keeps the worst frame near the floor.
+ */
+const HOLD_UPLOAD_BUDGET_MS = 4;
+
 const SHADOW_SIDE: Record<number, THREE.Side> = {
   [THREE.FrontSide]: THREE.BackSide,
   [THREE.BackSide]: THREE.FrontSide,
@@ -198,6 +213,29 @@ class GpuWarmup {
    * over a scene whose programs are already cached costs a traversal; it stops the moment nothing
    * new turns up, and `MAX_HOLD_MS` stops it regardless.
    */
+  /**
+   * Every texture under `root`, onto the GPU a few milliseconds a frame rather than all at once.
+   *
+   * Nothing is drawn while the hold runs, but the main thread is not the renderer's alone: the
+   * simulation ticks, the netcode sends, and the loading pictures -- which are the DOM, not the
+   * canvas -- keep moving. All three stop dead inside one 212 ms upload, and the netcode's
+   * catch-up resync afterwards is the cost this whole file exists to avoid.
+   *
+   * Past `MAX_HOLD_MS` this gives up and leaves the rest. `hold` has already let the frame be
+   * drawn by then, and adding four milliseconds to each drawn frame to finish a warm-up nobody
+   * is waiting for would be the opposite of the point: what is left goes up in the frame that
+   * first samples it, which is how it worked before any of this existed.
+   */
+  private async uploadOverFrames(root: THREE.Object3D): Promise<void> {
+    const queue = texturesOf(root);
+    for (;;) {
+      this.upload(queue, HOLD_UPLOAD_BUDGET_MS);
+      if (queue.length === 0) return;
+      if (performance.now() - this.holdStartedMs > MAX_HOLD_MS) return;
+      await nextFrame();
+    }
+  }
+
   private async compileUntilStill(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
@@ -206,13 +244,13 @@ class GpuWarmup {
   ): Promise<void> {
     for (let pass = 0; pass < 6; pass++) {
       const before = renderer.info.programs?.length ?? 0;
-      uploadTextures(renderer, scene);
+      await this.uploadOverFrames(scene);
       const work = [compile(renderer, scene, camera, scene), compileShadowPass(renderer, scene, camera)];
       if (pass === 0) {
         for (const root of this.adopted) work.push(compile(renderer, root, camera, scene));
       }
       if (extra !== null) {
-        uploadTextures(renderer, extra.scene);
+        await this.uploadOverFrames(extra.scene);
         work.push(compile(renderer, extra.scene, extra.camera, extra.scene));
       }
       await Promise.all(work);
@@ -395,9 +433,27 @@ function proxyFor(mesh: THREE.Mesh, depth: THREE.MeshDepthMaterial): THREE.Mesh 
   return new THREE.Mesh(mesh.geometry, depth);
 }
 
-/** Every texture under `root`, onto the GPU now rather than in the frame that first samples it. */
+/**
+ * Every texture under `root`, onto the GPU now rather than in the frame that first samples it.
+ *
+ * Still in one call, and only for `adopt`: a template arriving mid-match is a handful of
+ * textures, where a scene is hundreds. The hold's own upload goes through `uploadOverFrames`.
+ */
 function uploadTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D): void {
   for (const texture of texturesOf(root)) renderer.initTexture(texture);
+}
+
+/**
+ * The next frame, or the next turn of the event loop where there are no frames.
+ *
+ * A microtask would not do: the whole point is to let the browser have the thread back, and an
+ * awaited promise that resolves in a microtask runs before it ever gets it.
+ */
+function nextFrame(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 0);
+  });
 }
 
 /** Every texture with a picture that a material under `root` holds, once each. */

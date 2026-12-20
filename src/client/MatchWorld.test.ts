@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGameBus, EV } from '../shared/core/Events';
 import { hashModeState, makeModeStateScratch, modeStateFacts } from '../shared/debug/ModeStateHash';
 import { Btn, type InputCommand } from '../shared/core/InputCommand';
+import { installClock } from '../shared/core/Clock';
 import { installLogSink, type LogLevel } from '../shared/core/Log';
 import { findMap, findMode } from '../shared/modes/ModeRegistry';
 import { KillConfirmed } from '../shared/modes/KillConfirmed';
@@ -18,6 +19,7 @@ import type { WelcomeInfo } from '../shared/net/Messages';
 import type { ProceduralTextures } from './engine/ProceduralTextures';
 import type { LoadedMap } from './world/MapRender';
 import { Particulate } from './world/Particulate';
+import { navCache } from './world/NavCache';
 import { MatchWorld, type MatchWorldDeps, type NetworkedMatchOptions } from './MatchWorld';
 
 /**
@@ -441,6 +443,11 @@ function fakeMap(mapId: string, spawns: readonly unknown[] | null = null): Loade
 function worldWith(rig: Rig): MatchWorld {
     return new MatchWorld(rig.deps);
 }
+
+// The world now bakes its map's navmesh (2026-12-20), and the bake stamps its own duration
+// from the shared clock -- which the client entry point installs and a test does not.
+let fakeNow = 0;
+installClock({ nowMs: () => fakeNow++ });
 
 beforeEach(() => {
     reg.reset();
@@ -1068,5 +1075,51 @@ describe('MatchWorld.dispose', () => {
 
         expect(() => world.dispose()).not.toThrow();
         expect(reg.what()).not.toContain('net.disconnect');
+    });
+});
+
+/**
+ * The navmesh the world hands its match (2026-12-20).
+ *
+ * `BotDirector` bakes its own when nobody gives it one, and on Crownstone that bake was
+ * measured at 162.5 ms landing on the frame that cuts into the match -- once per match, for a
+ * graph that had not changed since the last one. These are the two halves of the fix: that the
+ * world hands one over at all, and that building a second world on the same map does not bake
+ * a second time. See `world/NavCache`.
+ */
+describe('MatchWorld, the navmesh', () => {
+    // A page-level cache, so a test that counts bakes has to start from a known page.
+    beforeEach(() => {
+        navCache.clear();
+    });
+    afterEach(() => {
+        navCache.clear();
+    });
+
+    it('hands the match a navmesh, rather than leaving the director to bake one', () => {
+        worldWith(makeDeps());
+
+        expect(reg.matches[0]?.deps['nav']).toBeDefined();
+        expect(navCache.report()).toMatchObject({ bakes: 1, hits: 0 });
+    });
+
+    it('bakes once for a map, however many worlds are built on it', () => {
+        worldWith(makeDeps());
+        worldWith(makeDeps());
+        worldWith(makeDeps());
+
+        const grids = reg.matches.map((m) => m.deps['nav']);
+        expect(grids).toHaveLength(3);
+        expect(grids[1]).toBe(grids[0]);
+        expect(grids[2]).toBe(grids[0]);
+        expect(navCache.report()).toMatchObject({ bakes: 1, hits: 2 });
+    });
+
+    it('bakes the second map rather than handing out the first one again', () => {
+        worldWith(makeDeps({ mapId: 'mp_foundry' }));
+        worldWith(makeDeps({ mapId: 'mp_depot' }));
+
+        expect(reg.matches[1]?.deps['nav']).not.toBe(reg.matches[0]?.deps['nav']);
+        expect(navCache.report().bakes).toBe(2);
     });
 });

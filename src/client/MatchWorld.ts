@@ -49,6 +49,7 @@ import type { ProceduralAudio } from './engine/ProceduralAudio';
 import type { ProceduralTextures } from './engine/ProceduralTextures';
 import type { Renderer } from './engine/Renderer';
 import { shadowStage } from './engine/ShadowStage';
+import { navCache } from './world/NavCache';
 import { BotHarness, type BotHarnessOptions } from './debug/BotHarness';
 import { DebugSuite } from './debug/DebugSuite';
 import { DivergenceChecker } from '../shared/debug/DivergenceChecker';
@@ -658,6 +659,10 @@ export class MatchWorld {
       audio: deps.audio,
       input: deps.input,
       world: map.collision,
+      // The page's navmesh for this map, baked on the first ask and kept. Reached directly,
+      // the way `shadowStage` is: it is a page-level fact about a map, and threading it down
+      // from `Game` would be a field on two dep records that only ever carries this.
+      nav: navCache.take(map.def, map.collision, deps.movementConfig),
       player,
       movementConfig: deps.movementConfig,
       weaponDef: deps.weaponDef,

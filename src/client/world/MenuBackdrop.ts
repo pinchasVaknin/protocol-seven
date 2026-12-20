@@ -3,18 +3,16 @@
 import * as THREE from 'three';
 import { logger } from '../../shared/core/Log';
 import type { ShadowQuality } from '../../shared/meta/SaveData';
-import { navBakeOptionsFor } from '../../shared/ai/BotDirector';
 import { findMap } from '../../shared/modes/ModeRegistry';
 import { DEFAULT_MOVEMENT_CONFIG } from '../../shared/player/MovementConfig';
 import type { LaneDef, MapDef, Vec3Lit } from '../../shared/world/maps/types';
 import { loadMapCollision } from '../../shared/world/MapLoader';
-import { bakeNavmesh } from '../../shared/world/NavBake';
 import type { ProceduralTextures } from '../engine/ProceduralTextures';
 import { gpuWarmup } from '../engine/GpuWarmup';
 import { shadowStage } from '../engine/ShadowStage';
-import type { NavGrid } from '../../shared/world/Navmesh';
 import type { CharacterAssetService } from '../characters/CharacterAssetService';
 import { MapBuildQueue } from './MapBuildQueue';
+import { navCache } from './NavCache';
 import { MapDressing } from './MapDressing';
 import { applyAmbient, type LoadedMap } from './MapRender';
 import { MenuSkirmish } from './MenuSkirmish';
@@ -223,8 +221,6 @@ export class MenuBackdrop {
    * seed when its match is over.
    */
   private skirmish: MenuSkirmish | null = null;
-  /** Navmeshes baked so far, by map id: a bake is once per map per page, not once per menu. */
-  private readonly navs = new Map<string, NavGrid>();
   /** The map whose navmesh the fight still needs, and the frames left before it is baked. */
   private navWanted: MapDef | null = null;
   private navDueIn = 0;
@@ -301,9 +297,10 @@ export class MenuBackdrop {
     }
     this.release();
     this.wantedMapId = mapId;
-    // Asked for, not done: see `NAV_BAKE_DELAY_FRAMES`. Nothing is owed for a map whose grid
-    // is already in `navs`, which is every map after the first menu it was shown on.
-    if (this.combat && !this.navs.has(entry.def.id)) {
+    // Asked for, not done: see `NAV_BAKE_DELAY_FRAMES`. Nothing is owed for a map the page has
+    // already baked, which is every map after the first menu it was shown on -- and, since the
+    // cache is shared with the match (2026-12-20), every map that has been played.
+    if (this.combat && navCache.lookup(entry.def, DEFAULT_MOVEMENT_CONFIG) === null) {
       this.navWanted = entry.def;
       this.navDueIn = NAV_BAKE_DELAY_FRAMES;
     }
@@ -404,12 +401,15 @@ export class MenuBackdrop {
     this.bakeNav(def);
   }
 
+  /**
+   * The bake, into the page's cache rather than one of this object's own (2026-12-20).
+   *
+   * The collision world is built here only on a miss, and `NavCache.take` reads it only on a
+   * miss too -- so a map the page has already baked costs nothing at all, not even the load.
+   */
   private bakeNav(def: MapDef): void {
-    if (this.navs.has(def.id)) return;
-    const t0 = performance.now();
-    const nav = bakeNavmesh(loadMapCollision(def).collision, def.navBounds, navBakeOptionsFor(def, DEFAULT_MOVEMENT_CONFIG));
-    this.navs.set(def.id, nav);
-    log.info(`${def.name}: navmesh for the fight behind the menu baked in ${(performance.now() - t0).toFixed(0)} ms.`);
+    if (navCache.lookup(def, DEFAULT_MOVEMENT_CONFIG) !== null) return;
+    navCache.take(def, loadMapCollision(def).collision, DEFAULT_MOVEMENT_CONFIG);
   }
 
   /** The one camera, re-projected only when the aspect it is asked for has changed. */
@@ -479,9 +479,10 @@ export class MenuBackdrop {
       characterAssets: this.deps.characterAssets,
       anisotropy: this.deps.anisotropy,
       seed: 0x4e5a_1000 + this.skirmishesBuilt++,
-      nav: this.navs.get(map.def.id),
+      nav: navCache.lookup(map.def, DEFAULT_MOVEMENT_CONFIG) ?? undefined,
     });
-    this.navs.set(map.def.id, built.nav);
+    // It baked its own only if the line above handed it nothing; either way the page keeps it.
+    navCache.remember(map.def, DEFAULT_MOVEMENT_CONFIG, built.nav);
     this.skirmish = built;
     return built;
   }

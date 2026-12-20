@@ -595,6 +595,7 @@ const FINISHED = {
     'src/client/engine/ShadowBake.ts',
     'src/client/engine/ContactShadows.ts',
   ],
+  NAVCACHE: ['src/client/world/NavCache.ts'],
 };
 
 // ---------------------------------------------------------------------------

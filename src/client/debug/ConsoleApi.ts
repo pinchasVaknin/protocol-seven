@@ -29,6 +29,7 @@ import { cssHex, palette } from '../ui/Palette';
 import { gpuWarmup } from '../engine/GpuWarmup';
 import { shadowBake } from '../engine/ShadowBake';
 import { shadowStage } from '../engine/ShadowStage';
+import { navCache } from '../world/NavCache';
 import { modelCache } from '../world/MapModels';
 
 /**
@@ -167,6 +168,13 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
     frameReport: () => handover.frameReport(),
     /** Part 5: how many frames were held for a shader compile, and how long the last one took. */
     gpuWarmup: () => gpuWarmup.report(),
+    /**
+     * Navmeshes the page has baked and kept, and how many asks they answered.
+     *
+     * One bake per map per page is the whole claim: `bakes` should stay at the number of maps
+     * seen, however many matches have been played on them. See `world/NavCache`.
+     */
+    navCache: () => navCache.report(),
     /**
      * Shadow casters by role, and the ones no system claimed.
      *

@@ -104,6 +104,7 @@ import type { ViewmodelLayer } from './player/Viewmodel';
 import { LOW_HEALTH_THRESHOLD } from './ui/Hud';
 import { MatchHud } from './ui/MatchHud';
 import type { CollisionWorld } from '../shared/world/CollisionWorld';
+import type { NavGrid } from '../shared/world/Navmesh';
 import { makeRayHit, type RayHit } from '../shared/world/Geometry';
 import type { RoundBlocker } from '../shared/weapons/Ballistics';
 import type { ViewmodelConfig } from '../shared/weapons/ViewmodelConfig';
@@ -149,6 +150,14 @@ export interface MatchDeps {
     readonly audio: ProceduralAudio;
     readonly input: Input;
     readonly world: CollisionWorld;
+    /**
+     * The navmesh for this map, already baked. Absent: `BotDirector` bakes its own.
+     *
+     * The same hole the server fills from `MapBakery`, filled on the client from `NavCache`
+     * (2026-12-20). A bake is 162 ms on Crownstone and it used to land on the frame that cuts
+     * into the match, once per match, for a graph that had not changed since the last one.
+     */
+    readonly nav?: NavGrid;
     readonly player: PlayerController;
     readonly movementConfig: MovementConfig;
     /**
@@ -1357,13 +1366,19 @@ export class Match {
     }
 
     /**
-     * The roster and the navmesh it bakes, built once here rather than per match.
+     * The roster, and the navmesh it bakes when nobody has one to give it.
+     *
+     * `deps.nav` is the one the page already holds, which is the ordinary case: the bake is the
+     * most expensive thing in building a world, and it is the same graph every time. See
+     * `world/NavCache` for what the key is and why sharing one grid between matches is safe.
      *
      * No weapon is handed over: each bot draws its own (M7, `ai/BotArsenal.ts`).
      */
     private createBots(deps: MatchDeps): BotDirector {
         return new BotDirector({
             world: deps.world,
+            // Handed over rather than baked here, when the host kept one. See `world/NavCache`.
+            nav: deps.nav,
             mapDef: deps.map.def,
             bus: deps.bus,
             damage: this.damage,

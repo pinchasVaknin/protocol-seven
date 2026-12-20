@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAPS, findMap, type MapEntry } from '../../shared/modes/ModeRegistry';
 import type { LaneDef, MapDef, MaterialKey } from '../../shared/world/maps/types';
 import type { CharacterAssetService } from '../characters/CharacterAssetService';
 import type { ProceduralTextures } from '../engine/ProceduralTextures';
+import { DEFAULT_MOVEMENT_CONFIG } from '../../shared/player/MovementConfig';
+import { navCache } from './NavCache';
 import { MenuBackdrop } from './MenuBackdrop';
 
 /**
@@ -85,9 +87,16 @@ vi.mock('../../shared/world/NavBake', async (importOriginal) => {
   return {
     ...actual,
     // Not delegated: the real bake reads the simulation clock, which no unit test installs.
+    // `stats` is here because `NavCache` logs what a bake found; everything else a grid holds
+    // is unread on this path, and filling it in would be inventing a navmesh.
     bakeNavmesh: (): unknown => {
       bakes.push('bake');
-      return { cells: [], width: 0, depth: 0 };
+      return {
+        cells: [],
+        width: 0,
+        depth: 0,
+        stats: { cells: 0, walkable: 0, pruned: 0, links: 0, stacked: 0, bakeMs: 0, climbLinks: 0 },
+      };
     },
   };
 });
@@ -545,6 +554,18 @@ describe('MenuBackdrop.dispose', () => {
  * is no longer on the frame it is asked on (2026-12-15).
  */
 describe('MenuBackdrop and the navmesh bake', () => {
+  /**
+   * A fresh page for every test.
+   *
+   * The grids live in `world/NavCache` now rather than on the backdrop (2026-12-20), so they
+   * outlive a `makeBackdrop()` -- which is the point of the change and would otherwise make
+   * every test here depend on which of its neighbours ran first.
+   */
+  beforeEach(() => {
+    navCache.clear();
+    bakes.length = 0;
+  });
+
   function withCombat(): MenuBackdrop {
     bakes.length = 0;
     const { backdrop } = makeBackdrop();
@@ -595,6 +616,18 @@ describe('MenuBackdrop and the navmesh bake', () => {
     backdrop.dispose();
     for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
     expect(bakes).toHaveLength(0);
+  });
+
+  it('leaves its grid in the page cache, which is where a match comes looking for it', () => {
+    // The whole reason the cache was lifted out of this object (2026-12-20): the menu already
+    // baked the map the player is about to press START MATCH on, and the match used to throw
+    // that grid away and bake the same one again, 162 ms into the frame that cuts to the world.
+    const backdrop = withCombat();
+    backdrop.prepare('mp_foundry');
+    for (let i = 0; i < 20; i++) backdrop.frame(1 / 60, 16 / 9);
+
+    expect(bakes).toHaveLength(1);
+    expect(navCache.lookup(findMap('mp_foundry').def, DEFAULT_MOVEMENT_CONFIG)).not.toBe(null);
   });
 
   it('bakes nothing at all with the fight behind the menu off', () => {

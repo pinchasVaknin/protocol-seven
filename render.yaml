@@ -45,16 +45,36 @@ services:
       #     charged for the freeze.
       #
       # So the collector is not the lever and no flag is. `ticksLate` goes from 0.53 a second on
-      # an idle instance to 17-33 a second the moment one player joins, and a tick that costs
-      # 0.14-0.26 ms locally is measured at 48-99 ms here. That is half a CPU, and the only
-      # fixes are a full one or less work per tick.
+      # an idle instance to 17-33 a second the moment one player joins. The arithmetic below,
+      # under `WARMUP_BOTS`, says why, and it is not something a flag reaches.
       # Read at BUILD time by Vite and baked into the client. "1" means "connect to the origin
       # this page was served from", which is the only answer that survives Render assigning
       # the hostname after the fact.
       - key: VITE_SERVER_URL
         value: "1"
-      # Bots in the permanent warmup arena. Three is the shipped default; the free instance
-      # has 512 MB and half a CPU, so this is not the knob to raise first.
+      # Bots in the permanent warmup arena. Three is the shipped default, and on this plan it is
+      # already the wrong question (2026-12-20).
+      #
+      # **The free plan is 0.1 CPU**, not the half a CPU this comment claimed for a year --
+      # Render's own compute-plans page. At 60 Hz that is one tick's budget:
+      #
+      #     16.667 ms x 0.1 = 1.67 ms of CPU per tick
+      #
+      # Against that, `meanTotalStepMs` off this deploy's own metrics line: **0.13-0.60 ms
+      # while idle** (12-36% of the budget, and the instance keeps time -- 0.53 late ticks a
+      # second), and **1.2-8.9 ms, median about 4, with one player in a TDM** (240% of the
+      # budget, and 17-33 late ticks a second out of 60). The simulation alone wants two to
+      # four times the whole allowance, so the loop never catches up, 15-tick catch-up bursts
+      # take 300-540 ms, and the client's 100 ms interpolation buffer empties. That is the jump
+      # a player feels.
+      #
+      # The split, from the same line: the arena is **0.14-0.26 ms** and the live match is
+      # **1.0-6.6 ms** for nine bots. So the arena is 9% of the budget and the match is the
+      # rest; switching the arena off recovers 9% of a 240% overdraft and changes nothing a
+      # player would notice.
+      #
+      # This plan can host the lobby and cannot host a match. Starter (0.5 CPU) puts the same
+      # 4 ms against an 8.3 ms budget, which fits.
       - key: WARMUP_BOTS
         value: "3"
       # Who the player is (security audit 2026-10-04, part 3). Every request reaches the process

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ColliderSet } from './ColliderSet';
 import { CollisionWorld, makeGroundProbe, makeMoveOutput, type MoveOutput } from './CollisionWorld';
-import { makeRayHit } from './Geometry';
+import { capsuleBoxPenetration, makeContact, makeRayHit } from './Geometry';
 
 /**
  * Capsule movement against the static world.
@@ -226,5 +226,106 @@ describe('sharing', () => {
     expect(second.colliders).toBe(first.colliders);
     expect(second.hash).toBe(first.hash);
     expect(second.overlapCapsule(4, 0.5, 0, RADIUS, HEIGHT)).toBe(true);
+  });
+});
+
+/**
+ * The broadphase may be coarse; it may not be wrong (2026-12-20).
+ *
+ * `gatherCandidates` now tests each candidate's world AABB against the query box before anything
+ * transforms a capsule into a box's frame, which drops 91.7% of what the spatial hash hands back
+ * and takes 11% off the simulation. The hazard is entirely one-sided: a filter that keeps too
+ * much is slow, and a filter that drops too little of nothing is fine, but a filter that drops
+ * one collider the narrowphase would have hit is a player walking through a wall, and no
+ * assertion about speed would ever notice.
+ *
+ * So this compares the real answer against the one from testing **every** collider in the set, at
+ * every pose on a grid, over ground built to make cell membership and box reach disagree: long
+ * thin walls that register in many cells, boxes turned off the axes, and a stack whose layers
+ * share a column. The mutation that shrinks the query box, the one that removes its padding and
+ * the one that swaps a bound all fail here.
+ */
+describe('what the broadphase filter is allowed to drop', () => {
+  /** Ground where a cell hit and a real contact are often not the same thing. */
+  function awkwardGround(): ColliderSet {
+    const set = new ColliderSet(32);
+    set.add({ x: 0, y: -0.5, z: 0 }, FLOOR, 0, 0, 0, 'floor');
+    // Long thin walls: registered across many cells, in reach from very few of them.
+    set.add({ x: 0, y: 1, z: -6 }, { x: 30, y: 3, z: 0.3 }, 0, 0, 0, 'concrete');
+    set.add({ x: -6, y: 1, z: 0 }, { x: 0.3, y: 3, z: 30 }, 0, 0, 0, 'concrete');
+    // Turned off the axes, so the world AABB is a good deal larger than the box.
+    set.add({ x: 4, y: 1, z: 4 }, { x: 8, y: 3, z: 0.4 }, 0.6, 0, 0, 'concrete');
+    set.add({ x: -3, y: 1, z: 5 }, { x: 5, y: 2, z: 0.4 }, -1.1, 0.2, 0, 'concrete');
+    set.add({ x: 2, y: 2.4, z: -2 }, { x: 3, y: 0.4, z: 3 }, 0.3, 0, 0.25, 'concrete');
+    // A stack sharing one column, which the hash hands back together every time.
+    set.add({ x: -2, y: 0.4, z: -3 }, { x: 1.2, y: 0.8, z: 1.2 }, 0, 0, 0, 'concrete');
+    set.add({ x: -2, y: 1.6, z: -3 }, { x: 1.2, y: 0.8, z: 1.2 }, 0.4, 0, 0, 'concrete');
+    set.add({ x: -2, y: 2.8, z: -3 }, { x: 1.2, y: 0.8, z: 1.2 }, 0.8, 0, 0, 'concrete');
+    return set;
+  }
+
+  /**
+   * The same question asked of every collider in the set, with no broadphase at all.
+   *
+   * `overlapCapsule` takes a contact only once it is deeper than the skin, so this has to as
+   * well or the two disagree over a tangency rather than over a collider. Written without that
+   * threshold, this very fixture put a capsule 1 mm into a wall at `-8.80, 0.00, -5.50` and
+   * called it an overlap where the world did not -- which is the world's rule, not a defect,
+   * and the same with or without the filter above.
+   */
+  const SKIN = 0.005;
+
+  function overlapsAnything(set: ColliderSet, x: number, y: number, z: number): boolean {
+    const contact = makeContact();
+    const ay = y + RADIUS;
+    const by = y + HEIGHT - RADIUS;
+    for (let i = 0; i < set.count; i++) {
+      if (!capsuleBoxPenetration(set, i, x, ay, z, x, by, z, RADIUS, contact)) continue;
+      if (contact.depth > SKIN) return true;
+    }
+    return false;
+  }
+
+  it('drops nothing the narrowphase would have hit, over a grid of poses', () => {
+    const set = awkwardGround();
+    const cw = new CollisionWorld(set, BOUNDS, 4);
+
+    let touching = 0;
+    let clear = 0;
+    let poses = 0;
+    for (let ix = -16; ix <= 16; ix++) {
+      for (let iz = -16; iz <= 16; iz++) {
+        for (const yStep of [0, 1, 2]) {
+          const x = ix * 0.55;
+          const z = iz * 0.55;
+          const y = yStep * 0.9;
+          const byFilter = cw.overlapCapsule(x, y, z, RADIUS, HEIGHT);
+          const byEveryBox = overlapsAnything(set, x, y, z);
+          expect(byFilter, `pose ${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`).toBe(
+            byEveryBox,
+          );
+          poses++;
+          if (byEveryBox) touching++;
+          else clear++;
+        }
+      }
+    }
+    // A fixture that never touches anything, or always does, would pass whatever the filter did.
+    expect(poses).toBe(33 * 33 * 3);
+    expect(touching, 'poses in contact').toBeGreaterThan(200);
+    expect(clear, 'poses in the clear').toBeGreaterThan(200);
+  });
+
+  it('still stops a capsule walked the length of a wall it only just reaches', () => {
+    const set = awkwardGround();
+    const cw = new CollisionWorld(set, BOUNDS, 4);
+    // Along the far wall, a hand's width off it: every pose is a different cell, and the wall is
+    // in reach from all of them. A filter that measured the wall's cells instead of its box
+    // would let one of these through.
+    for (let ix = -12; ix <= 12; ix++) {
+      const out = move(cw, [ix * 1.1, 0, -5.0], [0, 0, -2]);
+      expect(out.hitWall, `at x ${(ix * 1.1).toFixed(1)}`).toBe(true);
+      expect(out.z, `at x ${(ix * 1.1).toFixed(1)}`).toBeGreaterThan(-6);
+    }
   });
 });

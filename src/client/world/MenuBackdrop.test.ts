@@ -89,7 +89,12 @@ vi.mock('../../shared/world/NavBake', async (importOriginal) => {
     // Not delegated: the real bake reads the simulation clock, which no unit test installs.
     // `stats` is here because `NavCache` logs what a bake found; everything else a grid holds
     // is unread on this path, and filling it in would be inventing a navmesh.
-    bakeNavmesh: (): unknown => {
+    //
+    // A generator, because that is what `NavCache` drives (2026-12-20): one that suspends
+    // never, so a caller with any budget at all finishes it on the first ask. Counting the
+    // bake on the first `next` rather than at the call is the truth of it -- a bake nobody
+    // drives has cost nothing.
+    bakeNavmeshChunked: function* (): Generator<never, unknown> {
       bakes.push('bake');
       return {
         cells: [],

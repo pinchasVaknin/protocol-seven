@@ -71,6 +71,7 @@ import { VoteOverlay } from './ui/VoteOverlay';
 import { QuickLoadout } from './ui/QuickLoadout';
 import { MapBuildQueue } from './world/MapBuildQueue';
 import { MenuBackdrop } from './world/MenuBackdrop';
+import { navCache } from './world/NavCache';
 import { CameraRig } from './engine/CameraRig';
 import { ProceduralAudio } from './engine/ProceduralAudio';
 import { ProceduralTextures } from './engine/ProceduralTextures';
@@ -342,6 +343,15 @@ export class Game {
   private pendingSoloModels: MapModels | null = null;
   /** The map of a launch in flight: taken from the queue early, so it can be dressed. */
   private soloMap: LoadedMap | null = null;
+
+  /**
+   * Whether this launch's navmesh is baked and in the page cache.
+   *
+   * The third piece of work a launch owes, beside the geometry and the files, and the only one
+   * that used to be paid for after the pictures came down -- 162 ms of it on Crownstone, on the
+   * frame that cuts into the match (2026-12-20). See `world/NavCache`.
+   */
+  private soloNavBaked = false;
   /** The reading of that map's model files, or null for a map that places none. */
   private soloScenery: LoadGate | null = null;
   /**
@@ -1556,6 +1566,7 @@ export class Game {
     // the mode are announced, which a map built early has no less need of.
     if (!this.buildQueue.hasReady(mapId)) this.buildQueue.start(mapId);
     this.soloLaunchMapId = mapId;
+    this.soloNavBaked = false;
     this.gallery.show(mapId, this.selection.modeId);
     /**
      * One copy of a map's scenery on the GPU, ever (2026-12-15).
@@ -1634,6 +1645,10 @@ export class Game {
     if (spent > 0) this.stats.noteBackgroundBuildMs(spent);
 
     if (this.soloMap === null && this.buildQueue.hasReady(mapId)) this.dressSoloMap(mapId);
+    // The navmesh, a slice at a time, out of the same budget the build spends -- the build is
+    // finished by the time there is a map to bake from, except on the one frame the map lands,
+    // where the two would otherwise add up to two budgets on one frame.
+    this.pumpSoloNav(SOLO_BUILD_BUDGET_MS - spent);
     // Ready is both: the geometry built and the files in. The models used to be fetched after
     // the cut, which is why the intro camera flew over a world still arriving -- it did not
     // hide the loading, it showed it (fix plan, the fact behind all of stage 2). The meter
@@ -1644,13 +1659,31 @@ export class Game {
     // the behaviour this replaced, for the one launch in a thousand that needs it.
     this.soloWarmSeconds += Math.max(0, dt);
     const warmed =
-      (this.launchQueue.complete && sceneryIn(this.soloScenery)) ||
+      (this.launchQueue.complete && sceneryIn(this.soloScenery) && this.soloNavBaked) ||
       this.soloWarmSeconds >= WARM_CAP_SECONDS;
     if (this.soloMap === null || !warmed) return;
     // A few textures a frame, so the pictures keep moving while they go up.
     this.soloUploads ??= texturesOf(this.soloMap.root);
     gpuWarmup.upload(this.soloUploads, SOLO_UPLOAD_BUDGET_MS);
     if (this.soloUploads.length === 0 || this.soloWarmSeconds >= WARM_CAP_SECONDS) this.stageSoloMatch();
+  }
+
+  /**
+   * One frame's worth of the navmesh bake, with the pictures up.
+   *
+   * It is the same work the world's constructor used to do in one call; what changes is where
+   * it lands. The cache is the page's, so a map the menu already baked costs nothing here, and
+   * a bake this starts is the one the match will be handed rather than a dress rehearsal.
+   *
+   * The cap on the warm is the escape: if a bake somehow never finished, the launch goes ahead
+   * without it and `MatchWorld` drains whatever is left, which is exactly today's behaviour.
+   */
+  private pumpSoloNav(budgetMs: number): void {
+    const map = this.soloMap;
+    if (map === null || this.soloNavBaked) return;
+    const started = performance.now();
+    this.soloNavBaked = navCache.pump(map.def, map.collision, this.movementConfig, budgetMs);
+    this.stats.noteBackgroundBuildMs(performance.now() - started);
   }
 
   /**
@@ -1664,6 +1697,7 @@ export class Game {
     this.soloModels = null;
     this.soloScenery = null;
     this.soloUploads = null;
+    this.soloNavBaked = false;
     // Set before the transition: entering the match is what reads it.
     this.soloStaged = true;
     this.audio.holdAnnouncer();
@@ -1692,7 +1726,12 @@ export class Game {
   private dressSoloMap(mapId: string): void {
     const map = this.buildQueue.take(mapId);
     this.soloMap = map;
-    if (map === null || (map.def.models?.length ?? 0) === 0) return;
+    if (map === null) return;
+    // What the navmesh bake is about to read, and what `MatchWorld` sets again when the world
+    // is built: the bake's clearance test is the collision world's own, so it has to have been
+    // asked the question the movement config asks it, skin and slope limit both.
+    map.collision.configure(this.movementConfig.maxSlopeDeg, this.movementConfig.collisionSkin);
+    if ((map.def.models?.length ?? 0) === 0) return;
     const gate = new LoadGate();
     const models = new MapModels();
     this.soloScenery = gate;
@@ -1751,6 +1790,10 @@ export class Game {
     this.soloLaunchMapId = null;
     this.soloStaged = false;
     this.soloUploads = null;
+    this.soloNavBaked = false;
+    // The map this was baking against is disposed three lines down, and nobody is waiting for
+    // the grid. The next launch starts the bake again, behind pictures of its own.
+    navCache.abandonPending();
     this.audio.releaseAnnouncer(false);
     this.buildQueue.cancel();
     this.launchQueue.cancel();

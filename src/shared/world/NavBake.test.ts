@@ -5,7 +5,7 @@ import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
 import { ColliderSet } from './ColliderSet';
 import { CollisionWorld } from './CollisionWorld';
 import { loadMapCollision } from './MapLoader';
-import { bakeNavmesh, samplePatrolCells } from './NavBake';
+import { bakeNavmesh, bakeNavmeshChunked, samplePatrolCells, type NavBakeSlice } from './NavBake';
 import type { NavGrid } from './NavGrid';
 import { DEPOT_MAP } from './maps/depot';
 import { GREYBOX_MAP } from './maps/greybox';
@@ -261,5 +261,127 @@ describe('stepping off a ledge', () => {
     const drops = dropsOff(platform(true));
     expect(drops.east).toBe(0);
     expect(drops.west).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * The same bake, handed back a slice at a time (2026-12-20).
+ *
+ * `bakeNavmesh` is a drain over this, so everything above already proves the sliced walk
+ * produces the right graph -- those fingerprints run through it. What is left to pin is the
+ * slicing itself: that it really does suspend, that it suspends often enough to be worth
+ * having, and that stopping it early stops it.
+ */
+describe('baking the navmesh a slice at a time', () => {
+  /** Drive it to the end, collecting every suspension. */
+  function drain(def: MapDef): { slices: NavBakeSlice[]; nav: NavGrid } {
+    const collision = loadMapCollision(def);
+    const steps = bakeNavmeshChunked(
+      collision.collision,
+      def.navBounds,
+      navBakeOptionsFor(def, DEFAULT_MOVEMENT_CONFIG),
+    );
+    const slices: NavBakeSlice[] = [];
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return { slices, nav: step.value };
+      slices.push(step.value);
+    }
+  }
+
+  it('bakes the same graph the one-call form bakes, to the last bit', () => {
+    const { nav } = drain(DEPOT_MAP);
+    const whole = bake(DEPOT_MAP);
+
+    expect(fingerprint(nav)).toEqual(fingerprint(whole));
+    expect(nav.stats.walkable).toBe(whole.stats.walkable);
+    expect(nav.stats.links).toBe(whole.stats.links);
+    expect(nav.stats.pruned).toBe(whole.stats.pruned);
+    expect(nav.stats.stacked).toBe(whole.stats.stacked);
+    expect(nav.stats.climbLinks).toBe(whole.stats.climbLinks);
+  });
+
+  it('suspends many times on a real map, which is the whole point of it', () => {
+    const { slices } = drain(DEPOT_MAP);
+
+    // 53,760 cells over 128x140 columns: the column walk alone owes 70 suspensions.
+    expect(slices.length).toBeGreaterThan(70);
+  });
+
+  it('walks the phases in order and never doubles back inside one', () => {
+    const { slices } = drain(DEPOT_MAP);
+    const phases = slices.map((s) => s.phase).filter((p, i, all) => p !== all[i - 1]);
+
+    // Depot prunes, so it relinks. Every map does the first two.
+    expect(phases).toEqual(['columns', 'links', 'relink']);
+    for (let i = 1; i < slices.length; i++) {
+      const prev = slices[i - 1];
+      const here = slices[i];
+      if (prev === undefined || here === undefined || prev.phase !== here.phase) continue;
+      expect(here.done).toBeGreaterThan(prev.done);
+      expect(here.done).toBeLessThanOrEqual(here.total);
+    }
+  });
+
+  it('never walks more than one slice of work between two suspensions', () => {
+    const { slices } = drain(DEPOT_MAP);
+    // The sizes `NavBake` declares. A slice that grew past them would be a frame that grew
+    // past its budget, which is the fault this whole thing exists to stop.
+    const cap: Record<string, number> = { columns: 256, links: 2048, relink: 2048 };
+    for (let i = 0; i < slices.length; i++) {
+      const here = slices[i];
+      if (here === undefined) continue;
+      const prev = slices[i - 1];
+      const from = prev !== undefined && prev.phase === here.phase ? prev.done : 0;
+      expect(here.done - from).toBeLessThanOrEqual(cap[here.phase] ?? 0);
+    }
+  });
+
+  it('ends each phase on the last thing it had to walk, so nothing is skipped', () => {
+    const { slices, nav } = drain(DEPOT_MAP);
+    const last = (phase: string): NavBakeSlice | undefined =>
+      [...slices].reverse().find((s) => s.phase === phase);
+
+    expect(last('columns')?.done).toBe(nav.columnCount);
+    expect(last('links')?.done).toBe(nav.cellCount);
+    expect(last('relink')?.done).toBe(nav.cellCount);
+  });
+
+  it('stops when it is told to, and hands back nothing', () => {
+    const collision = loadMapCollision(GREYBOX_MAP);
+    const steps = bakeNavmeshChunked(
+      collision.collision,
+      GREYBOX_MAP.navBounds,
+      navBakeOptionsFor(GREYBOX_MAP, DEFAULT_MOVEMENT_CONFIG),
+    );
+    steps.next();
+    const stopped = steps.return(undefined as unknown as NavGrid);
+
+    expect(stopped.done).toBe(true);
+    expect(steps.next().done).toBe(true);
+  });
+
+  it('counts `bakeMs` as the work it did, not as the wall it was suspended across', () => {
+    // The clock installed at the top of this file ticks a millisecond per read, so a thousand
+    // added between two resumptions is a thousand milliseconds of a caller doing something
+    // else -- rendering a frame, in the game. A bake that reported wall time would come back
+    // with tens of thousands of them; this one owes only what it spent inside itself.
+    const collision = loadMapCollision(GREYBOX_MAP);
+    const steps = bakeNavmeshChunked(
+      collision.collision,
+      GREYBOX_MAP.navBounds,
+      navBakeOptionsFor(GREYBOX_MAP, DEFAULT_MOVEMENT_CONFIG),
+    );
+    let suspensions = 0;
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) {
+        expect(suspensions).toBeGreaterThan(50);
+        expect(step.value.stats.bakeMs).toBeLessThan(suspensions * 1000);
+        return;
+      }
+      suspensions++;
+      fakeNow += 1000;
+    }
   });
 });

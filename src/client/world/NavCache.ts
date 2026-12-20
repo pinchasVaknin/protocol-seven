@@ -42,7 +42,12 @@ import { navBakeOptionsFor } from '../../shared/ai/BotDirector';
 import { logger } from '../../shared/core/Log';
 import type { MovementConfig } from '../../shared/player/MovementConfig';
 import type { CollisionWorld } from '../../shared/world/CollisionWorld';
-import { bakeNavmesh, type NavBakeOptions, type NavGrid } from '../../shared/world/Navmesh';
+import {
+  bakeNavmeshChunked,
+  type NavBakeOptions,
+  type NavBakeSlice,
+  type NavGrid,
+} from '../../shared/world/Navmesh';
 import type { MapDef } from '../../shared/world/maps/types';
 //#endregion
 
@@ -66,6 +71,8 @@ export interface NavCacheReport {
   readonly hits: number;
   /** Grids handed to it that something else had already baked. */
   readonly adopted: number;
+  /** Bakes started and not finished -- one sliced bake being fed a budget a frame. */
+  readonly pending: number;
   readonly bytes: number;
 }
 //#endregion
@@ -88,6 +95,14 @@ export class NavCache {
    * be a bot walking through a wall that the tuning panel had just made solid.
    */
   private readonly byKey = new Map<string, NavCacheEntry>();
+
+  /**
+   * Bakes started and not yet finished, by the same key.
+   *
+   * A suspended bake holds its own half-filled grid, which is the whole of its state: resuming
+   * it is calling `next` again, and a caller that walks away leaves nothing behind but memory.
+   */
+  private readonly pending = new Map<string, Generator<NavBakeSlice, NavGrid>>();
 
   private bakes = 0;
   private hits = 0;
@@ -119,17 +134,46 @@ export class NavCache {
       this.hits++;
       return held.grid;
     }
-    const startedMs = performance.now();
-    const grid = bakeNavmesh(world, def.navBounds, navBakeOptionsFor(def, movement));
-    const bakeMs = performance.now() - startedMs;
-    this.bakes++;
-    this.store(key, def.id, grid, bakeMs);
-    log.info(
-      `${def.name}: navmesh baked in ${bakeMs.toFixed(0)} ms ` +
-        `(${String(grid.stats.walkable)} walkable of ${String(grid.stats.cells)} cells). ` +
-        `Kept for the rest of the page.`,
-    );
-    return grid;
+    const steps = this.stepsFor(key, def, world, movement);
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return this.finish(key, def, step.value);
+    }
+  }
+
+  /**
+   * Bake this map's navmesh a slice at a time, for about `budgetMs`. True once it is held.
+   *
+   * For the loading pictures. Crownstone's bake is 162 ms, so a caller that wants it done
+   * without a frame anybody can see has to come back for it over several frames -- and the
+   * first thing this does on a later call is pick up the bake where it left off, not start one.
+   * One slice always runs, however small the budget, so a caller cannot starve it by accident.
+   */
+  pump(def: MapDef, world: CollisionWorld, movement: MovementConfig, budgetMs: number): boolean {
+    const key = keyOf(def, movement);
+    if (this.byKey.has(key)) return true;
+    const steps = this.stepsFor(key, def, world, movement);
+    const until = performance.now() + Math.max(0, budgetMs);
+    do {
+      const step = steps.next();
+      if (step.done === true) {
+        this.finish(key, def, step.value);
+        return true;
+      }
+    } while (performance.now() < until);
+    return false;
+  }
+
+  /**
+   * Drop every bake that is in flight, finished or not.
+   *
+   * For a launch the player walked out of: the half-filled grid is a megabyte and a half of
+   * typed arrays over a collision world that is about to be disposed, and nobody is waiting
+   * for it. The next ask starts the bake again, which costs nothing anyone is watching.
+   */
+  abandonPending(): void {
+    for (const steps of this.pending.values()) steps.return(undefined as unknown as NavGrid);
+    this.pending.clear();
   }
 
   /**
@@ -157,12 +201,14 @@ export class NavCache {
       bakes: this.bakes,
       hits: this.hits,
       adopted: this.adopted,
+      pending: this.pending.size,
       bytes: entries.reduce((sum, e) => sum + e.bytes, 0),
     };
   }
 
   /** Drop everything, counters included. For tests, and for a console that wants a clean read. */
   clear(): void {
+    this.abandonPending();
     this.byKey.clear();
     this.bakes = 0;
     this.hits = 0;
@@ -172,6 +218,35 @@ export class NavCache {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  /** The bake for this key: the one already in flight, or a new one. */
+  private stepsFor(
+    key: string,
+    def: MapDef,
+    world: CollisionWorld,
+    movement: MovementConfig,
+  ): Generator<NavBakeSlice, NavGrid> {
+    const held = this.pending.get(key);
+    if (held !== undefined) return held;
+    const steps = bakeNavmeshChunked(world, def.navBounds, navBakeOptionsFor(def, movement));
+    this.pending.set(key, steps);
+    return steps;
+  }
+
+  /** Keep what a bake produced, whether it ran in one call or over thirty frames. */
+  private finish(key: string, def: MapDef, grid: NavGrid): NavGrid {
+    this.pending.delete(key);
+    this.bakes++;
+    // `stats.bakeMs` is the bake's own accounting of the work it did, which for a sliced bake
+    // is the only honest number: wall time would be however long the caller took to ask.
+    this.store(key, def.id, grid, grid.stats.bakeMs);
+    log.info(
+      `${def.name}: navmesh baked in ${grid.stats.bakeMs.toFixed(0)} ms ` +
+        `(${String(grid.stats.walkable)} walkable of ${String(grid.stats.cells)} cells). ` +
+        `Kept for the rest of the page.`,
+    );
+    return grid;
+  }
+
   private store(key: string, mapId: string, grid: NavGrid, bakeMs: number): void {
     this.byKey.set(key, { mapId, grid, bakeMs, bytes: gridBytes(grid) });
   }

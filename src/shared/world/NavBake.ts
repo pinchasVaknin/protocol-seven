@@ -34,6 +34,22 @@ import {
 import type { Box, Vec3Lit } from './maps/types';
 //#endregion
 
+// =========================================== TYPES ============================================ \\
+//#region Types
+/**
+ * One suspension of a sliced bake, for a caller showing progress.
+ *
+ * `done` and `total` are counted in whatever that phase walks -- columns for `columns`, cells
+ * for `links` and `relink` -- so they are comparable only inside a phase. A caller that wants a
+ * bar should treat the phases as the stages they are.
+ */
+export interface NavBakeSlice {
+  readonly phase: 'columns' | 'links' | 'relink';
+  readonly done: number;
+  readonly total: number;
+}
+//#endregion
+
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
 /**
@@ -66,6 +82,22 @@ const NAV_SUPPORT = 0.25;
  */
 const NAV_SUPPORT_RADIUS = 0.05;
 
+/**
+ * Columns walked between two suspensions of a sliced bake.
+ *
+ * Measured on Crownstone (2026-12-20), the largest map: 57,600 columns in 186 ms, so 3.2 us a
+ * column and this is about 0.8 ms of work. A budget is checked *after* a slice, so the worst
+ * frame a caller can see is its budget plus one slice -- which is why this is small enough to
+ * disappear into a 20 ms launch budget rather than sized to fill one.
+ */
+const NAV_COLUMNS_PER_SLICE = 256;
+
+/**
+ * Cells walked between two suspensions of the linking pass. The same arithmetic, cheaper per
+ * cell: 0.27 us, because only a walkable cell has any neighbours to look at.
+ */
+const NAV_LINK_CELLS_PER_SLICE = 2048;
+
 /** Colliders considered in one vertical column. Well past anything a map stacks. */
 const MAX_COLUMN = 96;
 
@@ -86,8 +118,39 @@ const surfaceNy = new Float64Array(NAV_MAX_LAYERS);
 
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
 //#region Exported Functions
+/**
+ * The whole bake, in one call. What the server and every test use.
+ *
+ * A drain over the sliced form rather than a second implementation: two copies of the column
+ * walk would be two places for a map's graph to diverge, and the fingerprints below pin the
+ * result of *this* function against two shipped maps bit for bit.
+ */
 export function bakeNavmesh(world: CollisionWorld, bounds: Box, opts: NavBakeOptions): NavGrid {
-  const t0 = nowMs();
+  const steps = bakeNavmeshChunked(world, bounds, opts);
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+  }
+}
+
+/**
+ * The same bake, handed back a slice at a time.
+ *
+ * Crownstone's bake is 162 ms (2026-12-20) and it used to land whole on the frame that cuts
+ * from the loading pictures into the match. The work splits the way the AO bake did: flat loops,
+ * each of which takes a cursor and nothing else. Where the time goes, on Crownstone: the column
+ * walk 72 %, the two linking passes 24 %, and the prune and the two counting passes the
+ * remaining 3 % -- which is why those three run whole and only the first two are sliced.
+ */
+export function* bakeNavmeshChunked(
+  world: CollisionWorld,
+  bounds: Box,
+  opts: NavBakeOptions,
+): Generator<NavBakeSlice, NavGrid> {
+  // The work, not the wall: a sliced bake sits suspended between frames, and `bakeMs` is meant
+  // to say what the bake cost, not how long the caller took to ask for all of it.
+  let worked = 0;
+  let resumedAt = nowMs();
   const layers = Math.max(1, Math.min(NAV_MAX_LAYERS, Math.floor(opts.layers)));
   const cs = opts.cellSize;
   const originX = Math.floor(bounds.min.x / cs) * cs;
@@ -106,8 +169,18 @@ export function bakeNavmesh(world: CollisionWorld, bounds: Box, opts: NavBakeOpt
   };
   const grid = new NavGrid(cs, originX, originZ, dimX, dimZ, layers, stats);
 
-  markStandableColumns(world, grid, bounds, opts);
-  linkGrid(grid, opts, world);
+  const columns = grid.columnCount;
+  const cells = grid.cellCount;
+  for (const done of markStandableColumns(world, grid, bounds, opts)) {
+    worked += nowMs() - resumedAt;
+    yield { phase: 'columns', done, total: columns };
+    resumedAt = nowMs();
+  }
+  for (const done of linkGrid(grid, opts, world)) {
+    worked += nowMs() - resumedAt;
+    yield { phase: 'links', done, total: cells };
+    resumedAt = nowMs();
+  }
 
   stats.pruned = pruneUnreachable(grid, opts.seeds);
   if (stats.pruned > 0) {
@@ -116,12 +189,16 @@ export function bakeNavmesh(world: CollisionWorld, bounds: Box, opts: NavBakeOpt
     grid.links.fill(0);
     grid.climb.fill(0);
     grid.linkLayer.fill(0);
-    linkGrid(grid, opts, world);
+    for (const done of linkGrid(grid, opts, world)) {
+      worked += nowMs() - resumedAt;
+      yield { phase: 'relink', done, total: cells };
+      resumedAt = nowMs();
+    }
   }
 
   recordLinkCounts(grid);
   recordStackedColumns(grid);
-  stats.bakeMs = nowMs() - t0;
+  stats.bakeMs = worked + (nowMs() - resumedAt);
   return grid;
 }
 
@@ -167,39 +244,44 @@ export function samplePatrolCells(grid: NavGrid, spacingMetres: number): Int32Ar
  * index *is* `iz * dimX + ix`: the same cells, visited in the same order, one level of
  * nesting shallower.
  */
-function markStandableColumns(
+function* markStandableColumns(
   world: CollisionWorld,
   grid: NavGrid,
   bounds: Box,
   opts: NavBakeOptions,
-): void {
+): Generator<number, void> {
   const stats = grid.stats;
   const topY = bounds.max.y + 1;
   const columnDepth = bounds.max.y - bounds.min.y + 2;
 
-  for (let column = 0; column < grid.columnCount; column++) {
-    const ix = column % grid.dimX;
-    const iz = (column - ix) / grid.dimX;
-    const x = grid.centerX(ix);
-    const z = grid.centerZ(iz);
-    const intervals = collectColumn(world, x, z, topY, columnDepth);
-    const found = standableSurfaces(intervals, bounds.min.y, opts, grid.layers);
+  let column = 0;
+  while (column < grid.columnCount) {
+    const end = Math.min(grid.columnCount, column + NAV_COLUMNS_PER_SLICE);
+    for (; column < end; column++) {
+      const ix = column % grid.dimX;
+      const iz = (column - ix) / grid.dimX;
+      const x = grid.centerX(ix);
+      const z = grid.centerZ(iz);
+      const intervals = collectColumn(world, x, z, topY, columnDepth);
+      const found = standableSurfaces(intervals, bounds.min.y, opts, grid.layers);
 
-    let layer = 0;
-    for (let k = 0; k < found && layer < grid.layers; k++) {
-      const y = surfaceY[k] ?? 0;
-      // The authority on whether a bot fits here is the collision world itself, asked about
-      // the cell rather than about its centre alone -- see NAV_FIT_POINTS for why.
-      const at = fitPointIn(world, x, y, z, grid.cellSize, opts);
-      if (at < 0) continue;
-      const node = layer * grid.columnCount + column;
-      grid.fitAt[node] = at;
-      grid.walkable[node] = 1;
-      grid.height[node] = y;
-      grid.normalY[node] = surfaceNy[k] ?? 1;
-      layer++;
-      stats.walkable++;
+      let layer = 0;
+      for (let k = 0; k < found && layer < grid.layers; k++) {
+        const y = surfaceY[k] ?? 0;
+        // The authority on whether a bot fits here is the collision world itself, asked about
+        // the cell rather than about its centre alone -- see NAV_FIT_POINTS for why.
+        const at = fitPointIn(world, x, y, z, grid.cellSize, opts);
+        if (at < 0) continue;
+        const node = layer * grid.columnCount + column;
+        grid.fitAt[node] = at;
+        grid.walkable[node] = 1;
+        grid.height[node] = y;
+        grid.normalY[node] = surfaceNy[k] ?? 1;
+        layer++;
+        stats.walkable++;
+      }
     }
+    yield column;
   }
 }
 
@@ -397,13 +479,22 @@ function standableSurfaces(
  * One loop over the nodes rather than three over layer, `iz` and `ix`, because a node index
  * *is* `layer * columnCount + iz * dimX + ix`: the same nodes in the same order.
  */
-function linkGrid(grid: NavGrid, opts: NavBakeOptions, world: CollisionWorld): void {
+function* linkGrid(
+  grid: NavGrid,
+  opts: NavBakeOptions,
+  world: CollisionWorld,
+): Generator<number, void> {
   const n = grid.cellCount;
-  for (let node = 0; node < n; node++) {
-    if (grid.walkable[node] !== 1) continue;
-    const h = grid.height[node] ?? 0;
-    linkStraightNeighbours(grid, opts, world, node, h);
-    linkDiagonalNeighbours(grid, opts, world, node, h);
+  let node = 0;
+  while (node < n) {
+    const end = Math.min(n, node + NAV_LINK_CELLS_PER_SLICE);
+    for (; node < end; node++) {
+      if (grid.walkable[node] !== 1) continue;
+      const h = grid.height[node] ?? 0;
+      linkStraightNeighbours(grid, opts, world, node, h);
+      linkDiagonalNeighbours(grid, opts, world, node, h);
+    }
+    yield node;
   }
 }
 

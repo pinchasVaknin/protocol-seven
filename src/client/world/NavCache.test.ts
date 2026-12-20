@@ -51,6 +51,25 @@ const TINY: MapDef = {
 
 const OTHER: MapDef = { ...TINY, id: 'mp_navcache_other', name: 'OTHER' };
 
+/**
+ * Forty metres of floor rather than three: a bake with enough columns in it to need many
+ * slices, for the tests that are about the slicing rather than about the cache.
+ */
+const WIDE: MapDef = {
+    ...TINY,
+    id: 'mp_navcache_wide',
+    name: 'WIDE',
+    brushes: [
+        {
+            position: { x: 0, y: -0.25, z: 0 },
+            size: { x: 40, y: 0.5, z: 40 },
+            rotationY: 0,
+            material: 'concrete' as MaterialKey,
+        },
+    ],
+    navBounds: { min: { x: -20, y: -1, z: -20 }, max: { x: 20, y: 3, z: 20 } },
+} as unknown as MapDef;
+
 function worldFor(def: MapDef): ReturnType<typeof loadMapCollision>['collision'] {
     return loadMapCollision(def).collision;
 }
@@ -230,4 +249,108 @@ describe('NavCache: what the key has to notice', () => {
             ].sort(),
         );
     });
+});
+
+/**
+ * The bake fed a budget a frame (2026-12-20).
+ *
+ * Part two of the same fix. Part one stopped the second match on a map paying for a bake; this
+ * is what stops the *first* one paying for it in one 162 ms lump. The cache owns the suspended
+ * bake because it owns the key: a caller pumping frame after frame must be continuing the same
+ * bake, not starting a fresh one each time, and the key is the only thing that can tell.
+ */
+describe('NavCache: the bake spread over frames', () => {
+  let cache: NavCache;
+  beforeEach(() => {
+    cache = new NavCache();
+  });
+
+  it('finishes in one call when the budget is generous, and holds the grid', () => {
+    expect(cache.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 10_000)).toBe(true);
+    expect(cache.lookup(TINY, DEFAULT_MOVEMENT_CONFIG)).not.toBe(null);
+    expect(cache.report()).toMatchObject({ bakes: 1, pending: 0 });
+  });
+
+  it('takes several calls on no budget at all, and always moves at least one slice', () => {
+    // A caller cannot starve it by handing it nothing: a zero budget still runs one slice, so
+    // the bake advances on every frame it is asked about rather than on none of them.
+    let calls = 0;
+    while (!cache.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 0)) {
+      calls++;
+      expect(calls).toBeLessThan(1000);
+      // Not held until it is finished: a half-baked graph is not an answer.
+      expect(cache.lookup(TINY, DEFAULT_MOVEMENT_CONFIG)).toBe(null);
+      expect(cache.report().pending).toBe(1);
+    }
+    expect(calls).toBeGreaterThan(0);
+    expect(cache.report()).toMatchObject({ bakes: 1, pending: 0 });
+  });
+
+  it('continues the same bake rather than starting one per call', () => {
+    // Forty metres of floor, so three slices are nowhere near the end of it.
+    expect(cache.pump(WIDE, worldFor(WIDE), DEFAULT_MOVEMENT_CONFIG, 0)).toBe(false);
+    expect(cache.pump(WIDE, worldFor(WIDE), DEFAULT_MOVEMENT_CONFIG, 0)).toBe(false);
+    expect(cache.pump(WIDE, worldFor(WIDE), DEFAULT_MOVEMENT_CONFIG, 0)).toBe(false);
+
+    // One bake in flight over three calls, and the counter has not moved: a cache that keyed
+    // the pending bake wrongly would show three, or would never finish.
+    expect(cache.report().pending).toBe(1);
+    expect(cache.report().bakes).toBe(0);
+  });
+
+  it('gets further on a real budget than on none, which is what a budget is for', () => {
+    const slow = new NavCache();
+    let slowCalls = 0;
+    while (!slow.pump(WIDE, worldFor(WIDE), DEFAULT_MOVEMENT_CONFIG, 0)) slowCalls++;
+
+    const fast = new NavCache();
+    let fastCalls = 0;
+    while (!fast.pump(WIDE, worldFor(WIDE), DEFAULT_MOVEMENT_CONFIG, 20)) fastCalls++;
+
+    expect(slowCalls).toBeGreaterThan(20);
+    expect(fastCalls).toBeLessThan(slowCalls);
+  });
+
+  it('is a no-op once the map is held, whatever the budget', () => {
+    cache.take(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG);
+    expect(cache.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 0)).toBe(true);
+    expect(cache.report()).toMatchObject({ bakes: 1, pending: 0 });
+  });
+
+  it('lets `take` finish a bake that is already in flight, instead of baking a second one', () => {
+    // This is the launch the player cut short: the pictures were still up when the world went
+    // to build, and the grid half of it exists already.
+    cache.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 0);
+    expect(cache.report().pending).toBe(1);
+
+    const grid = cache.take(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG);
+
+    expect(grid.stats.walkable).toBeGreaterThan(0);
+    expect(cache.report()).toMatchObject({ bakes: 1, hits: 0, pending: 0 });
+    expect(cache.lookup(TINY, DEFAULT_MOVEMENT_CONFIG)).toBe(grid);
+  });
+
+  it('drops a bake in flight when the launch it belonged to is abandoned', () => {
+    cache.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 0);
+    cache.abandonPending();
+
+    expect(cache.report()).toMatchObject({ bakes: 0, pending: 0 });
+    expect(cache.lookup(TINY, DEFAULT_MOVEMENT_CONFIG)).toBe(null);
+    // And the next ask starts over and still gets a whole graph.
+    expect(cache.take(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG).stats.walkable).toBeGreaterThan(0);
+  });
+
+  it('bakes the same graph whether it ran in one call or over many', () => {
+    const whole = cache.take(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG);
+    const sliced = new NavCache();
+    while (!sliced.pump(TINY, worldFor(TINY), DEFAULT_MOVEMENT_CONFIG, 0)) {
+      /* a slice a call */
+    }
+    const grid = sliced.lookup(TINY, DEFAULT_MOVEMENT_CONFIG);
+
+    expect(grid?.stats.walkable).toBe(whole.stats.walkable);
+    expect(grid?.stats.links).toBe(whole.stats.links);
+    expect([...(grid?.height ?? [])]).toEqual([...whole.height]);
+    expect([...(grid?.links ?? [])]).toEqual([...whole.links]);
+  });
 });

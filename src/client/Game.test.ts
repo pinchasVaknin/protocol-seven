@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EV } from '../shared/core/Events';
 import { ALL_WEAPONS } from '../shared/weapons/WeaponDefs';
+import { DEFAULT_MOVEMENT_CONFIG } from '../shared/player/MovementConfig';
 import { makeSnapshot } from '../shared/player/PlayerState';
 import { BYE_IDLE } from '../shared/net/Protocol';
 import { WARMUP_MATCH_ID } from '../shared/net/Skirmish';
@@ -88,6 +89,11 @@ let spectated: unknown = null;
 /** What `streaks.activeChopperFor` answers: a live Chopper Gunner, or null. */
 let chopper: unknown = null;
 let buildQueue: BuildQueueDouble;
+/**
+ * The launch's navmesh bake (2026-12-20). Finished on the first ask by default; a test that
+ * cares about the wait holds `baked` false for as many frames as it likes.
+ */
+let nav: { baked: boolean; budgets: number[]; abandoned: number; configured: number[][] };
 /** The launch's byte warming. Finished by default; a test that cares holds it open. */
 let launchQueue: { total: number; finished: number; started: string[][]; cancelled: number };
 /** The reading of a map's model files. `settle` finishes it; set `places` to have any. */
@@ -361,6 +367,28 @@ vi.mock('./world/MapBuildQueue', async (importOriginal) => ({
     },
 }));
 
+/**
+ * The page's navmesh cache, counted rather than run.
+ *
+ * The thing under test here is *when* the launch asks for the bake and what it does while the
+ * bake is unfinished; the bake itself is pinned in `NavBake.test.ts` and `NavCache.test.ts`,
+ * and a real one over this file's fake map def would be a bake of nothing.
+ */
+vi.mock('./world/NavCache', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    navCache: {
+        pump: (_def: unknown, _world: unknown, _movement: unknown, budgetMs: number): boolean => {
+            nav.budgets.push(budgetMs);
+            return nav.baked;
+        },
+        abandonPending: (): void => void nav.abandoned++,
+        lookup: (): null => null,
+        remember: (): void => undefined,
+        report: (): unknown => ({ entries: [], bakes: 0, hits: 0, adopted: 0, pending: 0, bytes: 0 }),
+        clear: (): void => undefined,
+    },
+}));
+
 vi.mock('./net/Handshake', async (importOriginal) => {
     const original = await importOriginal<typeof import('./net/Handshake')>();
     return {
@@ -596,7 +624,15 @@ function installEnvironment(): void {
             if (buildQueue.ready !== mapId) return null;
             buildQueue.ready = null;
             const models = Array.from({ length: scenery.places }, (_, i) => ({ url: `/m/${i}.glb` }));
-            return { def: { id: mapId, models }, dispose: (): void => undefined };
+            return {
+                def: { id: mapId, models },
+                // The navmesh bake reads this, and the launch configures it first -- the same
+                // call `MatchWorld` makes, because the bake's clearance test is this object's.
+                collision: {
+                    configure: (slope: number, skin: number): void => void nav.configured.push([slope, skin]),
+                },
+                dispose: (): void => undefined,
+            };
         },
         pump: (budget?: number): number => {
             buildQueue.pumped.push(budget ?? 0);
@@ -604,6 +640,8 @@ function installEnvironment(): void {
         },
         cancelled: 0,
     };
+
+    nav = { baked: true, budgets: [], abandoned: 0, configured: [] };
 
     const storage = new Map<string, string>();
     const store = {
@@ -1868,6 +1906,75 @@ describe('Game: Play Solo waits for its map instead of freezing on it', () => {
 
         expect(worlds[0]?.deps['prebuiltModels']).not.toBeNull();
         expect(scenery.reads).toBe(1);
+    });
+
+    /**
+     * The navmesh, baked behind the pictures (2026-12-20).
+     *
+     * `BotDirector` bakes its own inside the world's constructor when nobody hands it one,
+     * which on Crownstone was 162 ms on the frame that cuts from the pictures into the match.
+     * The bake is the same work wherever it runs; these pin that it runs here, where there is
+     * something on screen, and that the launch waits for it the way it waits for the files.
+     */
+    it('bakes the navmesh from the frame the map is dressed, and not before', () => {
+        const r = launched();
+        r.frame();
+        // Nothing to bake against yet: the map is still in the queue.
+        expect(nav.budgets).toEqual([]);
+
+        buildQueue.ready = 'mp_foundry';
+        r.frame(16);
+
+        expect(nav.budgets).toHaveLength(1);
+        // And the collision world it bakes against was configured from the movement config
+        // first, because the slope limit and the skin are what the bake's clearance test asks.
+        expect(nav.configured).toEqual([
+            [DEFAULT_MOVEMENT_CONFIG.maxSlopeDeg, DEFAULT_MOVEMENT_CONFIG.collisionSkin],
+        ]);
+    });
+
+    it('holds the pictures up until the bake is done, however long it takes', () => {
+        const r = launched();
+        nav.baked = false;
+        buildQueue.ready = 'mp_foundry';
+        seeTheMinimum(r);
+
+        // Built, files in, pictures seen -- and still in the menu, because the graph the bots
+        // read is not there yet. This is the 162 ms, now on a frame nobody is waiting on.
+        expect(r.game.currentState).toBe('MENU');
+        expect(nav.budgets.length).toBeGreaterThan(2);
+
+        nav.baked = true;
+        r.frame(PICTURE_SECONDS * 1000 + 1);
+
+        expect(r.game.currentState).toBe('MATCH');
+    });
+
+    it('leaves the bake what the build did not spend, so the two cannot add up', () => {
+        const r = launched();
+        buildQueue.pump = (budget?: number): number => {
+            buildQueue.pumped.push(budget ?? 0);
+            // The frame the map lands on: the build spent most of the budget getting there.
+            return 18;
+        };
+        buildQueue.ready = 'mp_foundry';
+        r.frame(16);
+
+        expect(nav.budgets).toEqual([2]);
+    });
+
+    it('drops a bake in flight when the launch is abandoned', () => {
+        const r = launched();
+        nav.baked = false;
+        buildQueue.ready = 'mp_foundry';
+        r.frame(16);
+        expect(nav.budgets).toHaveLength(1);
+
+        r.game.transitionTo('MATCH');
+        r.frame(16);
+
+        // The map it was baking against is disposed, so the half-filled grid goes with it.
+        expect(nav.abandoned).toBe(1);
     });
 
     it('throws away a map it dressed when the launch is abandoned', () => {

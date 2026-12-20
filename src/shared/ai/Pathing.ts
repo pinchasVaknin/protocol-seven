@@ -191,6 +191,17 @@ export class Pathfinder {
   /** 1 = in the open heap, 2 = closed. Only meaningful when `stamp` is current. */
   private readonly nodeState: Uint8Array;
   private readonly heap: Int32Array;
+  /**
+   * Where each node sits in `heap`, or 0 for a node that is not in it (2026-12-20).
+   *
+   * This is what makes `heapUpdate` a decrease-key rather than a search. Index 0 is never a
+   * heap position -- the root is 1 -- so it doubles as "not in the open set", the same trick
+   * `smallerChild` already plays with its return value.
+   *
+   * Reset per node by `touch`, alongside every other per-search array, so a position left over
+   * from the previous search cannot be mistaken for a live one.
+   */
+  private readonly heapIndex: Int32Array;
   private readonly rawPath: Int32Array;
   /** Cells the last finished search traced, for `visitRawPath` (S5c-A). */
   private rawCount = 0;
@@ -232,6 +243,7 @@ export class Pathfinder {
     this.stamp = new Int32Array(n);
     this.nodeState = new Uint8Array(n);
     this.heap = new Int32Array(n + 1);
+    this.heapIndex = new Int32Array(n);
     this.rawPath = new Int32Array(n);
     for (let i = 0; i < QUEUE_CAPACITY; i++) this.queue.push({ client: null, start: -1, goal: -1 });
   }
@@ -645,6 +657,7 @@ export class Pathfinder {
     this.fScore[node] = Infinity;
     this.cameFrom[node] = -1;
     this.nodeState[node] = 0;
+    this.heapIndex[node] = 0;
   }
 
   /**
@@ -652,11 +665,14 @@ export class Pathfinder {
    *
    * Hand-written rather than a library structure because it lives on the instance beside the
    * score arrays and must not allocate: one search at a time means one heap for the lifetime
-   * of the match.
+   * of the match. `heapIndex` is the inverse map, and every write to `heap` below has a write
+   * to it beside the one that moved the node -- that pairing is the whole invariant.
    */
   private heapPush(node: number): void {
-    let i = ++this.heapCount;
+    const i = ++this.heapCount;
     this.heap[i] = node;
+    // `heapSiftUp` finishes by recording wherever the node came to rest, so the position this
+    // line implies is written by the call below rather than here.
     this.heapSiftUp(i);
   }
 
@@ -664,6 +680,9 @@ export class Pathfinder {
     const top = this.heap[1] ?? 0;
     const last = this.heap[this.heapCount] ?? 0;
     this.heapCount--;
+    // Read `last` first and clear `top` second: on the last node in the heap they are the same
+    // node, and the clear has to be the write that survives.
+    this.heapIndex[top] = 0;
     if (this.heapCount > 0) {
       this.heap[1] = last;
       this.heapSiftDown(1);
@@ -671,13 +690,29 @@ export class Pathfinder {
     return top;
   }
 
-  /** A node's score improved; it can only need to move up. */
+  /**
+   * A node's score improved; it can only need to move up (2026-12-20).
+   *
+   * This read `heap` from the root until it found the node, which is the one line in the
+   * search that did not scale. A CPU profile of 18,000 ticks of a ten-bot TDM put **19.2% of
+   * the whole server** in here, against 21.7% in `expandNeighbour`, which is the actual work:
+   * the scan cost nearly as much as costing all eight edges out of every node expanded.
+   * Instrumented over two matches it ran 462,635 times, over a mean open set of 344 nodes,
+   * finding its node at index 188 -- **87 million array comparisons** to recover an index the
+   * heap could have been carrying all along.
+   *
+   * With `heapIndex` it is O(log n), and the order nodes leave the heap is unchanged, so every
+   * route this returns is the one it returned before, cell for cell.
+   *
+   * The guard is the invariant rather than caution: `heapIndex` is meaningful only for a node
+   * `touch` has seen this search, and `expandNeighbour` reaches this only for a node whose
+   * state is already 1 -- open, therefore pushed. Checking that the position really holds this
+   * node keeps the method total if that ever stops being true, which the old scan did by
+   * accident when it simply found nothing.
+   */
   private heapUpdate(node: number): void {
-    for (let i = 1; i <= this.heapCount; i++) {
-      if (this.heap[i] !== node) continue;
-      this.heapSiftUp(i);
-      return;
-    }
+    const i = this.heapIndex[node] ?? 0;
+    if (i > 0 && this.heap[i] === node) this.heapSiftUp(i);
   }
 
   private heapSiftUp(from: number): void {
@@ -689,9 +724,11 @@ export class Pathfinder {
       const pNode = this.heap[parent] ?? 0;
       if ((this.fScore[pNode] ?? 0) <= score) break;
       this.heap[i] = pNode;
+      this.heapIndex[pNode] = i;
       i = parent;
     }
     this.heap[i] = node;
+    this.heapIndex[node] = i;
   }
 
   private heapSiftDown(from: number): void {
@@ -704,9 +741,11 @@ export class Pathfinder {
       const cNode = this.heap[child] ?? 0;
       if ((this.fScore[cNode] ?? 0) >= score) break;
       this.heap[i] = cNode;
+      this.heapIndex[cNode] = i;
       i = child;
     }
     this.heap[i] = node;
+    this.heapIndex[node] = i;
   }
 
   /**

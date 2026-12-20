@@ -142,7 +142,13 @@ describe('MapBuildQueue.pump', () => {
   it('publishes the progress of the last chunk it finished', () => {
     const { queue } = makeQueue();
     queue.start('mp_foundry');
-    queue.pump(0.000_001);
+    // One chunk a pump at this budget: the collision load, then slice after slice of the first
+    // material. A step is earned when a material group finishes, so it takes a few (2026-12-20).
+    let guard = 0;
+    while ((queue.progress?.done ?? 0) === 0 && guard < 10_000) {
+      queue.pump(0.000_001);
+      guard++;
+    }
     const progress = queue.progress;
     expect(progress).not.toBe(null);
     expect(progress?.done).toBeGreaterThan(0);
@@ -154,7 +160,10 @@ describe('MapBuildQueue.pump', () => {
     const { queue } = makeQueue();
     queue.start('mp_foundry');
     queue.pump(0);
-    expect(queue.progress?.done).toBe(1);
+    // That one chunk is the collision load and the grouping, which report their work and earn
+    // no step: a zero budget still moves the build forward, which is the point of the check.
+    expect(queue.progress?.label).toBe('collision');
+    expect(queue.progress?.done).toBe(0);
   });
 
   it('finishes the build over enough frames and reaches the last chunk', () => {
@@ -163,7 +172,7 @@ describe('MapBuildQueue.pump', () => {
     const frames = pumpToEnd(queue);
     expect(frames).toBeGreaterThan(0);
     expect(completions.length).toBe(1);
-    expect(completions[0]?.report.chunks).toBe((completions[0]?.built.stats.chunks ?? 0) + 1);
+    expect(completions[0]?.report.chunks).toBeGreaterThan((completions[0]?.built.stats.chunks ?? 0) + 1);
   });
 
   it('clears the progress once the build is done', () => {
@@ -219,13 +228,15 @@ describe('MapBuildQueue completion', () => {
     expect(Math.round(report.worstChunkMs * 100) / 100).toBe(report.worstChunkMs);
   });
 
-  it('counts the chunks the build actually yielded, plus the one that returned', () => {
+  it('counts every chunk it ran, which is more than the steps the map planned', () => {
     const { queue, completions } = makeQueue();
     queue.start('mp_depot');
     pumpToEnd(queue);
     const report = completions[0]?.report;
-    // Every yield is one chunk, and the `next()` that returns the map is one more.
-    expect(report?.chunks).toBe((completions[0]?.built.stats.chunks ?? 0) + 1);
+    // Every yield is one chunk, and the `next()` that returns the map is one more. There are
+    // more of them than there are steps, because the AO bake suspends inside a material group
+    // as well as between groups -- which is the whole reason the worst chunk is now small.
+    expect(report?.chunks).toBeGreaterThan((completions[0]?.built.stats.chunks ?? 0) + 1);
   });
 
   it('holds the finished map until it is taken', () => {
@@ -316,8 +327,15 @@ describe('MapBuildQueue.cancel', () => {
   it('frees the GPU-side resources a half-built map had already made', () => {
     const { queue } = makeQueue();
     queue.start('mp_foundry');
-    queue.pump(5);
-    queue.pump(5);
+    // Pumped until a material group has actually become a mesh, rather than for a fixed couple
+    // of frames. A group's AO slices build nothing until the group finishes (2026-12-20), so a
+    // build cancelled inside the first one has nothing to free and would prove nothing here.
+    let guard = 0;
+    while ((queue.progress?.done ?? 0) === 0 && guard < 10_000) {
+      queue.pump(5);
+      guard++;
+    }
+    expect(queue.progress?.done).toBeGreaterThan(0);
     // The partial root is never exposed, so the disposals are counted on three's own prototype
     // for the length of the cancel: `return()` has to run the generator's `finally`, and simply
     // dropping the reference would free nothing on the GPU.

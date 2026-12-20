@@ -165,17 +165,28 @@ describe('loadMap', () => {
 });
 
 describe('buildMapChunked progress', () => {
-  it('counts the chunks up front, so the fraction never jumps backwards', () => {
+  it('counts the steps up front, so the fraction never jumps backwards', () => {
     for (const entry of MAPS) {
       const { map, progress } = drain(entry.def);
-      expect(progress.length).toBe(map.stats.chunks);
+      // There are more suspensions than steps since the bake began slicing (2026-12-20): a
+      // brush material is a run of slices that all report the step they are earning. So the
+      // count is no longer the invariant -- the fraction is. It rises, never falls, never
+      // passes its own denominator, and lands exactly on it.
+      expect(progress.length).toBeGreaterThan(map.stats.chunks);
       let previous = 0;
+      const reached = new Set<number>();
       for (const step of progress) {
         expect(step.total).toBe(map.stats.chunks);
-        expect(step.done).toBe(previous + 1);
+        expect(step.done).toBeGreaterThanOrEqual(previous);
+        expect(step.done).toBeLessThanOrEqual(step.total);
         previous = step.done;
+        reached.add(step.done);
       }
       expect(previous).toBe(map.stats.chunks);
+      // Every step is reported, none skipped: 0 for the collision chunk, then 1 to the last.
+      expect([...reached].sort((a, z) => a - z)).toEqual(
+        Array.from({ length: map.stats.chunks + 1 }, (_unused, i) => i),
+      );
     }
   });
 
@@ -191,14 +202,21 @@ describe('buildMapChunked progress', () => {
   });
 
   it('pins the label sequence of every map', () => {
-    const rows = MAPS.map((entry) => `${entry.id} :: ${drain(entry.def).progress.map((s) => s.label).join(' ')}`);
+    // Consecutive repeats collapsed: a brush material now suspends once per AO slice, and all
+    // of those carry that material's label. What is pinned is the order of the work, which is
+    // the thing slicing must not have changed.
+    const rows = MAPS.map((entry) => {
+      const labels = drain(entry.def).progress.map((s) => s.label);
+      const runs = labels.filter((label, i) => label !== labels[i - 1]);
+      return `${entry.id} :: ${runs.join(' ')}`;
+    });
     expect(rows).toMatchInlineSnapshot(`
       [
-        "mp_foundry :: brushes:concreteDark brushes:floor brushes:brick brushes:concrete brushes:grate brushes:rust brushes:hazard brushes:accent prop:container:0 prop:container:1 prop:container:2 prop:container:3 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:machine:0 prop:machine:1 prop:machine:2 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:girder:0 prop:girder:1 prop:girder:2 prop:barrier:0 prop:barrier:1 prop:ladle:0 prop:ladle:1 prop:ladle:2 prop:ladle:3 prop:lightBox:0 prop:lightBox:1 lights sky",
-        "mp_dunes :: brushes:sand brushes:plaster brushes:clayTile brushes:wood brushes:accent prop:sandbags:0 prop:sandbags:1 prop:sandbags:2 prop:palm:0 prop:palm:1 prop:palm:2 prop:palm:3 prop:palm:4 prop:stall:0 prop:stall:1 prop:stall:2 prop:stall:3 prop:stall:4 prop:crate:0 prop:crate:1 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:well:0 prop:well:1 prop:well:2 prop:well:3 prop:well:4 prop:well:5 prop:well:6 lights sky",
-        "mp_depot :: brushes:asphalt brushes:concreteDark brushes:paintedSteel brushes:metal brushes:concrete brushes:hazard brushes:grate brushes:accent prop:forklift:0 prop:forklift:1 prop:forklift:2 prop:forklift:3 prop:forklift:4 prop:pallets:0 prop:pallets:1 prop:pallets:2 prop:pallets:3 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:girder:0 prop:girder:1 prop:girder:2 prop:containerBlue:0 prop:containerBlue:1 prop:containerBlue:2 prop:containerBlue:3 prop:containerBlue:4 prop:lightMast:0 prop:lightMast:1 prop:lightMast:2 prop:lightMast:3 prop:lightMast:4 lights sky",
-        "mp_map1 :: brushes:dirt brushes:pavers brushes:ashlar brushes:grass brushes:dirt#2 brushes:dirt#1 brushes:dirt#4 brushes:dirt#3 brushes:ashlar#4 brushes:ashlar#1 brushes:ashlar#2 brushes:metal brushes:hazard brushes:accent brushes:pavers#1 brushes:clayTile brushes:wood brushes:rust brushes:concreteDark brushes:concrete brushes:sand#2 brushes:sand#4 brushes:sand#1 brushes:sand#3 brushes:sand lights sky",
-        "mp_testbed :: brushes:floor brushes:concrete brushes:hazard brushes:accent brushes:concreteDark brushes:metal prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:barrier:0 prop:barrier:1 prop:pillar:0 prop:pillar:1 prop:lightBox:0 prop:lightBox:1 lights sky",
+        "mp_foundry :: collision brushes:concreteDark brushes:floor brushes:brick brushes:concrete brushes:grate brushes:rust brushes:hazard brushes:accent prop:container:0 prop:container:1 prop:container:2 prop:container:3 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:machine:0 prop:machine:1 prop:machine:2 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:girder:0 prop:girder:1 prop:girder:2 prop:barrier:0 prop:barrier:1 prop:ladle:0 prop:ladle:1 prop:ladle:2 prop:ladle:3 prop:lightBox:0 prop:lightBox:1 lights sky",
+        "mp_dunes :: collision brushes:sand brushes:plaster brushes:clayTile brushes:wood brushes:accent prop:sandbags:0 prop:sandbags:1 prop:sandbags:2 prop:palm:0 prop:palm:1 prop:palm:2 prop:palm:3 prop:palm:4 prop:stall:0 prop:stall:1 prop:stall:2 prop:stall:3 prop:stall:4 prop:crate:0 prop:crate:1 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:well:0 prop:well:1 prop:well:2 prop:well:3 prop:well:4 prop:well:5 prop:well:6 lights sky",
+        "mp_depot :: collision brushes:asphalt brushes:concreteDark brushes:paintedSteel brushes:metal brushes:concrete brushes:hazard brushes:grate brushes:accent prop:forklift:0 prop:forklift:1 prop:forklift:2 prop:forklift:3 prop:forklift:4 prop:pallets:0 prop:pallets:1 prop:pallets:2 prop:pallets:3 prop:barrels:0 prop:barrels:1 prop:barrels:2 prop:barrels:3 prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:spool:0 prop:spool:1 prop:spool:2 prop:girder:0 prop:girder:1 prop:girder:2 prop:containerBlue:0 prop:containerBlue:1 prop:containerBlue:2 prop:containerBlue:3 prop:containerBlue:4 prop:lightMast:0 prop:lightMast:1 prop:lightMast:2 prop:lightMast:3 prop:lightMast:4 lights sky",
+        "mp_map1 :: collision brushes:dirt brushes:pavers brushes:ashlar brushes:grass brushes:dirt#2 brushes:dirt#1 brushes:dirt#4 brushes:dirt#3 brushes:ashlar#4 brushes:ashlar#1 brushes:ashlar#2 brushes:metal brushes:hazard brushes:accent brushes:pavers#1 brushes:clayTile brushes:wood brushes:rust brushes:concreteDark brushes:concrete brushes:sand#2 brushes:sand#4 brushes:sand#1 brushes:sand#3 brushes:sand lights sky",
+        "mp_testbed :: collision brushes:floor brushes:concrete brushes:hazard brushes:accent brushes:concreteDark brushes:metal prop:crate:0 prop:crate:1 prop:crateTall:0 prop:crateTall:1 prop:barrier:0 prop:barrier:1 prop:pillar:0 prop:pillar:1 prop:lightBox:0 prop:lightBox:1 lights sky",
       ]
     `);
   });
@@ -232,9 +250,12 @@ describe('buildMapChunked cancellation', () => {
 
   it('fires dispose on every geometry and material a cancelled build had made', () => {
     const steps = buildMapChunked(findMap('mp_foundry').def, textures, 'medium');
-    steps.next();
-    steps.next();
-    steps.next();
+    // Far enough in that two material groups have become meshes. A group's slices build
+    // nothing until the group finishes, so a build cancelled inside the first one has nothing
+    // to dispose and would prove nothing here.
+    let step = steps.next();
+    while (step.done !== true && step.value.done < 2) step = steps.next();
+    expect(step.done).toBe(false);
     // The partial root is not exposed, so count the disposals through three's own event by
     // patching the prototype for the length of this test.
     let geometryDisposals = 0;
@@ -566,10 +587,13 @@ describe('map stats', () => {
     }
   });
 
-  it('counts the same chunks it yielded', () => {
+  it('counts the steps it planned, which a sliced build reports more often than once each', () => {
     for (const entry of MAPS) {
       const { map, progress } = drain(entry.def);
-      expect(map.stats.chunks).toBe(progress.length);
+      const steps = new Set(progress.map((step) => step.label));
+      // One label per step, plus the collision chunk, which earns no step of its own.
+      expect(steps.size).toBe(map.stats.chunks + 1);
+      expect(progress.length).toBeGreaterThan(map.stats.chunks);
     }
   });
 });
@@ -592,9 +616,10 @@ describe('a map with nothing in it', () => {
     navBounds: { min: { x: -4, y: 0, z: -4 }, max: { x: 4, y: 4, z: 4 } },
   } as unknown as MapDef;
 
-  it('still yields the lights and the sky chunks', () => {
+  it('still yields the collision, the lights and the sky chunks', () => {
     const { map, progress } = drain(bare);
-    expect(progress.map((step) => step.label)).toEqual(['lights', 'sky']);
+    expect(progress.map((step) => step.label)).toEqual(['collision', 'lights', 'sky']);
+    // Two steps, as before: the collision chunk is work to report, not a step to earn.
     expect(map.stats.chunks).toBe(2);
     expect(map.stats.drawCalls).toBe(1);
   });

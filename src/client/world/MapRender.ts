@@ -28,7 +28,7 @@ import {
 import { PROP_SHAPES } from '../../shared/world/maps/props';
 import { MODELLED_PROP_SHAPES } from './PropModels';
 import type { Box, LightDef, MapDef, MaterialKey, PropDef, SpawnZone } from '../../shared/world/maps/types';
-import { buildBoxGeometry, type BoxSpec } from './MapMesher';
+import { buildBoxGeometry, buildBoxGeometryChunked, type BoxSpec } from './MapMesher';
 import { SkyDome } from './SkyDome';
 //#endregion
 
@@ -138,13 +138,23 @@ export function loadMap(
  * ## Where the chunk boundaries are, and why there
  *
  * The cost is dominated by the ambient-occlusion bake inside `buildBoxGeometry`, which ray-
- * marches a hemisphere per vertex against the collision world. Yielding inside that loop would
- * mean threading a continuation through the mesher; yielding **per material group** does not,
- * because the mesher already merges brushes by material and produces one geometry per group.
- * So the natural seam was already there — the build is split the way its output is.
+ * marches a hemisphere per vertex against the collision world.
  *
- * Props are one chunk per shape-part, which is finer still, and lights are one chunk because
- * they are a handful of object constructions.
+ * It was once split **per material group**, because the mesher already merges brushes by
+ * material and produces one geometry per group — the natural seam, the build divided the way
+ * its output is. That was not enough (2026-12-20). A group is however many brushes share a
+ * material, and on Crownstone the stone group is 128 of them and 28,268 vertices: measured,
+ * **one chunk of 166.9 ms** out of a 509 ms build, with the whole frame stopped for it. A
+ * budget checked between chunks cannot help with a chunk that large.
+ *
+ * So the bake yields too, every `AO_VERTICES_PER_SLICE` vertices, and the mesher owns that
+ * seam — see `buildBoxGeometryChunked`. The threaded continuation this comment used to warn
+ * about turned out to be one cursor in one flat loop. A material group is now a run of slices
+ * rather than a chunk, and the longest chunk in a build is a slice of it.
+ *
+ * Props are one chunk per shape-part, and lights are one chunk because they are a handful of
+ * object constructions. Neither is anywhere near a frame: the heaviest prop part on Crownstone
+ * is under 10 ms, so neither is sliced.
  *
  * A generator rather than a callback chain or a promise per chunk: the caller decides how much
  * to do per frame, the whole thing is cancellable by simply not calling `next` again, and
@@ -181,6 +191,10 @@ export function* buildMapChunked(
      * Guarded on `completed` so the normal path does not dispose the map it just built.
      */
     try {
+        // The collision load and the grouping above are a chunk of their own. Without this the
+        // first `next` was the prologue *and* the first material group, which is two pieces of
+        // work in one and the harder of the two to see in a report.
+        yield { done: build.done, total: build.total, label: 'collision' };
         yield* meshBrushes(build, byMaterial, collision);
         yield* meshProps(build, def);
 
@@ -284,9 +298,10 @@ function mapStats(build: MapBuild, loaded: LoadedCollision, t0: number): MapStat
 /**
  * The brushes as mesher input.
  *
- * Grouped before meshing rather than after, so each `buildBoxGeometry` call is one chunk
- * producing one geometry. The alternative — one call over every brush — is a single
- * uninterruptible unit of work and is exactly the frame stall §6.5 forbids.
+ * Grouped before meshing rather than after, so each `buildBoxGeometryChunked` call covers one
+ * material and produces one geometry. The grouping is not what keeps the build off the frame
+ * — the mesher's own slices do that — but it is what makes a merged mesh per material
+ * possible at all, and it is still the seam a step of the progress bar is earned at.
  */
 function groupBrushesByMaterial(def: MapDef, textures: ProceduralTextures): Map<string, BrushGroup> {
     const byMaterial = new Map<string, BrushGroup>();
@@ -325,16 +340,31 @@ interface BrushGroup {
     readonly specs: BoxSpec[];
 }
 
-/** ---- 2. brush meshes, one chunk per material ---------------------------- */
+/**
+ * ---- 2. brush meshes, a slice of a material at a time --------------------
+ *
+ * `done` moves once per material group, as it always has, and the slices in between report the
+ * group they are inside with the same count. A progress bar therefore steps exactly as it used
+ * to; what changed is that the frame under it keeps moving while a step is being earned.
+ *
+ * `next` is called here rather than by a `for...of`, so the time inside the mesher is timed and
+ * the time the caller spent away from it is not — `aoMs` is still the bake and nothing else.
+ */
 function* meshBrushes(
     build: MapBuild,
     byMaterial: ReadonlyMap<string, BrushGroup>,
     collision: CollisionWorld,
 ): Generator<MapBuildProgress, void> {
     for (const [id, { layer, specs }] of byMaterial) {
-        const aoStart = performance.now();
-        const built = buildBoxGeometry(specs, collision, BRUSH_FACE_SPACING);
-        build.aoMs += performance.now() - aoStart;
+        const steps = buildBoxGeometryChunked(specs, collision, BRUSH_FACE_SPACING);
+        let built: Map<MaterialKey, THREE.BufferGeometry> | null = null;
+        while (built === null) {
+            const aoStart = performance.now();
+            const step = steps.next();
+            build.aoMs += performance.now() - aoStart;
+            if (step.done === true) built = step.value;
+            else yield { done: build.done, total: build.total, label: `brushes:${id}` };
+        }
 
         for (const [key, geometry] of built) {
             const mesh = new THREE.Mesh(geometry, makeMaterial(build.textures, key, layer));

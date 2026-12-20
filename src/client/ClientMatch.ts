@@ -55,7 +55,9 @@ import { angleDelta, DEG2RAD } from '../shared/core/MathUtil';
 import type { CameraRig } from './engine/CameraRig';
 import type { CameraConfig } from './player/CameraConfig';
 import { FlameFx } from './engine/FlameFx';
+import { ContactShadowField } from './engine/ContactShadows';
 import { Fx } from './engine/Fx';
+import { shadowBake } from './engine/ShadowBake';
 import { shadowStage } from './engine/ShadowStage';
 import type { ProceduralAudio } from './engine/ProceduralAudio';
 import { LatencyProbe } from './debug/LatencyProbe';
@@ -318,6 +320,8 @@ const PLAYER_TEAM: BotTeam = 'A';
 
 /** Reused every frame by the objective-bearing bridge below (S4.7: no render allocation). */
 const bombBearingScratch = { active: false, x: 0, z: 0 };
+/** The baked sun's direction, re-read each frame so a re-bake's new sun is picked up. */
+const sunScratch = { x: 0, y: -1, z: 0 };
 
 /**
  * Standing eye height, for a remote body whose exact stance eye is not on the wire.
@@ -414,6 +418,8 @@ export class Match {
 
     /** The sentry and care-package bodies. Client-only from M9 — see `StreakRenderer`. */
     readonly streakRenderer: StreakRenderer;
+    /** The blobs that stand in for the shadows a frozen map left out. See `ContactShadows`. */
+    private readonly contactShadows = new ContactShadowField();
 
     /** M7: flags, capture rings, dog tags and the bomb, as things in the world. */
     readonly objectives: MatchObjectives;
@@ -609,6 +615,10 @@ export class Match {
         // Sentries, care packages and the chopper: placed mid-match, and the first two keep
         // turning after they land, so none of them can be in a map the bake froze.
         shadowStage.register(this.streakRenderer.group, 'dynamic');
+        // Casts nothing and receives nothing: it *is* the shadow. In the scene beside the
+        // things it draws under, and dynamic for the same reason they are.
+        deps.scene.add(this.contactShadows.mesh);
+        shadowStage.register(this.contactShadows.mesh, 'dynamic');
         this.applyStreakRules(deps);
         this.objectives = this.createObjectives(deps);
         this.mortarOverlay = this.createMortarOverlay(deps);
@@ -902,6 +912,15 @@ export class Match {
         return this.deps.player.sim;
     }
 
+    /** What the last drawn frame did with the contact shadows. For `__p7.shadowBake`. */
+    get contactShadowReport(): { live: number; capacity: number; overflowed: number } {
+        return {
+            live: this.contactShadows.live,
+            capacity: this.contactShadows.capacity,
+            overflowed: this.contactShadows.overflowed,
+        };
+    }
+
     /** The collision world this match is being played in. */
     get world(): CollisionWorld {
         return this.deps.world;
@@ -1185,6 +1204,9 @@ export class Match {
         shadowStage.forget(this.botRenderer.group);
         this.streakRenderer.dispose();
         shadowStage.forget(this.streakRenderer.group);
+        this.deps.scene.remove(this.contactShadows.mesh);
+        shadowStage.forget(this.contactShadows.mesh);
+        this.contactShadows.dispose();
         if (this.range !== null) {
             this.range.dispose();
             this.deps.scene.remove(this.range.group);
@@ -2334,10 +2356,21 @@ export class Match {
 
     /** Everything in the world that moves on the render clock rather than on a tick. */
     private renderWorld(alpha: number, camera: THREE.PerspectiveCamera, dt: number): void {
+        // The blobs stand in for what the frozen map left out, so they are on screen only
+        // while it is frozen. In `realtime` every one of these subjects casts a real shadow,
+        // and a second one painted under it would be a smudge beside a silhouette.
+        const contact = shadowBake.frozen ? this.contactShadows : null;
+        if (contact === null) {
+            this.contactShadows.clear();
+        } else {
+            shadowBake.readSun(sunScratch);
+            contact.setSun(sunScratch.x, sunScratch.y, sunScratch.z);
+            contact.begin(this.deps.world);
+        }
         this.range?.updateVisuals(alpha, camera);
         // The body a dead player is watching through is not drawn (M17, C2) — see `BotRenderer.eyesOf`.
         this.botRenderer.setEyesOf(this.spectatorTargetId);
-        this.botRenderer.update(alpha, dt, camera);
+        this.botRenderer.update(alpha, dt, camera, contact);
         this.fx.update(dt);
         this.flame.update(dt, camera);
         this.renderBurns(dt);
@@ -2352,11 +2385,12 @@ export class Match {
          * above just built.
          */
         if (this.isNetworked) {
-            this.streakRenderer.updateReplicated(this.ledger.replicatedEntities);
+            this.streakRenderer.updateReplicated(this.ledger.replicatedEntities, contact);
         } else {
             this.streaks.render(dt, alpha);
-            this.streakRenderer.update();
+            this.streakRenderer.update(contact);
         }
+        contact?.commit();
     }
 
     /**

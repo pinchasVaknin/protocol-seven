@@ -13,6 +13,24 @@ import {
   type ViewerContext,
 } from '../../shared/ui/TeamColour';
 import { CarePackageMesh, SentryMesh } from './StreakMeshes';
+import type { ContactSink } from '../engine/ContactShadows';
+//#endregion
+
+// ========================================= CONSTANTS ========================================== \\
+//#region Constants
+/**
+ * What the two bodies cover on the ground, for the blob that stands in for their shadow while
+ * the world's own is frozen (`ContactShadows`).
+ *
+ * Measured off the models rather than computed, because neither has a collider whose size is
+ * written down anywhere: the turret is a little under a metre tall on a base about 0.9 m
+ * across, and the crate is roughly a metre cube. Wrong by ten centimetres would move the edge
+ * of a soft oval by ten centimetres, which is the tolerance this number deserves.
+ */
+const SENTRY_FOOTPRINT_M = 0.45;
+const SENTRY_HEIGHT_M = 0.95;
+const PACKAGE_FOOTPRINT_M = 0.5;
+const PACKAGE_HEIGHT_M = 1;
 //#endregion
 
 // ==================================== CLASS StreakRenderer ==================================== \\
@@ -62,7 +80,7 @@ export class StreakRenderer {
   // ====================================== PUBLIC METHODS ====================================== \\
   //#region Public Methods
   /** The local simulation's streaks. Single-player, and the arena before a migration. */
-  update(): void {
+  update(contact?: ContactSink | null): void {
     this.present.clear();
 
     for (const streak of this.streaks.active) {
@@ -78,8 +96,10 @@ export class StreakRenderer {
           streak.turretPitch,
           streak.health.fraction,
         );
+        contact?.add(streak.x, streak.y, streak.z, SENTRY_FOOTPRINT_M, SENTRY_HEIGHT_M);
       } else if (streak instanceof CarePackage) {
         this.syncPackage(streak.instanceId, streak.x, streak.y, streak.z);
+        contact?.add(streak.x, streak.y, streak.z, PACKAGE_FOOTPRINT_M, PACKAGE_HEIGHT_M);
       }
     }
 
@@ -96,7 +116,7 @@ export class StreakRenderer {
    * Kinds without a body are skipped rather than special-cased: they are in the list because
    * *"a UAV is up"* is something the HUD needs to know, and a UAV has nothing to draw here.
    */
-  updateReplicated(entities: readonly StreakEntityState[]): void {
+  updateReplicated(entities: readonly StreakEntityState[], contact?: ContactSink | null): void {
     this.present.clear();
 
     for (const e of entities) {
@@ -117,8 +137,10 @@ export class StreakRenderer {
           // A share of full on the wire, not hit points. See `StreakEntityState.health`.
           e.health / 255,
         );
+        contact?.add(e.x, e.y, e.z, SENTRY_FOOTPRINT_M, SENTRY_HEIGHT_M);
       } else if (def.id === 'care_package') {
         this.syncPackage(e.instanceId, e.x, e.y, e.z);
+        contact?.add(e.x, e.y, e.z, PACKAGE_FOOTPRINT_M, PACKAGE_HEIGHT_M);
       }
     }
 

@@ -98,6 +98,8 @@ export class ShadowBake {
   private bakedCasters = -1;
   private framesSinceCheck = 0;
   private waitingOn: string | null = null;
+  /** The direction the baked sun's light travels, normalised. Read by `ContactShadows`. */
+  private readonly sun = { x: 0, y: -1, z: 0 };
   //#endregion
 
   // ====================================== PUBLIC METHODS ====================================== \\
@@ -149,6 +151,28 @@ export class ShadowBake {
         if (this.dueForCheck() && this.worldMoved(scene, stage)) this.wantBake();
         return;
     }
+  }
+
+  /**
+   * Whether a frozen map is on screen right now.
+   *
+   * The one question the contact shadows ask: they are the stand-in for what the freeze left
+   * out, so they belong on screen exactly when it is and never beside a real shadow pass.
+   */
+  get frozen(): boolean {
+    return this.phase === 'held';
+  }
+
+  /**
+   * The direction the baked sun's light travels, written into `out`.
+   *
+   * Read at bake time rather than per frame, which is the whole point: the answer cannot
+   * change without the light moving, and a light that moved would have re-baked.
+   */
+  readSun(out: { x: number; y: number; z: number }): void {
+    out.x = this.sun.x;
+    out.y = this.sun.y;
+    out.z = this.sun.z;
   }
 
   /** Put every light back the way three.js expects and un-hide what the bake hid. */
@@ -215,6 +239,7 @@ export class ShadowBake {
       light.shadow.needsUpdate = true;
     }
     this.held = lights;
+    readLightDirection(lights[0] as ShadowLight, this.sun);
     this.bakedCasters = audit.static;
     this.waitingOn = null;
     this.phase = 'rendering';
@@ -270,6 +295,35 @@ function hideDynamicCasters(scene: THREE.Object3D, stage: ShadowStage): THREE.Ob
     hidden.push(object);
   });
   return hidden;
+}
+
+/**
+ * The direction a light's rays travel, from its world position towards its target's.
+ *
+ * Straight off the world matrices rather than through `Vector3`, so this file keeps its
+ * type-only import of three and allocates nothing. A light with no target, or one sitting on
+ * top of it, is read as straight down: the only thing that reads this is a blob on the floor,
+ * and directly underneath is the least wrong answer available.
+ */
+function readLightDirection(
+  light: THREE.Light & { target?: THREE.Object3D },
+  out: { x: number; y: number; z: number },
+): void {
+  const from = light.matrixWorld.elements;
+  const to = light.target?.matrixWorld.elements;
+  const dx = (to?.[12] ?? 0) - (from[12] ?? 0);
+  const dy = (to?.[13] ?? 0) - (from[13] ?? 0);
+  const dz = (to?.[14] ?? 0) - (from[14] ?? 0);
+  const length = Math.hypot(dx, dy, dz);
+  if (to === undefined || length < 1e-6) {
+    out.x = 0;
+    out.y = -1;
+    out.z = 0;
+    return;
+  }
+  out.x = dx / length;
+  out.y = dy / length;
+  out.z = dz / length;
 }
 
 function firstPath(audit: { readonly samples: readonly { readonly path: string }[] }): string {

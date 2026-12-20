@@ -12,6 +12,8 @@ import { anyWeaponDef } from '../../shared/weapons/AnyWeapon';
 import type { WeaponAssetService } from '../weapons/WeaponAssetService';
 import type { ActorAvatar, HeldEquipmentAsset, HeldWeaponAsset } from '../characters/ActorAvatar';
 import type { EquipmentId } from '../../shared/equipment/EquipmentDefs';
+import type { ContactSink } from '../engine/ContactShadows';
+import { DEFAULT_MOVEMENT_CONFIG } from '../../shared/player/MovementConfig';
 import type {
     CharacterAvatarProvider,
     CharacterAvatarProviderResolver,
@@ -187,7 +189,12 @@ export class BotRenderer {
      * Render pass: reconcile the mesh set, apply poses, advance animations. `camera` is the
      * player's, for the pads' screen-space floor (M13 C3); the thermal optic passes none.
      */
-    update(alpha: number, dt: number, camera?: THREE.PerspectiveCamera): void {
+    /**
+     * `contact` is the stand-in shadow for a frozen map (see `ContactShadows`): every body
+     * drawn offers its feet to it. Null whenever the real shadow pass is running, because a
+     * body that already casts a shadow does not want a second one painted under it.
+     */
+    update(alpha: number, dt: number, camera?: THREE.PerspectiveCamera, contact?: ContactSink | null): void {
         this.present.clear();
         this.gltfAvatarCreationsRemaining = MAX_GLTF_AVATAR_CREATIONS_PER_FRAME;
         const viewer = this.viewer();
@@ -235,6 +242,18 @@ export class BotRenderer {
             // avatar, so a body that comes back into view is not rebuilt from its asset.
             const away = actor.dormant === true || this.hiddenFromSpectator(actor, x, y, z, camera);
             this.applyVisibility(actor, mesh, indicator, away);
+            // A body nobody is drawing casts nothing. The capsule the game collides with is
+            // the footprint, rather than a number of this file's own, so a scaled body and a
+            // re-tuned capsule both move the blob with it.
+            if (!away && contact != null) {
+                contact.add(
+                    x,
+                    y,
+                    z,
+                    DEFAULT_MOVEMENT_CONFIG.capsuleRadius * scale,
+                    DEFAULT_MOVEMENT_CONFIG.standHeight * scale,
+                );
+            }
         }
         this.swapHiddenSets();
 

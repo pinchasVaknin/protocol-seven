@@ -184,7 +184,9 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
      */
     shadowBake: (on?: boolean) => {
       if (on !== undefined) shadowBake.setMode(on ? 'baked' : 'realtime');
-      return shadowBake.report();
+      // The blobs beside the freeze they stand in for: `live` should be the bodies and
+      // streak objects on screen, and `overflowed` should be nothing, ever.
+      return { ...shadowBake.report(), contact: game.activeMatch?.contactShadowReport ?? null };
     },
     /** Input latency, in milliseconds and in frames. Needs a live match. */
     latencyReport: () => handover.latencyReport(),

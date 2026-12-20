@@ -590,7 +590,11 @@ const FINISHED = {
     'src/shared/ai/SquadCoordinator.ts',
     'src/shared/ai/Callouts.ts',
   ],
-  SHADOWS: ['src/client/engine/ShadowStage.ts', 'src/client/engine/ShadowBake.ts'],
+  SHADOWS: [
+    'src/client/engine/ShadowStage.ts',
+    'src/client/engine/ShadowBake.ts',
+    'src/client/engine/ContactShadows.ts',
+  ],
 };
 
 // ---------------------------------------------------------------------------

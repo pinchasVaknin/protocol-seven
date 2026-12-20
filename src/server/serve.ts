@@ -17,6 +17,7 @@
 
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
+import { getHeapSpaceStatistics, getHeapStatistics } from 'node:v8';
 import { installClock } from '../shared/core/Clock';
 import { logger } from '../shared/core/Log';
 import { describeConditions } from '../shared/net/NetSim';
@@ -127,7 +128,38 @@ function emitBootMetric(cfg: ServerConfig, hazards: readonly string[]): void {
     netSim: describeConditions(cfg.conditions),
     // The same list as the warnings, as data, for a log search or an alert to count.
     hazards,
+    ...collectorShape(),
   });
+}
+
+/**
+ * What V8 decided to do with this machine's memory, on the boot line (2026-12-20).
+ *
+ * Written because an experiment could not be read. The free instance logs major collections of
+ * 93.7-100.1 ms where a developer box logs none at all, and `NODE_OPTIONS` in `render.yaml` now
+ * asks for a bigger young generation on the theory that V8 sizes it down inside 512 MB. There
+ * was no way to tell from the outside whether the flag was received, let alone whether it
+ * changed anything — so the boot line now says.
+ *
+ * **`newSpaceMb` is what is committed right now, not the ceiling.** V8 exposes no maximum for
+ * the semi-space, and new space grows into its limit under load, so at boot this reads small on
+ * any machine. It is here to be compared against the same field once the process has been
+ * running, and against the same line on a box whose collections are cheap.
+ */
+function collectorShape(): Record<string, unknown> {
+  const heap = getHeapStatistics();
+  const newSpace = getHeapSpaceStatistics().find((space) => space.space_name === 'new_space');
+  return {
+    nodeOptions: process.env['NODE_OPTIONS'] ?? '',
+    heapLimitMb: round(heap.heap_size_limit),
+    newSpaceMb: newSpace === undefined ? -1 : round(newSpace.space_size),
+    rssMb: round(process.memoryUsage().rss),
+  };
+}
+
+/** Bytes as whole megabytes, which is the only precision any of these is read at. */
+function round(bytes: number): number {
+  return Math.round(bytes / 1048576);
 }
 
 /**

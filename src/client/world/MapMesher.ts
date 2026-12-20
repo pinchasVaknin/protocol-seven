@@ -108,11 +108,51 @@ interface AoPass {
   frame: AoFrame;
   samples: number;
 }
+
+/**
+ * One suspension of a chunked build: where it is, so a caller can draw a bar.
+ *
+ * A fresh object per slice rather than one rewritten in place. The file allocates nothing per
+ * face or per vertex, which is where the counts are in the thousands -- but a slice is a few
+ * hundred vertices of ray-marching, so there are a few hundred of these in a whole map, and a
+ * shared object that every collected slice secretly aliases is a trap for no gain.
+ */
+export interface MesherSlice {
+  /** `emit` builds the vertex arrays; `bake` ray-marches them. Nearly all the time is `bake`. */
+  readonly phase: 'emit' | 'bake';
+  /** Vertices shaded so far, over the vertices there are to shade. Both zero while emitting. */
+  readonly done: number;
+  readonly total: number;
+}
 //#endregion
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
 const DEFAULT_AO: AoSettings = { distance: 2.2, samples: 6, floor: 0.32, bias: 0.02 };
+
+/**
+ * Vertices shaded between two suspensions of a chunked bake.
+ *
+ * Set from a measurement of Crownstone's own brushes (2026-12-20). Shading one vertex costs
+ * between 1.1 and 16.5 microseconds -- the spread is how far a vertex's rays travel before
+ * they hit something, so an open field is slower per vertex than a corner. At the worst of
+ * that range 128 vertices is a 2.1 ms slice, which fits inside the 5 ms the arena's background
+ * build is allowed and leaves room on a machine several times slower than the one measured.
+ *
+ * A vertex count rather than a clock reading: the same boxes then produce the same slices on
+ * every machine and in every test, which is what lets a test assert how a build was divided.
+ * The caller is the one holding a budget, and it already checks it between slices.
+ */
+const AO_VERTICES_PER_SLICE = 128;
+
+/**
+ * Vertices emitted between two suspensions of a chunked emit.
+ *
+ * Far larger than the bake's, because emitting is far cheaper: the same measurement put it at
+ * 0.12 to 0.41 microseconds a vertex, against the bake's 1.1 to 16.5. 4096 vertices is under
+ * 2 ms, and the largest group on Crownstone -- 28,268 vertices of stone -- is seven slices.
+ */
+const EMIT_VERTICES_PER_SLICE = 4096;
 
 /** Local face frames: [normalAxis, normalSign, uAxis, vAxis], with u x v = n. */
 const FACES: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -148,8 +188,12 @@ const AO_DIRECTIONS = buildHemisphere(16);
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
 //#region Exported Functions
 /**
- * Build one merged, indexed geometry per material.
+ * Build one merged, indexed geometry per material, in one call.
  * Pass `world` to bake AO; pass null to skip it (used by the prop path).
+ *
+ * This is `buildBoxGeometryChunked` drained in a loop, so there is one implementation of the
+ * build and not two that can drift. Use it where the caller has no frame to protect: a test,
+ * the bakery, the synchronous `loadMap`.
  */
 export function buildBoxGeometry(
   boxes: readonly BoxSpec[],
@@ -157,19 +201,74 @@ export function buildBoxGeometry(
   targetSpacing: number,
   ao: AoSettings = DEFAULT_AO,
 ): Map<MaterialKey, THREE.BufferGeometry> {
+  const steps = buildBoxGeometryChunked(boxes, world, targetSpacing, ao);
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+  }
+}
+
+/**
+ * The same build, as a generator that can be stopped partway through (2026-12-20).
+ *
+ * ## Why this exists
+ *
+ * `MapRender` already yields once per material group, which is how a map build is kept off a
+ * live frame. That was not enough: a group is however many brushes share a material, and on
+ * Crownstone the stone group is 128 brushes and 28,268 vertices -- **one call, 167 ms, no way
+ * to stop it**. The queue checks its budget after a chunk returns, so the worst frame of a
+ * build was the budget plus that one chunk, which is a third of a second of nothing moving.
+ * The measurement that found it: `brushes:ashlar` 166.9 ms of a 509 ms build.
+ *
+ * The cost is almost entirely the AO bake -- 16 rays a vertex against the collision world,
+ * 96 to 99 per cent of a group's time. And that bake is one flat loop over vertices, so it
+ * takes a cursor and nothing else: no continuation threaded through the mesher, no state
+ * machine, every local still on the stack. That is the whole of this change.
+ *
+ * ## What a caller gets
+ *
+ * Suspensions, every `AO_VERTICES_PER_SLICE` vertices shaded and every
+ * `EMIT_VERTICES_PER_SLICE` emitted, with the geometries as the generator's return value.
+ * Stopping is `.return()` -- or simply never calling `next` again -- and what has been built
+ * so far is plain arrays that the collector takes, because nothing has reached the GPU yet.
+ * That is why the geometries are made last, in one pass, after every vertex is shaded.
+ */
+export function* buildBoxGeometryChunked(
+  boxes: readonly BoxSpec[],
+  world: CollisionWorld | null,
+  targetSpacing: number,
+  ao: AoSettings = DEFAULT_AO,
+): Generator<MesherSlice, Map<MaterialKey, THREE.BufferGeometry>> {
   const builds = new Map<MaterialKey, Build>();
 
+  let sinceSlice = 0;
   for (const box of boxes) {
     let build = builds.get(box.material);
     if (build === undefined) {
       build = newBuild();
       builds.set(box.material, build);
     }
+    const before = build.positions.length;
     emitBox(build, box, targetSpacing);
+    sinceSlice += (build.positions.length - before) / 3;
+    if (sinceSlice >= EMIT_VERTICES_PER_SLICE) {
+      sinceSlice = 0;
+      yield { phase: 'emit', done: 0, total: 0 };
+    }
   }
 
   if (world !== null) {
-    for (const build of builds.values()) bakeAo(build, world, ao);
+    let total = 0;
+    for (const build of builds.values()) total += build.positions.length / 3;
+    let shaded = 0;
+    for (const build of builds.values()) {
+      // `for...of` and not `yield*`: the inner generator counts vertices and this one reports
+      // them against the whole, and an abrupt exit here still runs the inner's `return`.
+      for (const slice of bakeAoSliced(build, world, ao)) {
+        shaded += slice;
+        yield { phase: 'bake', done: shaded, total };
+      }
+    }
   } else {
     for (const build of builds.values()) bakeVerticalGradient(build);
   }
@@ -337,7 +436,18 @@ function buildHemisphere(count: number): Float32Array {
   return out;
 }
 
-function bakeAo(build: Build, world: CollisionWorld, ao: AoSettings): void {
+/**
+ * One build's vertex AO, a slice at a time, yielding the vertices each slice shaded.
+ *
+ * The pass is made once and the vertices are visited in order, exactly as they were when this
+ * ran to completion in a single call -- so a sliced bake and a whole one write the same bytes
+ * into the same colour buffer, which is what `MapMesher.test.ts` pins.
+ */
+function* bakeAoSliced(
+  build: Build,
+  world: CollisionWorld,
+  ao: AoSettings,
+): Generator<number, void> {
   const pass: AoPass = {
     world,
     ao,
@@ -346,7 +456,13 @@ function bakeAo(build: Build, world: CollisionWorld, ao: AoSettings): void {
     samples: Math.max(1, Math.min(ao.samples, AO_DIRECTIONS.length / 3)),
   };
   const count = build.positions.length / 3;
-  for (let v = 0; v < count; v++) shadeVertex(build, v, pass);
+  let v = 0;
+  while (v < count) {
+    const end = Math.min(count, v + AO_VERTICES_PER_SLICE);
+    const from = v;
+    for (; v < end; v++) shadeVertex(build, v, pass);
+    yield v - from;
+  }
 }
 
 /** One vertex's openness, written into all three of its colour channels. */

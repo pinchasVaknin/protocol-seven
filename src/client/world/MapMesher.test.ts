@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { findMap } from '../../shared/modes/ModeRegistry';
 import { loadMapCollision } from '../../shared/world/MapLoader';
 import type { MaterialKey } from '../../shared/world/maps/types';
-import { buildBoxGeometry, type AoSettings, type BoxSpec } from './MapMesher';
+import {
+  buildBoxGeometry,
+  buildBoxGeometryChunked,
+  type AoSettings,
+  type BoxSpec,
+  type MesherSlice,
+} from './MapMesher';
 
 /**
  * Characterization tests for the brush mesher (C10).
@@ -958,5 +964,119 @@ describe('buildBoxGeometry ambient occlusion', () => {
   it('pins the bake at a second settings bundle', () => {
     const geometry = only(buildBoxGeometry([pillar], world, 1.6, { distance: 4, samples: 16, floor: 0.1, bias: 0.05 }));
     expect(hashAttribute(geometry, 'color')).toMatchInlineSnapshot(`"c9e328ec"`);
+  });
+});
+
+/**
+ * The chunked build (2026-12-20).
+ *
+ * The point of it is a frame that does not stall, and the thing that could go wrong is the
+ * geometry changing on the way to that -- so the bit-for-bit snapshots above are the real
+ * guard, and they run through this path, because `buildBoxGeometry` now drains it. What is
+ * left to pin here is the division itself: how often it stops, that it stops only where it
+ * has work to report, and that stopping it early leaves nothing behind.
+ */
+describe('buildBoxGeometryChunked', () => {
+  const world = loadMapCollision(findMap('mp_foundry').def).collision;
+
+  /** Every slice, and the geometries the generator returned. */
+  function drain(
+    boxes: readonly BoxSpec[],
+    collision: typeof world | null,
+    spacing = 1.6,
+  ): { slices: MesherSlice[]; built: Map<MaterialKey, THREE.BufferGeometry> } {
+    const steps = buildBoxGeometryChunked(boxes, collision, spacing);
+    const slices: MesherSlice[] = [];
+    for (;;) {
+      const step = steps.next();
+      if (step.done === true) return { slices, built: step.value };
+      slices.push(step.value);
+    }
+  }
+
+  it('builds exactly what the one-call form builds', () => {
+    const boxes = [box(), box({ cx: 3 }), box({ cx: 6, material: 'metal' as MaterialKey })];
+    const whole = buildBoxGeometry(boxes, world, 1.6);
+    const { built } = drain(boxes, world);
+    expect([...built.keys()].sort()).toEqual([...whole.keys()].sort());
+    for (const [key, geometry] of built) {
+      const same = whole.get(key);
+      if (same === undefined) throw new Error(`missing ${key}`);
+      for (const name of ['position', 'normal', 'uv', 'color']) {
+        expect(hashAttribute(geometry, name)).toBe(hashAttribute(same, name));
+      }
+      expect(geometry.getIndex()?.array).toEqual(same.getIndex()?.array);
+    }
+  });
+
+  it('shades every vertex it says it has to, and no more', () => {
+    const { slices, built } = drain([box(), box({ cx: 3 })], world);
+    const bakes = slices.filter((s) => s.phase === 'bake');
+    const last = bakes[bakes.length - 1];
+    if (last === undefined) throw new Error('no bake slice');
+    let vertices = 0;
+    for (const geometry of built.values()) vertices += geometry.getAttribute('position').count;
+    expect(last.total).toBe(vertices);
+    expect(last.done).toBe(vertices);
+  });
+
+  it('never shades more than one slice between two suspensions', () => {
+    const { slices } = drain([box({ hx: 6, hy: 6, hz: 6 })], world, 1.4);
+    const bakes = slices.filter((s) => s.phase === 'bake');
+    expect(bakes.length).toBeGreaterThan(1);
+    let previous = 0;
+    for (const slice of bakes) {
+      expect(slice.done - previous).toBeGreaterThan(0);
+      expect(slice.done - previous).toBeLessThanOrEqual(128);
+      previous = slice.done;
+    }
+  });
+
+  it('suspends once for a group small enough to shade in one slice', () => {
+    const { slices, built } = drain([box({ hx: 0.2, hy: 0.2, hz: 0.2 })], world);
+    const vertices = [...built.values()][0]?.getAttribute('position').count ?? 0;
+    expect(vertices).toBeLessThanOrEqual(128);
+    expect(slices.filter((s) => s.phase === 'bake')).toHaveLength(1);
+  });
+
+  it('stops for the emit too, once a group is large enough to need it', () => {
+    // No world: the bake is skipped, so every slice this reports is an emit slice.
+    const { slices } = drain([box({ hx: 20, hy: 20, hz: 20 }), box({ cx: 60, hx: 20, hy: 20, hz: 20 })], null, 1.4);
+    expect(slices.filter((s) => s.phase === 'emit').length).toBeGreaterThanOrEqual(2);
+    expect(slices.filter((s) => s.phase === 'bake')).toHaveLength(0);
+  });
+
+  it('does not stop at all for a build with nothing in it', () => {
+    const { slices, built } = drain([], world);
+    expect(slices).toHaveLength(0);
+    expect(built.size).toBe(0);
+  });
+
+  it('stops where it is told, and hands back nothing when it does', () => {
+    const steps = buildBoxGeometryChunked([box({ hx: 6, hy: 6, hz: 6 })], world, 1.4);
+    expect(steps.next().done).toBe(false);
+    expect(steps.next().done).toBe(false);
+    const stopped = steps.return(new Map());
+    if (stopped.done !== true) throw new Error('return did not stop the build');
+    expect(stopped.value.size).toBe(0);
+    // Nothing has reached the GPU: the half-built map is plain arrays, and they are gone.
+    expect(steps.next().done).toBe(true);
+  });
+
+  it('skips the bake entirely when there is no world, as the prop path asks', () => {
+    const { slices, built } = drain([box(), box({ cx: 3 })], null);
+    expect(slices.every((s) => s.phase === 'emit')).toBe(true);
+    const geometry = [...built.values()][0];
+    if (geometry === undefined) throw new Error('no geometry');
+    // The vertical gradient, not the ray-marched bake: the bottom is darker than the top.
+    const color = geometry.getAttribute('color');
+    const position = geometry.getAttribute('position');
+    let lowest = 0;
+    let highest = 0;
+    for (let i = 1; i < position.count; i++) {
+      if (position.getY(i) < position.getY(lowest)) lowest = i;
+      if (position.getY(i) > position.getY(highest)) highest = i;
+    }
+    expect(color.getX(lowest)).toBeLessThan(color.getX(highest));
   });
 });

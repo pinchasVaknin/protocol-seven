@@ -59,9 +59,11 @@ import {
 } from '../../shared/core/Keybinds';
 import {
   COLORBLIND_MODES,
+  SHADOW_MODES,
   SHADOW_QUALITIES,
   type ColorblindMode,
   type SettingsV1,
+  type ShadowMode,
   type ShadowQuality,
 } from '../../shared/meta/SaveData';
 import { characterDefinition } from '../characters/CharacterCatalog';
@@ -171,6 +173,11 @@ const SHADOW_LABELS: Readonly<Record<ShadowQuality, string>> = {
   low: 'Low — 1024, hard',
   medium: 'Medium — 2048',
   high: 'High — 4096, soft',
+};
+
+const SHADOW_MODE_LABELS: Readonly<Record<ShadowMode, string>> = {
+  baked: 'Baked — the world once, movers as blobs',
+  realtime: 'Realtime — every shadow, every frame',
 };
 
 const COLORBLIND_LABELS: Readonly<Record<ColorblindMode, string>> = {
@@ -675,6 +682,14 @@ export class Settings {
         (v) => `${Math.round(v * 100)}%`,
       ),
       this.picker('Shadow quality', SHADOW_QUALITIES, s.shadowQuality, (v) => this.edit({ shadowQuality: v }), (v) => SHADOW_LABELS[v]),
+      this.picker(
+        'Shadow updates',
+        SHADOW_MODES,
+        s.shadowMode,
+        (v) => this.edit({ shadowMode: v }),
+        (v) => SHADOW_MODE_LABELS[v],
+        'The sun never moves, so baked draws the buildings into the shadow map once and keeps it, and gives everything that moves a soft blob on the ground. Realtime redraws every shadow every frame for a true silhouette, at about three times the draw calls.',
+      ),
       this.toggle('Motion blur', s.motionBlur, (v) => this.edit({ motionBlur: v }), 'A short trail on fast camera movement. Off by default; some players find it nauseating.'),
     );
     const access = this.section('ACCESSIBILITY');

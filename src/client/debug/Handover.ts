@@ -46,6 +46,8 @@ export interface RunContext {
   bots: number;
   renderScale: number;
   shadowQuality: string;
+  /** How often that shadow is redrawn: `baked` or `realtime`. A different axis from quality. */
+  shadowMode: string;
   motionBlur: boolean;
   /** Backing-buffer pixels per CSS pixel, after the render-scale multiply. */
   pixelRatio: number;
@@ -425,6 +427,7 @@ export class Handover {
       bots: match?.bots.botCount ?? 0,
       renderScale: s.renderScale,
       shadowQuality: s.shadowQuality,
+      shadowMode: s.shadowMode,
       motionBlur: s.motionBlur,
       pixelRatio: round(game.rendererPixelRatio),
       viewport: `${window.innerWidth}x${window.innerHeight}`,

@@ -122,9 +122,29 @@ export interface SettingsV1 {
    * players still see the dealt body until B6 puts the choice on the wire.
    */
   skin: string;
+
+  // ---- shadow performance (2026-12) ----------------------------------------
+  /**
+   * Whether the world's own shadow is redrawn every frame or drawn once and held.
+   *
+   * Separate from `shadowQuality`, and the two are not a scale: quality says how big and how
+   * soft the shadow map is, this says how often it is computed. A map's sun is written at
+   * build time and never moves, so `'baked'` draws the static world into the map once and
+   * freezes it, and everything that moves gets a soft blob on the ground instead
+   * (`engine/ShadowBake.ts`, `engine/ContactShadows.ts`). `'realtime'` is the old behaviour,
+   * kept as a manual high tier: a true silhouette under every body, at about three times the
+   * draw calls and triangles.
+   *
+   * It is a setting and never a measurement. Nothing in the client times a frame and moves
+   * this, by design — a tier that flips on a momentary reading flaps, and a picture that
+   * changes while the player is standing still is worse than the slower one.
+   */
+  shadowMode: ShadowMode;
 }
 
 export type ShadowQuality = (typeof SHADOW_QUALITIES)[number];
+
+export type ShadowMode = (typeof SHADOW_MODES)[number];
 
 export type ColorblindMode = (typeof COLORBLIND_MODES)[number];
 
@@ -183,7 +203,7 @@ export interface Versioned {
 }
 
 export interface SaveV2 extends Versioned {
-  version: 5;
+  version: 6;
   profile: ProfileData;
   weapons: Record<string, WeaponSaveData>;
   loadouts: LoadoutSlot[];
@@ -225,6 +245,9 @@ const log = logger('Save');
 
 export const SHADOW_QUALITIES = ['off', 'low', 'medium', 'high'] as const;
 
+/** Baked first: it is the default, and a picker reads top to bottom. */
+export const SHADOW_MODES = ['baked', 'realtime'] as const;
+
 export const COLORBLIND_MODES = ['off', 'deuteranopia', 'protanopia', 'tritanopia'] as const;
 
 /**
@@ -253,8 +276,14 @@ export const COLORBLIND_MODES = ['off', 'deuteranopia', 'protanopia', 'tritanopi
  * answer is the one the rules would have given — which does mean a profile that was shown a
  * camo on a weapon that never earned it loses it there. That is the bug being fixed, stated
  * as a consequence.
+ *
+ * The v6 bump (2026-12) is the M8 kind again: `settings.shadowMode` would default to
+ * `'baked'` without it. It is here because this default *changes what an existing player
+ * sees* — their world's shadow stops being recomputed every frame — and a change of that
+ * size should be a sentence a test holds us to ("a v5 save opens baked") rather than the
+ * side effect of a field nobody wrote.
  */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export const SAVE_KEY = 'operator.save';
 
@@ -290,6 +319,7 @@ export function defaultSettings(modeId: string, mapId: string, fov: number): Set
     callsign: generateCallsign(),
     botDifficulty: 'MIX',
     skin: DEFAULT_SKIN_ID,
+    shadowMode: 'baked',
   };
 }
 
@@ -409,12 +439,13 @@ export function normaliseSave(raw: unknown, fallbackSettings: SettingsV1): SaveR
 export function migrateSave(raw: unknown, fromVersion: number, fallbackSettings: SettingsV1): SaveV2 | null {
   if (!isRecord(raw)) return null;
 
-  // The edges are walked in order, so a v0 payload passes through all five upgrades.
+  // The edges are walked in order, so a v0 payload passes through all six upgrades.
   const afterV0 = fromVersion < 1 ? upgradeV0(raw) : raw;
   const afterV1 = fromVersion < 2 ? upgradeV1(afterV0) : afterV0;
   const afterV2 = fromVersion < 3 ? upgradeV2(afterV1) : afterV1;
   const afterV3 = fromVersion < 4 ? upgradeV3(afterV2) : afterV2;
-  const upgraded = fromVersion < 5 ? upgradeV4(afterV3) : afterV3;
+  const afterV4 = fromVersion < 5 ? upgradeV4(afterV3) : afterV3;
+  const upgraded = fromVersion < 6 ? upgradeV5(afterV4) : afterV4;
   const { save, losses } = normaliseSave(upgraded, fallbackSettings);
   save.version = SAVE_VERSION;
 
@@ -695,6 +726,7 @@ function repairSettings(
     s.musicVolume = unit(settings['musicVolume'], fallbackSettings.musicVolume);
     s.uiVolume = unit(settings['uiVolume'], fallbackSettings.uiVolume);
     s.shadowQuality = oneOf(settings['shadowQuality'], SHADOW_QUALITIES, fallbackSettings.shadowQuality);
+    s.shadowMode = oneOf(settings['shadowMode'], SHADOW_MODES, fallbackSettings.shadowMode);
     // A save written before M11 has no callsign; generate one rather than leaving it blank,
     // so an upgrading player is still one click from the arena.
     const storedCallsign = settings['callsign'];
@@ -843,6 +875,26 @@ function normaliseWeaponLoadout(
     else losses.push(`${label} attachment "${String(entry)}" unknown`);
   }
   target.attachments = kept;
+}
+
+/**
+ * v5 to v6 (2026-12): the settings block gains how often the world's shadow is drawn.
+ *
+ * Every existing save was written by a build that only had one behaviour, and this names the
+ * one they are being moved **to** rather than the one they had. That is the whole decision of
+ * this migration, and it is deliberate: `'baked'` is the default because the realtime pass was
+ * about 1,200 of the frame's 1,900 draw calls on Crownstone with nothing to show for it on a
+ * map whose sun never moves, and an upgrading player should get the fixed frame rather than
+ * have to find a setting. Anybody who wants the true silhouette back sets `'realtime'` in
+ * SETTINGS → VIDEO, and that choice then survives every later load.
+ *
+ * A save that somehow already names a mode keeps it. Nothing outside `settings.shadowMode` is
+ * touched.
+ */
+function upgradeV5(raw: Record<string, unknown>): Record<string, unknown> {
+  const settings = isRecord(raw['settings']) ? raw['settings'] : {};
+  if (typeof settings['shadowMode'] === 'string') return raw;
+  return { ...raw, settings: { ...settings, shadowMode: 'baked' } };
 }
 
 /**

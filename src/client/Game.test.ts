@@ -9,6 +9,7 @@ import type { WelcomeInfo } from '../shared/net/Messages';
 import type { SummaryInfo } from '../shared/net/Messages';
 import { MINIMUM_PICTURES, PICTURE_SECONDS } from './ui/MapGallery';
 import { Game } from './Game';
+import { shadowBake } from './engine/ShadowBake';
 import { FakeElement } from './ui/testing/dom';
 
 /**
@@ -2127,5 +2128,30 @@ describe('Game: the map behind the menu, and when it is paid for', () => {
         for (let i = 0; i < 4; i++) r.frame();
 
         expect(backdropOf(r).mapId).not.toBe('');
+    });
+});
+describe('Game: how often the shadow is drawn is a setting, never a measurement', () => {
+    /** The singleton outlives a rig, so every test in here puts it back where it found it. */
+    afterEach(() => {
+        shadowBake.setMode('realtime');
+    });
+
+    it('opens baked, because that is what the save defaults to', () => {
+        rig();
+        expect(shadowBake.report().mode).toBe('baked');
+    });
+
+    it('follows the setting both ways, and nothing else moves it', () => {
+        const r = rig();
+        r.game.applySettings({ shadowMode: 'realtime' });
+        expect(shadowBake.report().mode).toBe('realtime');
+
+        // Thirty frames of a hot machine and a cold one look the same from here: there is no
+        // code path that reads a frame time and picks a tier, and this is the test that says so.
+        for (let i = 0; i < 30; i++) r.frame(50);
+        expect(shadowBake.report().mode).toBe('realtime');
+
+        r.game.applySettings({ shadowMode: 'baked' });
+        expect(shadowBake.report().mode).toBe('baked');
     });
 });

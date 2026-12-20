@@ -636,6 +636,30 @@ describe('VIDEO', () => {
         expect(row(r, 'Shadow quality').choices[SHADOW_QUALITIES.length - 1]?.classList.contains('is-on')).toBe(true);
     });
 
+    it('offers the two shadow update modes, baked first because it is the default', () => {
+        const r = rig();
+        r.settings.show();
+        r.settings.openTab('VIDEO');
+        const picker = row(r, 'Shadow updates');
+        expect(picker.choices.map((c) => c.textContent)).toEqual([
+            'Baked — the world once, movers as blobs',
+            'Realtime — every shadow, every frame',
+        ]);
+        expect(r.profile.settings.shadowMode).toBe('baked');
+        expect(picker.choices[0]?.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('puts realtime back for a player who asks for it', () => {
+        const r = rig();
+        r.settings.show();
+        r.settings.openTab('VIDEO');
+        const realtime = row(r, 'Shadow updates').choices[1];
+        if (realtime === undefined) throw new Error('no realtime choice');
+        fire(realtime, 'click');
+        expect(r.previews[0]?.shadowMode).toBe('realtime');
+        expect(row(r, 'Shadow updates').choices[1]?.classList.contains('is-on')).toBe(true);
+    });
+
     it('names the four colourblind modes by the pair each one gives', () => {
         const r = rig();
         r.settings.show();

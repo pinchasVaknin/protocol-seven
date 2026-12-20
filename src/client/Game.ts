@@ -699,6 +699,11 @@ export class Game {
     this.cameraRig.resize(this.renderer.aspect);
     this.viewmodel.resize(this.renderer.aspect);
     this.renderer.setShadowQuality(s.shadowQuality, this.scene);
+    // How often that shadow is drawn, which is a different question from how good it is. The
+    // call is idempotent, so the common case — settings applied for some unrelated reason —
+    // costs a comparison. `__p7.shadowBake()` overrides it for a session and is overridden
+    // back by the next settings change, which is the right way round for a debug handle.
+    shadowBake.setMode(s.shadowMode);
     // A quality change disposes the render target a frozen map is holding, which would leave
     // the light pointing at nothing. The bake notices this by itself within half a second;
     // saying so here means the picture never has the half-second.
@@ -2122,8 +2127,8 @@ export class Game {
     this.serviceBackdropRequest();
 
     // Before anything is drawn: the bake frame is a frame whose shadow pass is set up by this
-    // call and performed by the render below it. Costs nothing in `realtime`, which is the
-    // default, and nothing on all but one frame in thirty once a map is frozen.
+    // call and performed by the render below it. Costs nothing on all but one frame in thirty
+    // once a map is frozen, and nothing at all for a player who has chosen `realtime`.
     shadowBake.serviceFrame(this.scene, shadowStage);
 
     const world = this.world;

@@ -144,6 +144,27 @@ describe('migrateSave', () => {
     expect(migrateSave(blank, 4, fallback())?.settings.skin).toBe(fallback().skin);
   });
 
+  it('v5 -> v6 opens baked, which is the whole point of the bump', () => {
+    const v5 = { ...saveV2(), version: 5 };
+    const out = migrateSave(v5, 5, fallback());
+    expect(out?.version).toBe(SAVE_VERSION);
+    expect(out?.settings.shadowMode).toBe('baked');
+    // Nothing outside settings.shadowMode moved.
+    expect(out?.settings.fov).toBe(95);
+    expect(out?.settings.shadowQuality).toBe('high');
+    expect(out?.profile.xp).toBe(XP);
+  });
+
+  it('a save that already names a shadow mode keeps it, upgraded or not', () => {
+    const named = {
+      ...saveV2(),
+      version: 5,
+      settings: { ...(saveV2()['settings'] as object), shadowMode: 'realtime' },
+    };
+    expect(migrateSave(named, 5, fallback())?.settings.shadowMode).toBe('realtime');
+    expect(migrateSave({ ...named, version: 6 }, 6, fallback())?.settings.shadowMode).toBe('realtime');
+  });
+
   it('migrates the synthetic v0 the way verify/progression.js expects', () => {
     const v0 = makeSyntheticV0Save();
     const out = migrateSave(v0, 0, fallback());
@@ -701,8 +722,18 @@ describe('normaliseSave: the settings block', () => {
     expect(save.settings.fov).toBe(100);
     expect(save.settings.sensitivity).toBe(defaults.sensitivity);
     expect(save.settings.shadowQuality).toBe(defaults.shadowQuality);
+    expect(save.settings.shadowMode).toBe(defaults.shadowMode);
     expect(save.settings.botDifficulty).toBe(defaults.botDifficulty);
     expect(save.settings.colorblind).toBe(defaults.colorblind);
+  });
+
+  it('keeps a shadow mode it knows and refuses one it does not', () => {
+    const raw = wholeSave();
+    raw['settings'] = { shadowMode: 'realtime' };
+    expect(repair(raw).save.settings.shadowMode).toBe('realtime');
+    const junk = wholeSave();
+    junk['settings'] = { shadowMode: 'cinematic' };
+    expect(repair(junk).save.settings.shadowMode).toBe(fallback().shadowMode);
   });
 
   it('clamps the numeric settings into their own ranges', () => {

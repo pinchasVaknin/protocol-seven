@@ -176,16 +176,17 @@ export function installConsoleApi(game: Game, harness: Harness, matchHarness: Ma
     shadowAudit: () => shadowStage.audit(game.sceneRoot),
     /**
      * The static shadow map: `shadowBake(true)` freezes it, `shadowBake(false)` goes back to
-     * drawing it every frame, `shadowBake()` just reports. Off until somebody asks.
+     * drawing it every frame, `shadowBake()` just reports.
      *
-     * While it is on, nothing the stage calls dynamic has a shadow at all — the contact
-     * shadows that replace them are a later part. That is the point of the switch: it is here
-     * to be looked at next to `false`, on the same frame of the same map.
+     * An override of the `shadowMode` setting, not the setting itself: it lasts until the next
+     * time settings are applied, and it writes nothing to the save. That is deliberate — this
+     * is the handle for looking at one next to the other on the same frame of the same map,
+     * and a debug switch that quietly changed what the player had chosen would be a bug.
+     * `contact` is the blob field that stands in for the frozen movers: `live` should be the
+     * bodies and streak objects on screen, and `overflowed` should be nothing, ever.
      */
     shadowBake: (on?: boolean) => {
       if (on !== undefined) shadowBake.setMode(on ? 'baked' : 'realtime');
-      // The blobs beside the freeze they stand in for: `live` should be the bodies and
-      // streak objects on screen, and `overflowed` should be nothing, ever.
       return { ...shadowBake.report(), contact: game.activeMatch?.contactShadowReport ?? null };
     },
     /** Input latency, in milliseconds and in frames. Needs a live match. */

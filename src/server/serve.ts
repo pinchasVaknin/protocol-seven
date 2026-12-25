@@ -95,15 +95,20 @@ function logBoot(log: ReturnType<typeof logger>, cfg: ServerConfig, hazards: rea
 /**
  * Which build this is, as the host told us at deploy time.
  *
- * Render sets `RENDER_GIT_COMMIT`; other hosts set one of the others, and a local run has none
- * and says so. It is on the boot line because *"is the fix actually deployed?"* has cost this
- * project a full round of debugging more than once — a log you cannot date to a commit is a log
- * you cannot trust, and the answer is one environment variable away.
+ * Render sets `RENDER_GIT_COMMIT` and Railway `RAILWAY_GIT_COMMIT_SHA`; other hosts set one of
+ * the others, and a local run has none and says so. It is on the boot line because *"is the fix
+ * actually deployed?"* has cost this project a full round of debugging more than once — a log you
+ * cannot date to a commit is a log you cannot trust, and the answer is one environment variable
+ * away.
  */
 function buildCommit(): string {
   const env = process.env;
   const sha =
-    env['RENDER_GIT_COMMIT'] ?? env['GIT_COMMIT'] ?? env['SOURCE_VERSION'] ?? env['COMMIT_SHA'];
+    env['RENDER_GIT_COMMIT'] ??
+    env['RAILWAY_GIT_COMMIT_SHA'] ??
+    env['GIT_COMMIT'] ??
+    env['SOURCE_VERSION'] ??
+    env['COMMIT_SHA'];
   return sha === undefined || sha === '' ? 'unknown (no commit in the environment)' : sha.slice(0, 12);
 }
 

@@ -5,6 +5,9 @@ WebSocket on the same port. That is the shape this guide assumes, and it is why 
 address to configure and no CORS to allow — the page and the socket share a scheme, a host and
 a port, so the browser considers them the same origin.
 
+**The free plan is too slow for a live match** (0.1 CPU). [RAILWAY.md](RAILWAY.md) moves the game
+server to Railway's free plan and leaves the page here.
+
 ---
 
 ## Step by step
@@ -100,10 +103,8 @@ widen.
 - **Sleeping ends matches.** Every player is disconnected when it spins down. The arena is
   rebuilt from scratch on wake; nothing persists server-side by design (§6.9 — progression
   lives in the player's own `localStorage`).
-- **512 MB and roughly half a CPU.** Measured on this build: ~35 MB heap, ~0.5 ms per tick with
-  a live match and the arena both running. There is plenty of headroom; the tick loop is the
-  thing to watch, and Render's metrics tab will show CPU throttling as tick jitter if you ever
-  raise `WARMUP_BOTS` or the bot count much.
+- **512 MB and 0.1 CPU.** That is enough for the page and the idle arena and not for a live match:
+  the numbers are in `render.yaml`, above `WARMUP_BOTS`.
 - **Health check.** `/healthz` returns 200 and is answered before anything touches the disk, so
   it stays honest even if a build produced no client.
 

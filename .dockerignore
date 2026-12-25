@@ -1,0 +1,7 @@
+# Only what `npm run build:server` reads goes into the image. See `Dockerfile`.
+*
+!package.json
+!package-lock.json
+!tsconfig*.json
+!vite.server.config.ts
+!src

@@ -26,6 +26,10 @@ In the service's **Variables**, add one:
 |---|---|
 | `ALLOWED_ORIGINS` | The Render address, exactly as the browser shows it: `https://<your-app>.onrender.com`, with no slash at the end |
 
+**Railway copies the variables out of `render.yaml` when it creates the service**, and one of them is
+wrong here: `CLIENT_IP_HEADER` arrives as `cf-connecting-ip`. Set it to `x-real-ip`. `NODE_VERSION`,
+`VITE_SERVER_URL` and `WARMUP_BOTS` do nothing useful here and can go.
+
 Without it every player is refused, and the log says
 `refused a socket from origin ... (ALLOWED_ORIGINS)`. Do not set `PORT`; Railway does.
 `STATIC_DIR` and `CLIENT_IP_HEADER` are set in the `Dockerfile`.
@@ -58,6 +62,10 @@ service is linked to the Blueprint, change it in `render.yaml` too, or the next 
 
 Play a match, then read the `metrics` line in Railway's log. `ticksLate` is a running total: on
 Render it rose by 17-33 a second with one player in a match. Here it should barely move.
+
+Measured on Railway the day it moved (Amsterdam, one headless player from Israel, 280 s, most of it
+in a live match): **one** late tick and none dropped in five minutes, 90 ms round trip, no snapshot
+lost.
 
 Measured before the move (2026-12-25): this image in Docker, one headless player in a match with nine
 bots, a minute each. Held to 0.1 CPU, 1,724 late ticks and 205 dropped. Held to 1 CPU, none of

@@ -266,6 +266,23 @@ interface SkyDef {
    * not one.
    */
   skyline?: SkylineDef;
+  /** Drifting cloud. Omitted for a clear sky. */
+  clouds?: CloudDef;
+}
+
+/**
+ * The clouds, as three numbers (2026-12-26).
+ *
+ * Their shape is the client's one noise tile, the same over every map; what a map chooses is
+ * their colour and how much of the sky they take.
+ */
+export interface CloudDef {
+  /** The lit colour. Brighter than the sky behind it by day, only just by night. */
+  color: number;
+  /** Share of the sky covered, 0 to 1. */
+  coverage: number;
+  /** How solid the thickest part is, 0 to 1. */
+  opacity: number;
 }
 
 /**

@@ -618,7 +618,14 @@ function readEnvironment(raw: unknown, bounds: MapDef['navBounds'] | null, error
       fogColor,
       fogNear,
       fogFar,
-      sky: { zenith, falloff, disc: { color: discColor, sizeDeg, glowDeg, intensity: discIntensity } },
+      sky: {
+        zenith,
+        falloff,
+        disc: { color: discColor, sizeDeg, glowDeg, intensity: discIntensity },
+        // The studio has no cloud control, so a studio map gets fair-weather ones. Coloured by its
+        // own sky light, which is what lights a cloud: a night map's come out dark by themselves.
+        clouds: { color: skyColor, coverage: 0.5, opacity: 0.9 },
+      },
     },
   };
 }

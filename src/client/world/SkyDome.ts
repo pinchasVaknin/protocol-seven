@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 
 import { SKY_LAYER } from '../engine/Renderer';
+import { cloudTexture } from './CloudTexture';
 import { SKY_PROFILE_SAMPLES, skylineProfile } from '../../shared/world/SkyProfile';
 import type { MapDef, Vec3Lit } from '../../shared/world/maps/types';
 //#endregion
@@ -12,6 +13,9 @@ import type { MapDef, Vec3Lit } from '../../shared/world/maps/types';
 /** Dome tessellation. The gradient is per fragment, so this only has to be round. */
 const DOME_SEGMENTS_H = 24;
 const DOME_SEGMENTS_V = 16;
+
+/** Cloud drift: one tile in about eight minutes, which is seen only by somebody who stops to look. */
+const CLOUD_TILES_PER_MS = 1 / 480_000;
 
 /**
  * Direction out of the unit sphere, and the position trick that makes the dome infinite.
@@ -51,6 +55,11 @@ uniform sampler2D uProfile;
 uniform vec3 uSkylineColor;
 uniform float uHasSkyline;
 uniform float uSkylinePeak;
+uniform sampler2D uClouds;
+uniform vec3 uCloudColor;
+uniform float uCloudCoverage;
+uniform float uCloudOpacity;
+uniform vec2 uCloudDrift;
 varying vec3 vDir;
 
 void main() {
@@ -64,6 +73,18 @@ void main() {
   // invisible. The floor costs nothing and removes the case.
   float up = clamp(dir.y, 1e-5, 1.0);
   vec3 col = mix(uHorizon, uZenith, pow(up, uFalloff));
+
+  // Clouds: the view ray met with a flat ceiling, so they crowd together toward the horizon as
+  // real ones do. Two reads of one tile, drifting at different speeds, so the shapes change
+  // rather than slide. No branch: a texture read behind one has no defined mip level.
+  vec2 ceiling = dir.xz / (max(dir.y, 0.0) + 0.16);
+  float puff = texture2D(uClouds, ceiling * 0.09 + uCloudDrift).r * 0.7
+             + texture2D(uClouds, ceiling * 0.27 + uCloudDrift * 1.7).r * 0.3;
+  float edge = 1.0 - uCloudCoverage;
+  // Faded out into the haze low down, which keeps the horizon at the fog colour.
+  float cloud = smoothstep(edge, edge + 0.28, puff) * smoothstep(0.03, 0.3, dir.y) * uCloudOpacity;
+  // The thick middle is a little darker than the edge the light comes through.
+  col = mix(col, uCloudColor * (1.0 - 0.16 * smoothstep(edge + 0.12, edge + 0.4, puff)), cloud);
 
   // The ridge, sampled by azimuth. Everything is a fraction of the feature's own height, so
   // one expression covers a map whose horizon is twenty degrees and one whose horizon is six.
@@ -88,7 +109,7 @@ void main() {
   float c = dot(dir, uSunDir);
   float disc = smoothstep(uDiscCos, uDiscEdge, c);
   float glow = pow(clamp((c - uGlowCos) / max(1.0 - uGlowCos, 1e-4), 0.0, 1.0), 3.0);
-  col += uDiscColor * uDiscIntensity * (disc + 0.35 * glow);
+  col += uDiscColor * uDiscIntensity * (disc * (1.0 - 0.85 * cloud) + 0.35 * glow);
 
   gl_FragColor = vec4(col, 1.0);
 
@@ -106,11 +127,11 @@ void main() {
  * The report: `scene.background` was the fog colour and nothing else, so looking up on Dunes
  * gave a uniform beige rectangle and flying above the map gave a village in a void. This is a
  * gradient dome, a sun disc placed from the map's own key light, and a ridge line past the
- * boundary — one mesh, one draw call, one material, no textures beyond a 512x1 profile.
+ * boundary — one mesh, one draw call, one material, a 512x1 profile and one small cloud tile.
  *
  * ## Three decisions that are not obvious
  *
- * **It never moves, and nothing updates it.** The vertex shader drops the translation out of
+ * **It never moves, and only its clouds' drift is ever updated.** The vertex shader drops the translation out of
  * the model-view matrix and writes `gl_Position = pos.xyww`, which puts every fragment at the
  * far plane centred on the camera. So the dome is at infinity by construction rather than by
  * being large, there is no per-frame `position.copy(camera.position)` to forget, and the free
@@ -141,6 +162,7 @@ export class SkyDome {
   private readonly geometry: THREE.SphereGeometry;
   private readonly material: THREE.ShaderMaterial;
   private readonly profile: THREE.DataTexture | null;
+  private readonly clouds: THREE.DataTexture | null;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -148,8 +170,9 @@ export class SkyDome {
   constructor(def: MapDef) {
     const skyline = def.ambient.sky.skyline;
     this.profile = skyline === undefined ? null : buildProfileTexture(skyline);
+    this.clouds = def.ambient.sky.clouds === undefined ? null : cloudTexture();
     this.material = new THREE.ShaderMaterial({
-      uniforms: skyUniforms(def, this.profile),
+      uniforms: skyUniforms(def, this.profile, this.clouds),
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       side: THREE.BackSide,
@@ -172,6 +195,15 @@ export class SkyDome {
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
     this.mesh.layers.set(SKY_LAYER);
+    // Here rather than in the frame loop, so there is still nothing for a caller to remember.
+    const drift = this.material.uniforms['uCloudDrift']?.value as THREE.Vector2;
+    if (this.clouds !== null) {
+      this.mesh.onBeforeRender = () => {
+        // Wrapped at ten tiles, which is a whole number of them for both reads (1x and 1.7x).
+        const t = performance.now() * CLOUD_TILES_PER_MS;
+        drift.set(t % 10, (t * 0.4) % 10);
+      };
+    }
   }
   //#endregion
 
@@ -186,6 +218,7 @@ export class SkyDome {
     this.geometry.dispose();
     this.material.dispose();
     this.profile?.dispose();
+    this.clouds?.dispose();
   }
   //#endregion
 }
@@ -194,7 +227,11 @@ export class SkyDome {
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
 /** The whole of the map's sky, as the shader's own vocabulary. */
-function skyUniforms(def: MapDef, profile: THREE.DataTexture | null): Record<string, THREE.IUniform> {
+function skyUniforms(
+  def: MapDef,
+  profile: THREE.DataTexture | null,
+  clouds: THREE.DataTexture | null,
+): Record<string, THREE.IUniform> {
   const sky = def.ambient.sky;
   const skyline = sky.skyline;
   const sun = sunDirection(def);
@@ -222,6 +259,11 @@ function skyUniforms(def: MapDef, profile: THREE.DataTexture | null): Record<str
     // The byte in the profile texture is a fraction of this, so the shader multiplies
     // once rather than the generator baking an angle into a range it cannot represent.
     uSkylinePeak: { value: ((skyline?.heightDeg ?? 0) * Math.PI) / 180 },
+    uClouds: { value: clouds },
+    uCloudColor: { value: new THREE.Color(sky.clouds?.color ?? 0x000000) },
+    uCloudCoverage: { value: sky.clouds?.coverage ?? 0 },
+    uCloudOpacity: { value: sky.clouds?.opacity ?? 0 },
+    uCloudDrift: { value: new THREE.Vector2() },
   };
 }
 

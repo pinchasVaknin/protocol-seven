@@ -563,6 +563,8 @@ export const FOUNDRY_MAP: MapDef = {
        * `hardness: 0.72` rather than 1 because a steelworks silhouette is not a row of flat
        * roofs — the ramp between features reads as ducting and conveyors between the towers.
        */
+      // Dusk-lit bellies, a long broken bank: the one thing over this hall that is not a wall.
+      clouds: { color: 0x5b5f72, coverage: 0.56, opacity: 0.8 },
       skyline: { color: 0x141821, heightDeg: 15, count: 13, hardness: 0.72, seed: 4211 },
     },
   },

@@ -209,6 +209,53 @@ describe('SkyDome ridge profile', () => {
   });
 });
 
+describe('SkyDome clouds', () => {
+  const cloudy = (): MapDef => {
+    const def = skyMap();
+    def.ambient.sky.clouds = { color: 0xffffff, coverage: 0.5, opacity: 0.8 };
+    return def;
+  };
+  const draw = (dome: SkyDome): void => {
+    (dome.mesh.onBeforeRender as () => void)();
+  };
+
+  it('draws none, and allocates no tile, for a map that asked for none', () => {
+    const u = uniformsOf(new SkyDome(skyMap()));
+    expect(u['uClouds']?.value).toBeNull();
+    expect(u['uCloudOpacity']?.value).toBe(0);
+  });
+
+  it('uploads a wrapping, mipmapped tile that fills its whole range', () => {
+    const tile = uniformsOf(new SkyDome(cloudy()))['uClouds']?.value as THREE.DataTexture;
+    expect(tile.wrapS).toBe(THREE.RepeatWrapping);
+    expect(tile.wrapT).toBe(THREE.RepeatWrapping);
+    expect(tile.generateMipmaps).toBe(true);
+    const data = tile.image.data as Uint8Array;
+    expect(data.includes(0)).toBe(true);
+    expect(data.includes(255)).toBe(true);
+  });
+
+  it('gives each sky a tile of its own, so freeing one leaves the next map its clouds', () => {
+    const first = new SkyDome(cloudy());
+    const second = new SkyDome(cloudy());
+    expect(uniformsOf(first)['uClouds']?.value).not.toBe(uniformsOf(second)['uClouds']?.value);
+  });
+
+  it('drifts by itself as it is drawn', () => {
+    const dome = new SkyDome(cloudy());
+    const drift = uniformsOf(dome)['uCloudDrift']?.value as THREE.Vector2;
+    draw(dome);
+    expect(drift.x).toBeGreaterThan(0);
+  });
+
+  it('puts clouds over every match map', () => {
+    for (const entry of MAPS) {
+      if (entry.id === 'mp_testbed') continue;
+      expect(uniformsOf(new SkyDome(entry.def))['uCloudOpacity']?.value, entry.id).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('SkyDome over the shipped maps', () => {
   it('pins each map\'s uniforms', () => {
     const rows = MAPS.map((entry) => {
@@ -237,14 +284,15 @@ describe('SkyDome over the shipped maps', () => {
     `);
   });
 
-  it('frees the geometry, the material and the profile', () => {
+  it('frees the geometry, the material, the profile and the clouds', () => {
     const dome = new SkyDome(findMap('mp_dunes').def);
     const freed: string[] = [];
     dome.mesh.geometry.addEventListener('dispose', () => freed.push('geometry'));
     (dome.mesh.material as THREE.Material).addEventListener('dispose', () => freed.push('material'));
     (uniformsOf(dome)['uProfile']?.value as THREE.DataTexture).addEventListener('dispose', () => freed.push('profile'));
+    (uniformsOf(dome)['uClouds']?.value as THREE.DataTexture).addEventListener('dispose', () => freed.push('clouds'));
     dome.dispose();
-    expect(freed.sort()).toEqual(['geometry', 'material', 'profile']);
+    expect(freed.sort()).toEqual(['clouds', 'geometry', 'material', 'profile']);
   });
 
   it('frees cleanly on a map that has no profile to free', () => {

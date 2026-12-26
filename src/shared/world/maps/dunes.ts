@@ -614,6 +614,8 @@ export const DUNES_MAP: MapDef = {
        * the rooftops. Seven smooth features rather than twenty hard ones — a dune field has
        * long wavelengths and no vertical edges, which is exactly what `hardness: 0` is.
        */
+      // Fair-weather scraps. More than this and the hard midday shadows below stop making sense.
+      clouds: { color: 0xfff4e2, coverage: 0.52, opacity: 0.85 },
       skyline: { color: 0xa98a5f, heightDeg: 19, count: 7, hardness: 0, seed: 1571 },
     },
   },

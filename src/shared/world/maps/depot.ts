@@ -928,6 +928,8 @@ export const DEPOT_MAP: MapDef = {
        * and steps at the edge. Twenty-two of them around the circle is roughly a block every
        * sixteen degrees, which reads as a working port rather than as a bar chart.
        */
+      // Thin and few: moonlit scraps, so the sky stays the darkest thing over the yard.
+      clouds: { color: 0x5a6a88, coverage: 0.52, opacity: 0.7 },
       skyline: { color: 0x090e18, heightDeg: 13, count: 22, hardness: 1, seed: 8803 },
     },
   },

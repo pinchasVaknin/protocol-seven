@@ -49,7 +49,7 @@ describe('ClockSync lead', () => {
     // And it gets there: the spike stays in the window, so the wanted lead holds and is reached.
     let previous = clock.leadTicks();
     for (let i = 0; i < 20; i++) {
-      clock.noteStarvation(0);
+      clock.noteStarvation(0, 2);
       const now = clock.leadTicks();
       expect(Math.abs(now - previous)).toBeLessThanOrEqual(1);
       previous = now;
@@ -149,18 +149,31 @@ describe('the margin', () => {
   it('earns lead quickly from reported starvation and gives it back slowly', () => {
     const clock = new ClockSync();
     clock.sample(0, 100, 10_050, 600);
-    clock.noteStarvation(3);
+    clock.noteStarvation(3, 2);
     expect(clock.adaptiveMs).toBe(18);
-    clock.noteStarvation(0);
-    expect(clock.adaptiveMs).toBeCloseTo(17.85, 6);
-    for (let i = 0; i < 200; i++) clock.noteStarvation(0);
+    clock.noteStarvation(0, 2);
+    expect(clock.adaptiveMs).toBeCloseTo(17.9, 6);
+    for (let i = 0; i < 200; i++) clock.noteStarvation(0, 2);
     expect(clock.adaptiveMs).toBe(0);
+  });
+
+  it('gives it back at the same speed whatever the snapshot rate', () => {
+    const leftAfterASecond = (ticksPerSnapshot: number): number => {
+      const clock = new ClockSync();
+      clock.sample(0, 100, 10_050, 600);
+      clock.noteStarvation(3, ticksPerSnapshot);
+      for (let t = 0; t < 60; t += ticksPerSnapshot) clock.noteStarvation(0, ticksPerSnapshot);
+      return clock.adaptiveMs;
+    };
+    expect(leftAfterASecond(3)).toBeCloseTo(15, 6);
+    expect(leftAfterASecond(2)).toBeCloseTo(15, 6);
+    expect(leftAfterASecond(1)).toBeCloseTo(15, 6);
   });
 
   it('caps the earned lead at the margin ceiling', () => {
     const clock = new ClockSync();
     clock.sample(0, 100, 10_050, 600);
-    clock.noteStarvation(60);
+    clock.noteStarvation(60, 2);
     expect(clock.adaptiveMs).toBe(150);
   });
 });
@@ -191,7 +204,7 @@ describe('the tick the client runs at', () => {
     const clock = new ClockSync();
     clock.seed(20_000, 1200, 1000);
     clock.sample(0, 100, 10_050, 600);
-    clock.noteStarvation(5);
+    clock.noteStarvation(5, 2);
     clock.reset();
     expect(clock.synced).toBe(false);
     expect(clock.rttMs).toBe(0);

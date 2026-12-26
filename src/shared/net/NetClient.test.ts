@@ -11,7 +11,7 @@ import { DEFAULT_INTERPOLATION_DELAY_MS } from './Interpolation';
 import { MAX_REWIND_MS } from './Protocol';
 import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
 import { PlayerController } from '../player/PlayerController';
-import { makePlayerSimState } from '../player/PlayerState';
+import { makePlayerSimState, savePlayerSim } from '../player/PlayerState';
 import { ColliderSet } from '../world/ColliderSet';
 import { CollisionWorld } from '../world/CollisionWorld';
 import {
@@ -646,6 +646,37 @@ describe('the snapshot', () => {
       entities: [body(4, (e) => (e.spawnSerial = 2))],
     });
     expect(r.net.prediction.stats.comparisons).toBeGreaterThan(0);
+  });
+
+  it('compares a repeated command at the tick it was repeated on, not the one it came from', () => {
+    const r = rig();
+    r.seat();
+    r.cmd.moveZ = -1;
+    r.snapshot({ owner: makePlayerSimState(), entities: [body(4)] });
+    // What this client predicted, by tick, as the server would hold it had it agreed.
+    const states = new Map<number, ReturnType<typeof makePlayerSimState>>();
+    const record = r.net.prediction.record.bind(r.net.prediction);
+    const seqs = new Map<number, number>();
+    r.net.prediction.record = (cmd, controller) => {
+      const state = makePlayerSimState();
+      savePlayerSim(controller.sim, state);
+      states.set(cmd.tickIndex, state);
+      seqs.set(cmd.tickIndex, cmd.seq);
+      record(cmd, controller);
+    };
+    for (let i = 0; i < 20; i++) {
+      fakeNow += 1000 / 60;
+      r.net.update();
+    }
+    const tick = [...states.keys()].at(-2) as number;
+    // The command for `tick` was late, so the ack is still the one before it.
+    r.snapshot({
+      header: { snapshotId: 2, ackSeq: seqs.get(tick - 1) as number, ackTick: tick },
+      owner: states.get(tick) as ReturnType<typeof makePlayerSimState>,
+      entities: [body(4)],
+    });
+    expect(r.net.prediction.stats.comparisons).toBe(1);
+    expect(r.net.prediction.stats.mispredictions).toBe(0);
   });
 
   it('applies the cheat mask from the snapshot whether or not an owner block rode with it', () => {

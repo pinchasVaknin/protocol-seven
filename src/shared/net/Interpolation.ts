@@ -79,9 +79,9 @@ export interface InterpolatedPose {
  * not there: `extrapolated` and `frozen` mean the render time had run past the newest sample,
  * `stale` means no pair bracketed it, and `empty` means nothing had arrived yet.
  *
- * The reason this exists: the interpolation delay is a fixed 100 ms against a 50 ms snapshot
+ * The reason this exists: the interpolation delay was a fixed 100 ms against a 50 ms snapshot
  * interval, which is Valve's two-intervals default and tolerates exactly one lost snapshot
- * and no jitter. Whether that is actually being exceeded in play is a measurement nobody had
+ * and no jitter. (The interval is 33 ms since 2026-12-26; the delay is still 100.) Whether that is actually being exceeded in play is a measurement nobody had
  * taken, and it has to be taken before the delay is changed.
  */
 export interface InterpolationOutcomes {
@@ -111,7 +111,7 @@ export const DEFAULT_INTERPOLATION_DELAY_MS = 100;
 /** Longest extrapolation past the newest sample before the entity freezes, ms (S4.12). */
 const MAX_EXTRAPOLATION_MS = 250;
 
-/** Samples retained per entity. At 20 Hz this is 1.6 s of history. */
+/** Samples retained per entity. At 30 Hz this is a second of history. */
 const SAMPLES = 32;
 
 /**

@@ -76,14 +76,15 @@ const MAX_MARGIN_MS = 150;
 const STARVATION_GAIN_MS = 6;
 
 /**
- * How fast the earned lead is given back, ms per snapshot.
+ * How fast the earned lead is given back, ms per tick of server time.
  *
- * 0.15 ms at 20 Hz is 3 ms/s, so a tick of earned buffer takes about five seconds to hand
- * back. Deliberately far slower than it is earned: being slightly too far ahead costs a few
+ * 3 ms a second, so a tick of earned buffer takes about five seconds to hand back. Per tick and
+ * not per snapshot, so the snapshot rate is one number on the server and nothing here follows it.
+ * Deliberately far slower than it is earned: being slightly too far ahead costs a few
  * milliseconds of input latency nobody can feel, and being slightly too far behind costs a
  * visible correction. The asymmetry is the whole point.
  */
-const STARVATION_DECAY_MS = 0.15;
+const STARVATION_DECAY_MS_PER_TICK = 0.05;
 
 /**
  * How much of the way to the lead the link asks for the lead in use moves per update (part 5).
@@ -255,16 +256,16 @@ export class ClockSync {
   /**
    * Fold in the server's report of how often this client's commands arrived too late.
    *
-   * Called once per snapshot. Non-zero starvation widens the buffer; zero lets it narrow
+   * Called once per snapshot, with the server ticks since the one before. Non-zero starvation widens the buffer; zero lets it narrow
    * again, so a client that hits one bad second does not carry the extra input latency for
    * the rest of the match.
    */
-  noteStarvation(count: number): void {
+  noteStarvation(count: number, elapsedTicks: number): void {
     if (count > 0) {
       this.adaptiveMs += count * STARVATION_GAIN_MS;
       if (this.adaptiveMs > MAX_MARGIN_MS) this.adaptiveMs = MAX_MARGIN_MS;
     } else {
-      this.adaptiveMs -= STARVATION_DECAY_MS;
+      this.adaptiveMs -= STARVATION_DECAY_MS_PER_TICK * Math.max(0, elapsedTicks);
       if (this.adaptiveMs < 0) this.adaptiveMs = 0;
     }
     this.easeLead();

@@ -4,6 +4,21 @@ import { loadConfig, productionHazards } from './Config';
 /**
  * The settings a production server says out loud at boot (security audit 2026-10-04, S13).
  */
+describe('the snapshot rate', () => {
+  const rate = (hz: string): number => loadConfig({ SNAPSHOT_HZ: hz }).snapshotHz;
+
+  it('is thirty unless the host says otherwise', () => {
+    expect(loadConfig({}).snapshotHz).toBe(30);
+    expect(rate('20')).toBe(20);
+    expect(rate('60')).toBe(60);
+  });
+
+  it('reports the rate that is really sent when the one asked for is not a whole number of ticks', () => {
+    expect(rate('40')).toBe(30);
+    expect(rate('25')).toBe(30);
+  });
+});
+
 describe('productionHazards', () => {
   it('is empty for the shipped defaults and for the Render blueprint', () => {
     expect(productionHazards(loadConfig({}), {})).toEqual([]);

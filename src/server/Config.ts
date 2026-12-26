@@ -56,10 +56,11 @@ export interface ServerConfig {
   /**
    * Snapshots per second (S4.12: 20-30, decoupled from the 60 Hz sim).
    *
-   * Default 20. At 20 Hz a snapshot interval is 50 ms, so the 100 ms interpolation delay
-   * S4.12 asks for is exactly two intervals of buffer — the minimum that survives one
-   * dropped snapshot without the buffer starving. 30 Hz is also legal and gives three
-   * intervals at two-thirds more bandwidth; it is a knob rather than a rewrite.
+   * **`DEFAULT_SNAPSHOT_HZ` below is the only place to change it**; the client is told the rest.
+   * Default 30 since 2026-12-26. At 30 Hz an interval is 33 ms, so the 100 ms interpolation
+   * delay S4.12 asks for holds three of them: two snapshots in a row can be late before a body
+   * has nothing to be drawn between, where 20 Hz ran dry on the second. It was 20 while the
+   * server had a tenth of a CPU to send them with. `SNAPSHOT_HZ=20` puts it back without a build.
    */
   readonly snapshotHz: number;
   /** How far in the past clients render remote entities, ms (S4.12). */
@@ -239,6 +240,17 @@ export interface ServerConfig {
 }
 //#endregion
 
+// ========================================= CONSTANTS ========================================== \\
+//#region Constants
+/**
+ * How many times a second every player is told where everybody is.
+ *
+ * Change it here, or set `SNAPSHOT_HZ` on the host for the same thing without a build. Nothing
+ * else follows it by hand: the server and the client both work the rest out. Use 20, 30 or 60.
+ */
+const DEFAULT_SNAPSHOT_HZ = 30;
+//#endregion
+
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
 //#region Exported Functions
 export function loadConfig(env: Record<string, string | undefined>): ServerConfig {
@@ -263,7 +275,7 @@ export function loadConfig(env: Record<string, string | undefined>): ServerConfi
     modeId,
     bots: intOr(env['BOTS'], 8, 0, 16),
     seed: intOr(env['SEED'], 1, 0, 0x7fff_ffff),
-    snapshotHz: intOr(env['SNAPSHOT_HZ'], 20, 10, 60),
+    snapshotHz: wholeTickRate(intOr(env['SNAPSHOT_HZ'], DEFAULT_SNAPSHOT_HZ, 10, 60)),
     interpolationDelayMs: intOr(env['INTERP_MS'], 100, 0, 500),
     tlsCertPath: blankToUndefined(env['TLS_CERT']),
     tlsKeyPath: blankToUndefined(env['TLS_KEY']),
@@ -383,6 +395,16 @@ export function describeConfig(cfg: ServerConfig): string {
 
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
+/**
+ * The rate the server will really send at: a snapshot goes out every whole number of ticks.
+ *
+ * 60, 30, 20, 15, 12 and 10 are exact. Anything between comes out as its neighbour — 40 is 30 —
+ * and is reported as that, so the boot line never names a rate nobody is getting.
+ */
+function wholeTickRate(hz: number): number {
+  return Math.round(60 / Math.round(60 / hz));
+}
+
 function intOr(raw: string | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);

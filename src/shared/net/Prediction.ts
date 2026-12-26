@@ -280,6 +280,12 @@ export class Prediction {
     slot.used = true;
   }
 
+  /** The command predicted for server tick `tick`, or null when that tick is not held. */
+  seqAtTick(tick: number): number | null {
+    for (const p of this.ring) if (p.used && p.tick === tick) return p.seq;
+    return null;
+  }
+
   /**
    * Apply an authoritative update.
    *

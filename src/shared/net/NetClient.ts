@@ -745,8 +745,8 @@ export class NetClient {
    * How every remote body's pose was produced, summed over the match (2026-10-18).
    *
    * The instrument for the question the interpolation delay raises and cannot answer about
-   * itself. `DEFAULT_INTERPOLATION_DELAY_MS` is 100 ms against a 50 ms snapshot interval —
-   * Valve's two-intervals default, which tolerates exactly one lost snapshot and no jitter.
+   * itself. `DEFAULT_INTERPOLATION_DELAY_MS` is 100 ms, which holds two snapshots at 20 Hz and three
+   * at 30: one or two may be lost or late.
    * Past that the body is extrapolated and then cut back to the truth when the real sample
    * lands, which is what a player reports as other players jumping. Whether that is actually
    * happening, and how often, is a measurement rather than an argument, and this is it.
@@ -1058,6 +1058,7 @@ export class NetClient {
    * client's only direct measure of downstream packet loss.
    */
   private readSnapshotHead(byteLength: number): boolean {
+    const previousTick = this.header.serverTick;
     readSnapshotHeader(this.reader, this.header);
     // Latched here rather than polled by a caller. See `sawMatchOver`.
     if ((this.header.flags & SFlag.MatchOver) !== 0) this.sawMatchOver = true;
@@ -1070,7 +1071,7 @@ export class NetClient {
     this.lastSnapshotId = this.header.snapshotId;
     this.ackSnapshot = this.header.snapshotId;
     this.stats.snapshotsReceived++;
-    this.clock.noteStarvation(this.header.starvation);
+    this.clock.noteStarvation(this.header.starvation, this.header.serverTick - previousTick);
     this.stats.lastSnapshotBytes = byteLength;
     this.snapshotBytesTotal += byteLength;
     this.rateSnapshots++;
@@ -1213,7 +1214,15 @@ export class NetClient {
       return;
     }
 
-    this.prediction.reconcile(this.header.ackSeq, this.owner, this.controller);
+    /**
+     * Compared at the tick the state was simulated on, not at the last command that arrived
+     * (2026-12-26). When a command is late the server repeats the one before it: the state moves on
+     * a tick and `ackSeq` does not, so the comparison was one tick short and pulled a player who had
+     * predicted correctly 7.5 cm back, then forward again. The late command is never applied, so the
+     * prediction for that tick is settled either way. It was as wrong at 20 Hz; 30 Hz showed it more.
+     */
+    const seq = this.prediction.seqAtTick(this.header.ackTick) ?? this.header.ackSeq;
+    this.prediction.reconcile(seq, this.owner, this.controller);
   }
 
   /**

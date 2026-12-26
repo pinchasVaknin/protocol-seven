@@ -93,6 +93,9 @@ export interface FeedbackDeps {
   /** The end of the barrel a body is drawn holding, or false when it is not drawn with one. */
   readonly muzzleOf: (entityId: number, out: THREE.Vector3) => boolean;
 
+  /** The local player's own shot, blade or grenade landed on this body. */
+  readonly onOwnHit: (targetId: number) => void;
+
   /** Called when the local player dies, so `Match` can start its respawn timer. */
   readonly onPlayerKilled: () => void;
   /** Where the audio listener is this frame, for sounds with no located source. */
@@ -318,6 +321,8 @@ export class MatchFeedback extends Disposable {
     this.deps.weaponAudio.playFleshImpact(p.x, p.y, p.z, p.zone === 'head');
     if (!this.deps.identity.is(p.sourceId)) return;
     this.markOwnHit(p);
+    // Not the player's sentry: its hits are the turret's, not something they are looking at.
+    if (!p.autonomous) this.deps.onOwnHit(p.targetId);
   };
 
   private readonly onEntityKilled = (p: { targetId: number }): void => {

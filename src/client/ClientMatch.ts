@@ -1556,6 +1556,7 @@ export class Match {
             identity: this.identity,
             bodyAt: (entityId) => this.bodyAt(entityId),
             muzzleOf: (entityId, out) => this.botRenderer.muzzleOf(entityId, out),
+            onOwnHit: (entityId) => this.botRenderer.markHit(entityId),
             onPlayerKilled: () => this.life.onPlayerKilled(),
             listener: () => this.listenerAt,
         });

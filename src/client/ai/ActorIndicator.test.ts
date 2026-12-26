@@ -5,7 +5,14 @@ import type { TeamRelation } from '../../shared/ui/TeamColour';
 import type { ActorAvatar, ActorIndicatorAnchor, ActorIndicatorFrameAnchor } from '../characters/ActorAvatar';
 import { ACTOR_INDICATOR_LAYER } from '../engine/Renderer';
 import { cssHex, palette } from '../ui/Palette';
-import { ActorIndicator, buildActorIndicatorAssets, type ActorIndicatorAssets, type ActorIndicatorState } from './ActorIndicator';
+import {
+  ActorIndicator,
+  ENEMY_LABEL_HIT_SECONDS,
+  ENEMY_LABEL_RANGE,
+  buildActorIndicatorAssets,
+  type ActorIndicatorAssets,
+  type ActorIndicatorState,
+} from './ActorIndicator';
 
 /**
  * This file reaches `document` only to make a canvas and ask it for a 2D context, so a
@@ -289,6 +296,49 @@ describe('ActorIndicator visibility', () => {
     indicator.update(state({ participating: false }), stubAvatar(), DT, perspective());
     indicator.update(state(), stubAvatar(), DT, perspective());
     expect(indicator.group.visible).toBe(true);
+  });
+});
+
+describe('ActorIndicator label range', () => {
+  const near = { z: -(ENEMY_LABEL_RANGE - 1) };
+  const far = { z: -(ENEMY_LABEL_RANGE + 1) };
+  const label = (i: ActorIndicator): THREE.Object3D | undefined => i.group.children[0];
+
+  it('drops an enemy label past the range and keeps the shoulder marks', () => {
+    const indicator = new ActorIndicator(1, assets);
+    indicator.update(state(), stubAvatar(near), DT, perspective());
+    expect(label(indicator)?.visible).toBe(true);
+    indicator.update(state(), stubAvatar(far), DT, perspective());
+    expect(label(indicator)?.visible).toBe(false);
+    expect(indicator.group.visible).toBe(true);
+    expect(indicator.group.children[1]?.visible).toBe(true);
+  });
+
+  it('keeps a team-mate label at any distance', () => {
+    const indicator = new ActorIndicator(1, assets);
+    indicator.update(state({ relation: 'FRIENDLY' }), stubAvatar({ z: -90 }), DT, perspective());
+    expect(label(indicator)?.visible).toBe(true);
+  });
+
+  it('brings it back for a while on a hit, with the health it has now', () => {
+    const indicator = new ActorIndicator(1, assets);
+    indicator.update(state(), stubAvatar(far), DT, perspective());
+    expect(repaints()).toBe(0);
+    indicator.markHit();
+    const frames = Math.round(ENEMY_LABEL_HIT_SECONDS / DT);
+    for (let i = 0; i < frames - 2; i++) indicator.update(state({ healthFraction: 0.5 }), stubAvatar(far), DT, perspective());
+    expect(label(indicator)?.visible).toBe(true);
+    expect(repaints()).toBeGreaterThan(0);
+    for (let i = 0; i < 4; i++) indicator.update(state({ healthFraction: 0.5 }), stubAvatar(far), DT, perspective());
+    expect(label(indicator)?.visible).toBe(false);
+  });
+
+  it('forgets the hit when the body dies', () => {
+    const indicator = new ActorIndicator(1, assets);
+    indicator.markHit();
+    indicator.update(state({ participating: false }), stubAvatar(far), DT, perspective());
+    indicator.update(state(), stubAvatar(far), DT, perspective());
+    expect(label(indicator)?.visible).toBe(false);
   });
 });
 

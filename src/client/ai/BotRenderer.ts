@@ -265,6 +265,11 @@ export class BotRenderer {
         return this.avatars.get(entityId)?.getMuzzle(out) ?? false;
     }
 
+    /** The local player hit this body, which brings its name and health back at a distance. */
+    markHit(entityId: number): void {
+        this.indicators.get(entityId)?.markHit();
+    }
+
     dispose(): void {
         for (const mesh of this.avatars.values()) {
             mesh.group.removeFromParent();

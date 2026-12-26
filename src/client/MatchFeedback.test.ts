@@ -33,6 +33,7 @@ type Calls = string[];
 
 interface Rig {
     readonly muzzles: Map<number, [number, number, number]>;
+    readonly ownHits: number[];
     readonly feedback: MatchFeedback;
     readonly bus: GameBus;
     readonly camera: THREE.PerspectiveCamera;
@@ -89,6 +90,7 @@ function rig(): Rig {
     const bodies = new Map<number, BodyPose>([[OTHER, { x: 10, y: 0, z: 10, eyeHeight: 1.6 }]]);
     const muzzles = new Map<number, [number, number, number]>();
     const killed: number[] = [];
+    const ownHits: number[] = [];
     const bus = createGameBus();
     const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 500);
     camera.position.set(0, 1.6, 0);
@@ -139,6 +141,7 @@ function rig(): Rig {
         onPlayerKilled: (): void => {
             killed.push(1);
         },
+        onOwnHit: (id) => ownHits.push(id),
         muzzleOf: (entityId, out) => {
             const at = muzzles.get(entityId);
             if (at === undefined) return false;
@@ -150,6 +153,7 @@ function rig(): Rig {
 
     return {
         muzzles,
+        ownHits,
         feedback,
         bus,
         camera,
@@ -432,6 +436,9 @@ describe('damage the local player dealt', () => {
         const turret = rig();
         turret.bus.emit(EV.DamageDealt, damaged({ autonomous: true }));
         expect(only(turret, 'hud.showHitmarker')[0]!.endsWith('true)')).toBe(true);
+        // Only the player's own hit brings an enemy's name and health back.
+        expect(own.ownHits).toHaveLength(1);
+        expect(turret.ownHits).toEqual([]);
     });
 
     /** Debris comes back along the shot, so the puff faces the shooter. */

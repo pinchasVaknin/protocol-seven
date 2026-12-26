@@ -11,7 +11,7 @@
  * twice the plan's size, the palette's red exactly (see the pad note below), its halo doubled, and it has the plan's
  * screen-space floor: below `PAD_MIN_SCREEN_FRACTION` of the frame height the whole frame is
  * scaled up so the pad holds ~6 px at 1080p. At range that is a red dot on the shoulder rather
- * than nothing, and the nameplate (1.28 m wide, ~25 px at 50 m) remains the tell.
+ * than nothing. Past `ENEMY_LABEL_RANGE` it is the only tell an enemy has.
  */
 
 // ========================================== IMPORTS =========================================== \\
@@ -73,6 +73,14 @@ export interface ActorIndicatorState {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/**
+ * How near an enemy has to be for their name and health to show, metres (the human, 2026-12-26).
+ * Further off only the red shoulder marks are left. Team-mates keep theirs at any distance.
+ */
+export const ENEMY_LABEL_RANGE = 20;
+/** How long the name and health stay up on an enemy the local player just hit, at any distance. */
+export const ENEMY_LABEL_HIT_SECONDS = 3;
+
 const MARKER_ANCHORS = INDICATOR_FRAME_ANCHORS;
 
 /** The pad: 10 × 6 × 1 cm, long side down the arm, thin side out of the sleeve (+Z). */
@@ -193,6 +201,8 @@ export class ActorIndicator {
   private paintedRelation: TeamRelation | null = null;
   private paintedPaletteSerial = -1;
   private wasVisible = false;
+  /** Seconds left of `ENEMY_LABEL_HIT_SECONDS`. */
+  private hitSeconds = 0;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -244,6 +254,7 @@ export class ActorIndicator {
     if (!state.participating || !avatar.getIndicatorAnchor('head', this.head)) {
       this.group.visible = false;
       this.wasVisible = false;
+      this.hitSeconds = 0;
       return;
     }
 
@@ -259,7 +270,14 @@ export class ActorIndicator {
     // Hostile bodies wear the pads; friendly ones rely on the plate.
     this.placePads(state.relation === 'HOSTILE', avatar, camera);
     this.advanceShownHealth(clamp01(state.healthFraction), dt);
-    this.repaintIfChanged(normaliseName(state.displayName), state.relation);
+    this.hitSeconds = Math.max(0, this.hitSeconds - dt);
+    this.label.visible = this.labelShown(state.relation, camera);
+    if (this.label.visible) this.repaintIfChanged(normaliseName(state.displayName), state.relation);
+  }
+
+  /** The local player hit this body: its name and health come back for a while. */
+  markHit(): void {
+    this.hitSeconds = ENEMY_LABEL_HIT_SECONDS;
   }
 
   dispose(): void {
@@ -295,6 +313,12 @@ export class ActorIndicator {
     halo.layers.set(ACTOR_INDICATOR_LAYER);
     frame.add(halo, pad);
     return { frame, pad, halo };
+  }
+
+  /** Without a camera there is no distance to judge by, so the label stays. */
+  private labelShown(relation: TeamRelation, camera?: THREE.PerspectiveCamera): boolean {
+    if (relation !== 'HOSTILE' || this.hitSeconds > 0 || camera === undefined) return true;
+    return this.head.distanceTo(camera.position) <= ENEMY_LABEL_RANGE;
   }
 
   /** The nameplate hangs a fixed clearance above the head landmark. */

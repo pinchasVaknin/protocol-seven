@@ -85,7 +85,7 @@ export const GREYBOX_MAP: MapDef = {
    * shadows this room has no reason to have.
    */
   lights: [
-    { kind: 'hemisphere', skyColor: 0xa8bcd8, groundColor: 0x55575e, intensity: 1.6 },
+    { kind: 'hemisphere', skyColor: 0xa8bcd8, groundColor: 0x6b6e77, intensity: 3.2 },
     {
       kind: 'directional',
       color: 0xffe9cf,
@@ -99,7 +99,7 @@ export const GREYBOX_MAP: MapDef = {
     skyColor: 0xa8bcd8,
     // In step with the hemisphere above: `ambient` is the fog and the sky the room is seen
     // against, and leaving it dark would have put a lit room inside a black box (round 5, F6).
-    groundColor: 0x55575e,
+    groundColor: 0x6b6e77,
     fogColor: 0x1b2028,
     fogNear: 34,
     fogFar: 96,

@@ -832,8 +832,13 @@ export const DEPOT_MAP: MapDef = {
      * The ground term carries proportionally more than the sky term, unchanged from M8's
      * reasoning and still right: a cargo yard at night is lit from below by its own asphalt,
      * and the surfaces that were unplayable were the ones facing downward and sideways.
+     *
+     * **2026-12-26: the reading that paragraph asks for is of the walls.** `readability` reads
+     * the ground, and the ground was fine; played, the container sides and the perimeter were
+     * near-black and a dark uniform in front of them had no outline. A side takes the average of
+     * the two colours and nothing from a high moon, so this term is the only light it has.
      */
-    { kind: 'hemisphere', skyColor: 0x6d7f9c, groundColor: 0x4d5766, intensity: 1.2 },
+    { kind: 'hemisphere', skyColor: 0x6d7f9c, groundColor: 0x6c7890, intensity: 4.6 },
     {
       kind: 'directional',
       color: 0x9fb4d8,
@@ -890,7 +895,7 @@ export const DEPOT_MAP: MapDef = {
     // far half of the yard back where it started, and the fix would have looked partial for
     // the third time.
     skyColor: 0x6d7f9c,
-    groundColor: 0x4d5766,
+    groundColor: 0x6c7890,
     fogColor: 0x2c3444,
     // Pushed out from 38 m. The yard's diagonal is about 89 m, so a fog starting at 38 was
     // greying the middle of the map — on a night map that reads as the darkness the report

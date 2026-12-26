@@ -504,9 +504,13 @@ export const FOUNDRY_MAP: MapDef = {
    *
    * The fog also mattered more than it looked: `fogNear` at 38 m on a 62 m map was greying
    * out the far half of every lane. Pushed back to 55.
+   *
+   * Raised again on 2026-12-26, from the human's *"the maps really are dark there"*. It is the
+   * fill once more, and this time its ground half too: a wall takes the average of the two
+   * colours, so a brown-black ground term held every wall down however blue the sky was.
    */
   lights: [
-    { kind: 'hemisphere', skyColor: 0x9db4d0, groundColor: 0x4a4038, intensity: 1.35 },
+    { kind: 'hemisphere', skyColor: 0x9db4d0, groundColor: 0x6b6258, intensity: 3.1 },
     {
       kind: 'directional',
       color: 0xffe3c2,
@@ -524,7 +528,7 @@ export const FOUNDRY_MAP: MapDef = {
   ],
   ambient: {
     skyColor: 0x9db4d0,
-    groundColor: 0x4a4038,
+    groundColor: 0x6b6258,
     fogColor: 0x272b33,
     fogNear: 55,
     fogFar: 150,

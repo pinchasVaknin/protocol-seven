@@ -60,6 +60,7 @@ export class CharacterSkin {
   private holding: PoseClip['hand'] = 'weapon';
   private knife: THREE.Object3D | null = null;
   private knifeTemplate: THREE.Object3D | null = null;
+  private readonly leftHand: THREE.Object3D;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -82,6 +83,7 @@ export class CharacterSkin {
     this.weaponSocket.add(this.supportGripTarget);
     this.root.add(instance);
     this.supportHandConstraint = new WeaponSupportHandConstraint(this.root, this.supportGripTarget, rig.supportHand);
+    this.leftHand = requiredBone(instance, rig.supportHand.handBone, rig.id);
     this.headBone = requiredBone(instance, rig.indicators.headBone, rig.id);
     this.shoulderFrames = {
       leftShoulder: padNode(instance, rig.indicators.leftShoulder, 'left', rig.id),
@@ -124,7 +126,8 @@ export class CharacterSkin {
     this.supportGripTarget.position.copy(asset.supportAnchor).sub(asset.gripAnchor);
     this.supportGripTarget.position.z -= shift;
     this.supportGripTarget.visible = true;
-    this.hasSupportGrip = true;
+    // The other hand has the shield, so it is not brought to the pistol.
+    this.hasSupportGrip = asset.shield === undefined;
     // A weapon that arrives mid-throw (its file landing, a respawn) arrives put away.
     this.weaponSocket.add(weapon);
     this.weapon = weapon;
@@ -198,6 +201,11 @@ export class CharacterSkin {
   solveSupportHand(_distSq: number): void {
     if (!this.hasSupportGrip || this.weaponAway || this.holding !== 'weapon') return;
     this.supportHandConstraint.solve(_distSq);
+  }
+
+  /** Where the left hand is in the world, as the last frame posed it. */
+  getLeftHand(position: THREE.Vector3): void {
+    this.leftHand.getWorldPosition(position);
   }
 
   /** The muzzle of the weapon in the hand, in the world, as the last frame posed it. */

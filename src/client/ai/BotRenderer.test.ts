@@ -592,6 +592,8 @@ describe('BotRenderer GLB avatars', () => {
       },
       setWeapon: (): undefined => undefined,
       setThrow: (): undefined => undefined,
+      setKnife: (): undefined => undefined,
+      setWorking: (): undefined => undefined,
       setVisible: (on: boolean): undefined => {
         group.visible = on;
         return undefined;

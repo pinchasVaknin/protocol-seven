@@ -54,6 +54,8 @@ export interface HeldWeaponAsset {
   readonly supportAnchor: THREE.Vector3;
   /** Where a round leaves it. */
   readonly muzzleAnchor: THREE.Vector3;
+  /** A plate on the other arm, its middle at the origin and its face to -Z. Absent for every weapon but one. */
+  readonly shield?: THREE.Object3D;
 }
 
 /**
@@ -78,8 +80,15 @@ export interface ActorAvatar {
   readonly group: THREE.Group;
   readonly isDying: boolean;
 
-  /** Put this in the body's hands, or empty them. Idempotent for an unchanged weapon id. */
-  setWeapon(weapon: HeldWeaponAsset | null): void;
+  /**
+   * Put this in the body's hands, or empty them. Idempotent for an unchanged weapon id. `swap` lets
+   * a body that already holds another one be seen changing them.
+   */
+  setWeapon(weapon: HeldWeaponAsset | null, swap?: boolean): void;
+  /** The knife this body swings, or null while its file has not arrived. Idempotent. */
+  setKnife(template: THREE.Object3D | null): void;
+  /** This body is planting or defusing. Idempotent. */
+  setWorking(on: boolean): void;
   /**
    * The hand off the weapon for a throw (2026-09-28). `weaponAway` takes the weapon out of the
    * hand for the whole of it — draw, cook, swing and the follow-through after — and `grenade` is

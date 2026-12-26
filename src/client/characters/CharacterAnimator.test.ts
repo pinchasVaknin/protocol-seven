@@ -271,25 +271,67 @@ describe('CharacterAnimator: the crouch edge', () => {
   });
 });
 
-describe('CharacterAnimator: the knife', () => {
+describe('CharacterAnimator: the hand-made clips', () => {
+  const act = (a: CharacterAnimator): string | null =>
+    (a as unknown as { act: { playing: { name: string } | null } }).act.playing?.name ?? null;
+
   it('swings once and does not swing again while the bit is still up', () => {
     const a = animator();
     run(a, {}, STILL, 0.3);
-    a.setLocomotion(input({ meleeing: true }), STILL, true, false, FRAME);
-    expect(transition(a)).toBe('meleeStand');
-    const first = (a as unknown as { transition: { action: unknown } | null }).transition?.action;
-    a.setLocomotion(input({ meleeing: true }), STILL, true, false, FRAME);
-    expect((a as unknown as { transition: { action: unknown } | null }).transition?.action).toBe(first);
+    run(a, { meleeing: true }, STILL, 0.2);
+    expect(act(a)).toBe('knifeSwing');
+    expect(a.holding).toBe('knife');
+    run(a, { meleeing: true }, STILL, 0.6);
+    expect(act(a)).toBeNull();
+    expect(a.holding).toBe('weapon');
+    run(a, {}, STILL, FRAME);
+    run(a, { meleeing: true }, STILL, FRAME);
+    expect(act(a)).toBe('knifeSwing');
   });
 
-  it('can swing again once the bit has cleared and come back', () => {
+  it('swings crouched, in the air and on the run, and leaves the legs alone', () => {
+    for (const stance of ['CROUCH', 'AIRBORNE', 'STAND'] as const) {
+      const a = animator();
+      run(a, { stance }, 5, 0.6);
+      const legs = transition(a);
+      run(a, { stance, meleeing: true }, 5, FRAME);
+      expect(act(a), stance).toBe('knifeSwing');
+      expect(transition(a), stance).toBe(legs);
+    }
+  });
+
+  it('puts the throw ahead of the knife, as the simulation does', () => {
+    const a = animator();
+    run(a, { throwing: true, meleeing: true }, STILL, 0.1);
+    expect(act(a)).toBeNull();
+  });
+
+  it('draws the old weapon until the swap is at its lowest', () => {
     const a = animator();
     run(a, {}, STILL, 0.3);
-    a.setLocomotion(input({ meleeing: true }), STILL, true, false, FRAME);
-    const latched = (a as unknown as { gestureLatch: unknown }).gestureLatch;
-    expect(latched).toBe('meleeStand');
-    a.setLocomotion(input(), STILL, true, false, FRAME);
-    expect((a as unknown as { gestureLatch: unknown }).gestureLatch).toBeNull();
+    a.beginSwap();
+    expect(a.lowering).toBe(true);
+    run(a, {}, STILL, 0.2);
+    expect(a.lowering).toBe(false);
+    run(a, { firing: true }, STILL, FRAME);
+    expect(act(a)).toBeNull();
+  });
+
+  it('works on the bomb for as long as it is told to', () => {
+    const a = animator();
+    a.setWorking(true);
+    run(a, {}, STILL, 4);
+    expect(act(a)).toBe('workOnBomb');
+    a.setWorking(false);
+    run(a, {}, STILL, FRAME);
+    expect(act(a)).toBeNull();
+  });
+
+  it('drops all of it on a death', () => {
+    const a = animator();
+    a.beginSwap();
+    a.beginDeath(input(), 0);
+    expect(a.lowering).toBe(false);
   });
 });
 

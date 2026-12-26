@@ -1,0 +1,24 @@
+{
+  "name": "shieldCarry",
+  "note": "The riot shield out in front on the left arm, the pistol past its right edge.",
+  "start": "idleWeaponReadyPistol",
+  "covers": "upper",
+  "hand": "weapon",
+  "loop": true,
+  "seconds": 2,
+  "frames": [
+    {
+      "at": 0,
+      "ease": "smooth",
+      "turns": {
+        "Spine1": [4, -10, 0],
+        "LeftHand": [26.6, -3.2, -6.8],
+        "LeftForeArm": [-7.1, 2.8, -29.5],
+        "LeftArm": [2.4, 0.1, 2.4],
+        "RightHand": [48.8, 24.4, -28.8],
+        "RightForeArm": [-6.2, 4, 21],
+        "RightArm": [-15, 1, -2.4]
+      }
+    }
+  ]
+}

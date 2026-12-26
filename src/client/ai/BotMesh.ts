@@ -298,6 +298,11 @@ export class BotMesh implements ActorAvatar {
     if (this.weapon !== null) this.weapon.visible = !weaponAway;
   }
 
+  /** The boxes have no arm to swing or to work with. */
+  setKnife(): void {}
+
+  setWorking(): void {}
+
   /** Start the fall. `dx/dz` is the direction the killing round was travelling. */
   beginDeath(dx: number, dz: number, variant: number, _animation: ActorAnimationInput): void {
     const len = Math.hypot(dx, dz);

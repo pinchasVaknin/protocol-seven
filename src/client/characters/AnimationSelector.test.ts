@@ -8,11 +8,11 @@ import {
   isRunLoop,
   selectAction,
   selectDeath,
-  selectGesture,
   selectGroundTransition,
   selectLocomotion,
   selectStanceTransition,
   selectThrowClip,
+  selectUpperBodyStart,
 } from './AnimationSelector';
 import { CHARACTER_DEFINITIONS, type CharacterAnimationId } from './CharacterCatalog';
 
@@ -124,30 +124,12 @@ describe('the stance transition follows the weapon', () => {
   });
 });
 
-describe('selectGesture', () => {
-  it('never owns the body for a throw — that is the upper-body layer', () => {
-    // The whole-body throw froze the legs for as long as a grenade was held (bug 1, 2026-09-28).
-    expect(selectGesture(input({ throwing: true }), STILL)).toBeNull();
-    expect(selectGesture(input({ throwing: true }), WALKING)).toBeNull();
-    expect(selectGesture(input({ throwing: true, stance: 'CROUCH' }), STILL)).toBeNull();
-  });
-
-  it('puts the throw ahead of the knife, as the simulation does', () => {
-    // `ClientMatch` refuses a swing while the thrower is busy, so a body with both bits up is
-    // cooking a grenade and the swing it is drawn taking would be one that never happened.
-    expect(selectGesture(input({ throwing: true, meleeing: true }), STILL)).toBeNull();
-  });
-
-  it('swings standing only', () => {
-    expect(selectGesture(input({ meleeing: true }), STILL)).toBe('meleeStand');
-    expect(selectGesture(input({ meleeing: true }), RUNNING)).toBe('meleeStand');
-    expect(selectGesture(input({ meleeing: true, stance: 'CROUCH' }), STILL)).toBeNull();
-    expect(selectGesture(input({ meleeing: true, stance: 'AIRBORNE' }), STILL)).toBeNull();
-  });
-
-  it('is null when the body is doing neither', () => {
-    expect(selectGesture(input(), STILL)).toBeNull();
-    expect(selectGesture(input({ reloading: true, reloadSeconds: 2 }), STILL)).toBeNull();
+describe('selectUpperBodyStart', () => {
+  it('kneels under a low body and stands under any other', () => {
+    expect(selectUpperBodyStart(input())).toBe('idleWeaponReady');
+    expect(selectUpperBodyStart(input({ stance: 'AIRBORNE' }))).toBe('idleWeaponReady');
+    expect(selectUpperBodyStart(input({ stance: 'CROUCH' }))).toBe('crouchIdleAiming');
+    expect(selectUpperBodyStart(input({ stance: 'CROUCH' }), true)).toBe('crouchIdleAimingPistol');
   });
 });
 

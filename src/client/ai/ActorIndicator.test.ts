@@ -103,6 +103,8 @@ function stubAvatar(options: StubOptions = {}): ActorAvatar {
     isDying: false,
     setWeapon: (): undefined => undefined,
     setThrow: (): undefined => undefined,
+    setKnife: (): undefined => undefined,
+    setWorking: (): undefined => undefined,
     setVisible: (): undefined => undefined,
     setLife: (): undefined => undefined,
     resetAnimation: (): undefined => undefined,

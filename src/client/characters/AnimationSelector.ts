@@ -138,28 +138,14 @@ export function selectStanceTransition(low: boolean, pistol: boolean): Character
 }
 
 /**
- * The one-shot that **owns** the body for its whole length, or null. Distinct from
- * `selectAction`, and the distinction is what the clip does when the input stops saying so.
+ * The pose a hand-made upper-body clip is laid over: kneeling on a low body, standing on any other.
  *
- * A reload that is cancelled is over, and abandoning its clip is correct. A knife swing is the
- * opposite: the flag clearing is the end of the swing, and the clip is fitted to it. So a gesture
- * is handed to the animator's transition channel, which holds the body until the clip finishes.
- *
- * **The throw is not a gesture any more** (2026-09-28, the human's bug 1). It owned the whole
- * body: the legs froze in the wind-up for as long as a grenade was held, and every step, stop or
- * jump started the wind-up again. It is the upper-body layer now — see `selectThrowClip` and
- * `ThrowLayer` — and the legs keep whatever this file says about locomotion.
- *
- * Priority is the simulation's own: `ClientMatch` blocks a swing while the thrower is busy and
- * cancels a reload on either, so a body with the throw bit up swings nothing.
+ * The knife used to be a whole-body library clip that only a standing body could play, and which
+ * stopped the legs of a running one. It is an upper-body clip now (`KNIFE_SWING`), over any legs.
  */
-export function selectGesture(input: ActorAnimationInput, planarSpeed: number): CharacterAnimationId | null {
-  void planarSpeed;
-  if (input.throwing) return null;
-  // No crouched knife clip, and none while airborne: the body keeps its loop, exactly as it
-  // does for a reload the library cannot draw.
-  if (input.meleeing && !isLowStance(input) && !isAirborne(input)) return 'meleeStand';
-  return null;
+export function selectUpperBodyStart(input: ActorAnimationInput, pistol = false): CharacterAnimationId {
+  if (isLowStance(input)) return pistol ? 'crouchIdleAimingPistol' : 'crouchIdleAiming';
+  return pistol ? 'idleWeaponReadyPistol' : 'idleWeaponReady';
 }
 
 /**
@@ -197,8 +183,8 @@ export function selectDeath(input: Pick<ActorAnimationInput, 'stance'>): Charact
  * or walking. A reload while running, sliding or crouch-walking has no clip and is not drawn;
  * the body keeps its locomotion loop, as it did before the slot existed.
  *
- * The throw and the melee got their bits with protocol 20 and are **not** here: they outlive the
- * input that starts them, which an action does not. See `selectGesture`.
+ * The throw and the melee got their bits with protocol 20 and are **not** here: they are the upper
+ * body's, over whatever the legs do. See `ThrowLayer` and `PoseLayer`.
  */
 export function selectAction(input: ActorAnimationInput, planarSpeed: number): CharacterAnimationId | null {
   if (!input.reloading) return null;

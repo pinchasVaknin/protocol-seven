@@ -8,6 +8,8 @@ import { relationTo, type ViewerContext } from '../../shared/ui/TeamColour';
 import { ActorIndicator, buildActorIndicatorAssets } from './ActorIndicator';
 import { BotMesh, buildBotAssets, type BotAssets } from './BotMesh';
 import { buildHeldWeapon, heldWeaponMaterial } from '../weapons/WeaponMesh';
+import { buildShieldModel, type ShieldModel } from '../weapons/ShieldMesh';
+import { PISTOL_DEFAULT } from '../../shared/weapons/WeaponDefs';
 import { anyWeaponDef } from '../../shared/weapons/AnyWeapon';
 import type { WeaponAssetService } from '../weapons/WeaponAssetService';
 import type { ActorAvatar, HeldEquipmentAsset, HeldWeaponAsset } from '../characters/ActorAvatar';
@@ -48,6 +50,9 @@ const SPECTATOR_BODY_CLEARANCE = 0.55;
  * the camera is on would disappear for being in the same column of air.
  */
 const BODY_REACH = 2.1;
+
+/** The killstreak that is a plate on one arm and the sidearm in the other hand. */
+const SHIELD_WEAPON_ID = 'streak_shield';
 //#endregion
 
 // ===================================== CLASS BotRenderer ====================================== \\
@@ -109,6 +114,10 @@ export class BotRenderer {
     /** One grenade per equipment id, for the bodies throwing one. The file is the asset service's. */
     private readonly grenades = new Map<string, HeldEquipmentAsset>();
     private readonly grenadesAsked = new Set<string>();
+    /** The riot shield as the bodies carry it, once somebody has one and its file has arrived. */
+    private shieldModel: ShieldModel | null = null;
+    /** The body that is planting or defusing, or -1. */
+    private workingId = -1;
     private readonly weaponMaterial: THREE.Material;
     /** GLB avatars once ready; `BotMesh` instances are the safe procedural fallback. */
     private readonly avatars = new Map<number, ActorAvatar>();
@@ -180,6 +189,11 @@ export class BotRenderer {
         this.eyesOf = entityId;
     }
 
+    /** Which body is planting or defusing this frame; -1 for none. */
+    setWorking(entityId: number): void {
+        this.workingId = entityId;
+    }
+
     /** The scene node holding one side's bodies. See `groupA`. */
     groupFor(team: BotTeam): THREE.Group {
         return team === 'A' ? this.groupA : this.groupB;
@@ -206,7 +220,9 @@ export class BotRenderer {
             this.applyEvents(actor, mesh, animation);
             // Cheap and idempotent: `setWeapon` returns immediately unless the id actually moved,
             // which it does once per body per life rather than once per frame.
-            mesh.setWeapon(this.heldWeapon(actor.weaponId));
+            mesh.setWeapon(this.heldWeapon(actor.weaponId), true);
+            mesh.setKnife(this.weaponAssets?.knife() ?? null);
+            mesh.setWorking(actor.entityId === this.workingId);
             // The throw has the hand from the draw to the end of the follow-through, and the grenade is
             // in it until it leaves. Idempotent too: both change a handful of times per throw.
             mesh.setThrow(animation.throwing, this.heldGrenade(actor.heldEquipmentId));
@@ -288,6 +304,8 @@ export class BotRenderer {
         // built, releases it there.
         for (const weapon of this.weapons.values()) weapon.geometry.dispose();
         this.weapons.clear();
+        this.shieldModel?.dispose();
+        this.shieldModel = null;
         // The grenades are the asset service's templates, held by reference; nothing here to free.
         this.grenades.clear();
         this.indicatorAssets.dispose();
@@ -528,33 +546,48 @@ export class BotRenderer {
         if (weaponId === null) return null;
         const existing = this.weapons.get(weaponId);
         if (existing !== undefined) return existing;
-        const built = buildHeldWeapon(weaponId);
+        // Behind the shield it is the sidearm that is in the hand; the plate is on the other arm.
+        const shielded = weaponId === SHIELD_WEAPON_ID;
+        const inHand = shielded ? PISTOL_DEFAULT.id : weaponId;
+        const built = buildHeldWeapon(inHand);
+        const forget = (): void => {
+            if (this.weapons.get(weaponId) === asset) this.weapons.delete(weaponId);
+        };
         // The weapon's own file for the bodies when it has arrived (M19, stage 3); the primitives
         // until then, and the cache entry dropped when the file lands so the next frame's
         // `setWeapon` sees a new asset and swaps the mesh.
-        const lod = this.weaponAssets?.lod(weaponId) ?? null;
-        if (lod === null && this.weaponAssets !== null && this.weaponAssets.statusFor(weaponId) !== 'none') {
-            void this.weaponAssets.preloadLod(weaponId).then(
-                () => {
-                    if (this.weapons.get(weaponId) === asset) this.weapons.delete(weaponId);
-                },
-                () => undefined,
-            );
+        const lod = this.weaponAssets?.lod(inHand) ?? null;
+        if (lod === null && this.weaponAssets !== null && this.weaponAssets.statusFor(inHand) !== 'none') {
+            void this.weaponAssets.preloadLod(inHand).then(forget, () => undefined);
         }
+        const shield = shielded ? this.shieldOnArm(forget) : undefined;
         const asset: HeldWeaponAsset = {
             weaponId,
             // `anyWeaponDef`: a remote body carrying a killstreak weapon is armed like any other,
             // and reading only the loadout table would draw it empty-handed.
-            weaponClass: anyWeaponDef(weaponId)?.class ?? null,
+            weaponClass: anyWeaponDef(inHand)?.class ?? null,
             geometry: built.geometry,
             material: this.weaponMaterial,
             template: lod?.scene ?? null,
             gripAnchor: lod?.gripAnchor ?? built.gripAnchor,
             supportAnchor: lod?.supportAnchor ?? built.supportAnchor,
             muzzleAnchor: lod?.muzzleAnchor ?? built.muzzleAnchor,
+            ...(shield === undefined ? {} : { shield }),
         };
         this.weapons.set(weaponId, asset);
         return asset;
+    }
+
+    /** The plate for a body's arm: its file, or the slab until `arrived` is called. */
+    private shieldOnArm(arrived: () => void): THREE.Object3D {
+        if (this.shieldModel !== null) return this.shieldModel.root;
+        const template = this.weaponAssets?.shield() ?? null;
+        if (template !== null) {
+            this.shieldModel = buildShieldModel(template);
+            return this.shieldModel.root;
+        }
+        void this.weaponAssets?.preloadShield().then(arrived, () => undefined);
+        return new THREE.Mesh(buildHeldWeapon(SHIELD_WEAPON_ID).geometry, this.weaponMaterial);
     }
 
     /**

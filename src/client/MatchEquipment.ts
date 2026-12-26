@@ -410,7 +410,7 @@ export class MatchEquipment extends Disposable {
     this.intent.targetZ = bb.lastKnownZ;
     this.intent.sinceSeen = bb.sinceLos;
 
-    this.botThrower.consider(
+    const threw = this.botThrower.consider(
       bot,
       bot.tierName,
       this.deps.tiers[bot.tierName],
@@ -420,6 +420,7 @@ export class MatchEquipment extends Disposable {
       // One evaluation per bot every `bots.length` ticks.
       DT * bots.length,
     );
+    if (threw) bot.noteThrow();
   }
 
   private stepFlash(): void {

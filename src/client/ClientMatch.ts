@@ -2385,6 +2385,8 @@ export class Match {
         this.range?.updateVisuals(alpha, camera);
         // The body a dead player is watching through is not drawn (M17, C2) — see `BotRenderer.eyesOf`.
         this.botRenderer.setEyesOf(this.spectatorTargetId);
+        const bomb = this.mode.bombInfo;
+        this.botRenderer.setWorking(bomb !== null && bomb.interactFraction > 0 ? bomb.interactEntity : -1);
         this.botRenderer.update(alpha, dt, camera, contact);
         this.fx.aim = this.visual.adsFraction;
         this.fx.update(dt, camera.position);

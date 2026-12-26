@@ -101,12 +101,12 @@ export function writeBot(e: EntitySnapshot, b: Bot): void {
     (weapon.adsFraction > 0.5 ? EFlag.Ads : 0) |
     (sim.sprintActive || sim.tacSprintActive ? EFlag.Sprinting : 0) |
     (sim.grounded ? EFlag.Grounded : 0) |
+    (b.animation.throwing ? EFlag.Throwing : 0) |
     EFlag.Bot |
     (b.team === 'B' ? EFlag.TeamB : 0);
-  // A bot's throw has no arm (`BotThrower`), and the record is pooled: a slot a player's cook
-  // left behind must not put a grenade in the next bot's hand.
+  // The arm follows a grenade that has already gone (`Bot.noteThrow`), so the hand is empty.
   e.heldEquipment = 255;
-  e.throwPhase = 0;
+  e.throwPhase = THROW_PHASES.indexOf(b.animation.throwPhase);
   copyVisual(e, b.visual);
 }
 

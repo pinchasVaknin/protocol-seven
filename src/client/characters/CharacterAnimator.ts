@@ -8,15 +8,18 @@ import {
   isRunLoop,
   selectAction,
   selectDeath,
-  selectGesture,
   selectGroundTransition,
   selectLocomotion,
   selectStanceTransition,
+  selectUpperBodyStart,
 } from './AnimationSelector';
 import { variantFor } from './AnimationVariant';
 import type { ActorAnimationInput } from '../../shared/ai/BotVisualState';
 import { DEFAULT_MOVEMENT_CONFIG } from '../../shared/player/MovementConfig';
 import { MELEE_SWING_SECONDS } from '../../shared/weapons/Melee';
+import type { PoseClip } from './PoseClip';
+import { KNIFE_SWING, SHIELD_CARRY, WEAPON_SWAP, WORK_ON_BOMB } from './PoseClips';
+import { PoseLayer } from './PoseLayer';
 import { ThrowLayer } from './ThrowLayer';
 //#endregion
 
@@ -143,6 +146,9 @@ const LOOP_SETTLE_SECONDS = 0.1;
  * reported, four times.
  */
 const AIR_POSE_WATCHDOG_SECONDS = 1.5;
+
+/** How far through the swap clip the weapon is lowest, which is when one becomes the other. */
+const SWAP_AT = 0.34;
 //#endregion
 
 // ================================== CLASS CharacterAnimator =================================== \\
@@ -158,7 +164,7 @@ const AIR_POSE_WATCHDOG_SECONDS = 1.5;
  *    the only thing here that does. See `setLocomotion` for the two reasons;
  * 3. a **transition**: a one-shot that owns the body until its clip finishes, with the requested
  *    loop waiting behind it. The crouch edge drives it (`standToCrouch` / `crouchToStand`, in the
- *    held weapon's version), and so does a knife swing;
+ *    held weapon's version);
  * 2b. the **slide**, which owns the body from the tick the stance says `SLIDE` to the tick it
  *    says anything else, and is fitted to the slide rather than played at its authored speed —
  *    see `SLIDE_CLIP_WINDOW`. It is not a transition because it does not finish on its own: the
@@ -170,13 +176,10 @@ const AIR_POSE_WATCHDOG_SECONDS = 1.5;
  *    says the actor is doing it, then hands back to the loop;
  * 5. the **locomotion loop** the selector names.
  *
- * The line between 3 and 4 is what the clip does when the input stops saying so: a cancelled
- * reload is over and abandoning its clip is right, while a swing is fitted to the swing and ends
- * with it.
- *
  * And over all five, on the upper body only, the **throw** (`ThrowLayer`, 2026-09-28): the spine
  * and the arms posed from the throw clip after the mixer has posed everything else, so a grenade is
- * held, cooked and thrown over whatever the legs are doing.
+ * held, cooked and thrown over whatever the legs are doing. Under it, the same way, the hand-made
+ * clips (`PoseLayer`, 2026-12-26): a knife swing, a weapon change, hands on a bomb, a shield arm.
  *
  * Which variant of a slot plays is `variantFor`'s answer from `setLife` (M13 Phase D); this
  * class never chooses one itself.
@@ -198,13 +201,14 @@ export class CharacterAnimator {
   /** The upper body while a grenade is out. See `ThrowLayer`. */
   private readonly throwLayer: ThrowLayer;
   private wasAirborne = false;
-  /**
-   * The gesture slot the current transition came from, held until its input clears.
-   *
-   * A knife swing is 0.54 s and its clip, fitted, is 0.54 s, so without this the flag would still
-   * be up on the frame the clip ended and the body would swing forever.
-   */
-  private gestureLatch: CharacterAnimationId | null = null;
+  /** The upper body while it does one of `PoseClips`' acts. */
+  private readonly act: PoseLayer;
+  /** The upper body behind a riot shield, under everything else it does. */
+  private readonly carry: PoseLayer;
+  /** The knife bit as it was last frame: one swing for each time it comes up. */
+  private wasSwinging = false;
+  private working = false;
+  private shielded = false;
   /** Seconds the raw ground state has disagreed with `wasAirborne`. See `GROUND_EDGE_GRACE`. */
   private airborneHeldFor = 0;
   /** Seconds this body has been drawn in the air pose. See `AIR_POSE_WATCHDOG_SECONDS`. */
@@ -258,6 +262,8 @@ export class CharacterAnimator {
     this.mixer = new THREE.AnimationMixer(root);
     this.mixer.addEventListener('finished', this.onFinished);
     this.throwLayer = new ThrowLayer(root, clips);
+    this.act = new PoseLayer(root, clips, definition.rig.animationTranslationScale);
+    this.carry = new PoseLayer(root, clips, definition.rig.animationTranslationScale);
   }
   //#endregion
 
@@ -275,6 +281,31 @@ export class CharacterAnimator {
   get supportsWeaponSupportGrip(): boolean {
     const active = this.active;
     return active !== null && active.definition.weaponReady;
+  }
+
+  /** What the act in progress has in the hand. */
+  get holding(): PoseClip['hand'] {
+    return this.act.playing?.hand ?? 'weapon';
+  }
+
+  /** A swap is on its way down: the old weapon is still the one to draw. */
+  get lowering(): boolean {
+    return this.act.playing === WEAPON_SWAP && this.act.progress < SWAP_AT;
+  }
+
+  /** The body is changing weapons. A knife swing or a throw in progress has the hands, and keeps them. */
+  beginSwap(): void {
+    if (this.act.playing === null) this.act.play(WEAPON_SWAP);
+  }
+
+  /** The body is planting or defusing. */
+  setWorking(on: boolean): void {
+    this.working = on;
+  }
+
+  /** The body has a riot shield on its arm. */
+  setShielded(on: boolean): void {
+    this.shielded = on;
   }
 
   /**
@@ -318,8 +349,6 @@ export class CharacterAnimator {
     const rawAirborne = isAirborne(input);
     if (!rawAirborne) this.airPoseDistrusted = false;
     const airborne = this.settleAirborne(rawAirborne && !this.airPoseDistrusted, dt);
-    const gesture = selectGesture(input, planarSpeed);
-    if (gesture === null) this.gestureLatch = null;
 
     // The crouch edge has an authored transition in each direction (M13 D; before the
     // library had `standToCrouch`, the way down was `crouchToStand` played backwards, and the
@@ -331,11 +360,6 @@ export class CharacterAnimator {
     if (!this.handleGroundOrSlideEdge(sliding, airborne, desired)) {
       if (this.transition !== null) {
         this.pendingLocomotion = desired;
-      } else if (gesture !== null && this.gestureLatch !== gesture) {
-        this.gestureLatch = gesture;
-        const started = this.begin(gesture, desired);
-        // A swing is fitted to the swing, like a reload.
-        fitToSeconds(started.action, MELEE_SWING_SECONDS);
       } else if (airborne) {
         // Still off the ground with the launch finished: hold its clamped last frame, which is
         // the air pose, and ask for nothing else. Measured in a live match before this branch
@@ -357,6 +381,8 @@ export class CharacterAnimator {
     this.wasAirborne = airborne;
     // Whatever the legs were just given, the arms are the throw's while a grenade is out.
     this.throwLayer.step(input, planarSpeed, dt);
+    this.stepAct(input, dt);
+    this.stepCarry(input, dt);
   }
 
   /**
@@ -369,10 +395,11 @@ export class CharacterAnimator {
     this.dead = true;
     // A body falls as the death clip has it, arms and all.
     this.throwLayer.reset();
+    this.act.reset();
+    this.carry.reset();
     this.pendingLocomotion = null;
     this.transition = null;
     this.slide = null;
-    this.gestureLatch = null;
     this.action = null;
     const id = selectDeath(input);
     const count = this.clips.get(id)?.length ?? 0;
@@ -405,8 +432,10 @@ export class CharacterAnimator {
     this.airPoseHeldFor = 0;
     this.airPoseDistrusted = false;
     this.throwLayer.reset();
+    this.act.reset();
+    this.carry.reset();
+    this.wasSwinging = false;
     this.transition = null;
-    this.gestureLatch = null;
     this.action = null;
     this.pendingLocomotion = null;
     this.slide = null;
@@ -426,7 +455,10 @@ export class CharacterAnimator {
 
   update(dt: number): void {
     if (dt > 0) this.mixer.update(dt);
-    // After the mixer, which has just posed every bone: the throw takes the upper body over it.
+    // After the mixer, which has just posed every bone: the acts and then the throw take the
+    // upper body over it.
+    this.carry.apply();
+    this.act.apply();
     this.throwLayer.apply();
   }
 
@@ -445,6 +477,38 @@ export class CharacterAnimator {
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
   /**
+   * Which of `PoseClips`' acts has the upper body. A throw outranks them all, as it does in the
+   * simulation, and a slide lays the whole body down; a swing outranks the bomb and the swap.
+   */
+  private stepAct(input: ActorAnimationInput, dt: number): void {
+    const start = selectUpperBodyStart(input);
+    const playing = this.act.playing;
+    if (input.throwing || input.stance === 'SLIDE') {
+      this.act.release();
+    } else if (input.meleeing && !this.wasSwinging) {
+      this.act.play(KNIFE_SWING, MELEE_SWING_SECONDS, start);
+    } else if (this.working) {
+      if (playing === null) this.act.play(WORK_ON_BOMB, undefined, start);
+    } else if (playing === WORK_ON_BOMB || (playing === WEAPON_SWAP && input.firing)) {
+      // Done with the bomb, or already shooting with what it was still bringing up.
+      this.act.release();
+    }
+    this.wasSwinging = input.meleeing;
+    this.act.over(start);
+    this.act.step(dt);
+  }
+
+  /** The shield arm, except while the library has a reload to show with those hands. */
+  private stepCarry(input: ActorAnimationInput, dt: number): void {
+    const start = selectUpperBodyStart(input, true);
+    const wanted = this.shielded && !input.reloading && input.stance !== 'SLIDE';
+    if (!wanted) this.carry.release();
+    else if (this.carry.playing === null) this.carry.play(SHIELD_CARRY, undefined, start);
+    this.carry.over(start);
+    this.carry.step(dt);
+  }
+
+  /**
    * The three branches that answer to a *change of footing*, in their priority order. True when
    * one of them took the frame.
    *
@@ -454,8 +518,8 @@ export class CharacterAnimator {
    * touched down — a 330 ms hop played half a launch and went back to idle. The second is the
    * standing rule of this area: leaving or meeting the ground moves the hitbox layout, and a body
    * drawn in a pose its boxes disagree with is the defect M13 C2 found on the sliding body. A
-   * gesture or a stance transition already playing is dropped here. A throw is not: it is the
-   * upper body's (`ThrowLayer`), and it carries on over the jump.
+   * stance transition already playing is dropped here. A throw or a knife swing is not: it is the
+   * upper body's, and it carries on over the jump.
    *
    * It also outranks the crouch edge, and `wasLow` is advanced by the caller either way — so a
    * body that jumps out of a kneel does not stand up in mid-air and does not owe a

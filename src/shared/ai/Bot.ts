@@ -9,7 +9,7 @@ import { Btn, isDown, type MutableInputCommand, type InputCommand } from '../cor
 import { angleDelta, clamp } from '../core/MathUtil';
 import { DT } from '../core/Loop';
 import { Rng } from '../core/Rng';
-import type { ThrowPhase } from '../equipment/ThrowController';
+import { THROW_FOLLOW_THROUGH, THROW_RELEASE_TIME, type ThrowPhase } from '../equipment/ThrowController';
 import { Health, type HealthConfig } from '../player/Health';
 import type { MovementConfig } from '../player/MovementConfig';
 import { PlayerController } from '../player/PlayerController';
@@ -145,9 +145,8 @@ export class Bot implements Combatant, PathClient {
     reloading: false,
     reloadSeconds: 0,
     firing: false,
-    // A bot has neither equipment nor a knife (`BotBrain` presses neither button), so these are
-    // constants rather than reads. They are here because the contract is shared with a remote
-    // human, who has both — see `RemoteActor.animation`.
+    // A bot has no knife (`BotBrain` never presses the button), and its throw is only the arm
+    // following a grenade that has already gone: see `noteThrow`.
     throwing: false,
     throwPhase: 'IDLE',
     meleeing: false,
@@ -155,6 +154,9 @@ export class Bot implements Combatant, PathClient {
   /** A bot's grenades leave through `BotThrower` with no arm to hold them. See `RenderableActor`. */
   readonly heldEquipmentId = null;
   readonly rng: Rng;
+
+  /** Seconds left of the arm going through a throw. Drawn, and nothing else: see `noteThrow`. */
+  private throwSeconds = 0;
 
   /** Live-tunable: the debug panel can promote a bot mid-match. */
   tierName: BotTier;
@@ -373,6 +375,8 @@ export class Bot implements Combatant, PathClient {
     state.reloading = weapon.reloading;
     state.reloadSeconds = weapon.reloading ? weapon.reloadDuration : 0;
     state.firing = isDown(this.cmd.buttons, Btn.Fire);
+    state.throwing = this.throwSeconds > 0;
+    state.throwPhase = this.throwSeconds > THROW_FOLLOW_THROUGH ? 'THROWING' : 'IDLE';
     return state;
   }
 
@@ -504,6 +508,7 @@ export class Bot implements Combatant, PathClient {
   onKilled(dx: number, dz: number, respawnSeconds: number): void {
     if (!this.alive) return;
     this.alive = false;
+    this.throwSeconds = 0;
     this.deaths++;
     this.respawnTimer = respawnSeconds;
     this.deadTime = 0;
@@ -544,6 +549,16 @@ export class Bot implements Combatant, PathClient {
     v.flinchDirZ = dz;
   }
 
+  /**
+   * `BotThrower` has just thrown a grenade for this bot, so its arm is seen throwing one.
+   *
+   * It is drawn and it changes nothing: the grenade left on the tick it was decided, and the bot
+   * goes on moving and shooting as it did before there was an arm to see.
+   */
+  noteThrow(): void {
+    this.throwSeconds = THROW_RELEASE_TIME + THROW_FOLLOW_THROUGH;
+  }
+
   noteStateChange(from: BotState, to: BotState): void {
     evBotState.entityId = this.entityId;
     evBotState.from = from;
@@ -563,6 +578,7 @@ export class Bot implements Combatant, PathClient {
     this.prevScale = this.currScale;
 
     this.health.step();
+    if (this.throwSeconds > 0) this.throwSeconds = Math.max(0, this.throwSeconds - DT);
 
     if (!this.alive) {
       this.deadTime += DT;

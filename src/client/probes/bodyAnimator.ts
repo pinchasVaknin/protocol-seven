@@ -368,6 +368,7 @@ function goTo(index: number): void {
   frameIndex = Math.max(0, Math.min(clip.frames.length - 1, index));
   time = frame().at;
   playing = false;
+  poseBody(0);
   draw();
 }
 
@@ -773,8 +774,7 @@ function tick(now: number): void {
 
 const files = (await (await fetch('/__poses')).json()) as unknown[];
 saved = files.map(readPoseClip).sort((a, b) => a.name.localeCompare(b.name));
-const wanted = new URLSearchParams(window.location.search).get('clip');
-const first = saved.find((c) => c.name === wanted) ?? saved[0];
+const first = saved[0];
 if (first !== undefined) clip = structuredClone(first);
 draw();
 await loadBody();

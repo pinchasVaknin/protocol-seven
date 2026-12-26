@@ -48,7 +48,6 @@ export type CharacterAnimationId =
   | 'throwStand'
   | 'throwWalk'
   | 'throwCrouch'
-  | 'meleeStand'
   | 'idleWeaponReadyPistol'
   | 'walkWeaponReadyPistol'
   | 'runWeaponReadyPistol'
@@ -312,7 +311,6 @@ const MIXAMO_ANIMATIONS: Readonly<Record<CharacterAnimationId, CharacterAnimatio
   throwStand: slot('throwStand', 'oneShot', 'actions/Idle_Throw'),
   throwWalk: slot('throwWalk', 'oneShot', 'actions/Walk_Throw'),
   throwCrouch: slot('throwCrouch', 'oneShot', 'actions/Crouch_Idle_Throw'),
-  meleeStand: slot('meleeStand', 'oneShot', 'actions/Idle_Melee'),
   idleWeaponReadyPistol: slot('idleWeaponReadyPistol', 'weaponReadyLoop', 'locomotion/stand/Idle_Aiming_Pistol'),
   walkWeaponReadyPistol: slot('walkWeaponReadyPistol', 'weaponReadyLoop', 'locomotion/stand/Walk_Aiming_Pistol'),
   runWeaponReadyPistol: slot('runWeaponReadyPistol', 'weaponReadyLoop', 'locomotion/stand/Run_Aiming_Pistol', 'locomotion/stand/Sprint_Aiming_Pistol'),

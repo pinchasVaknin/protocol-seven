@@ -36,6 +36,8 @@ export interface StartingPose {
 //#region Constants
 const FADE_IN_SECONDS = 0.07;
 const FADE_OUT_SECONDS = 0.16;
+/** From one starting pose to another, when the body crouches or stands up under a clip. */
+const RESTART_SECONDS = 0.15;
 
 const scratch = new THREE.Quaternion();
 const moved = new THREE.Vector3();
@@ -49,6 +51,9 @@ export class PoseLayer {
   private readonly starts = new Map<CharacterAnimationId, StartingPose | null>();
   private clip: PoseClip | null = null;
   private start: CharacterAnimationId = 'idleWeaponReady';
+  /** The starting pose being left, and how far the new one has taken over. */
+  private oldStart: CharacterAnimationId = 'idleWeaponReady';
+  private startT = 1;
   private time = 0;
   /** Clip seconds per second, so a clip can be fitted to what it depicts. */
   private rate = 1;
@@ -82,6 +87,7 @@ export class PoseLayer {
   play(clip: PoseClip, seconds = clip.seconds, start = clip.start): void {
     this.clip = clip;
     this.start = start;
+    this.startT = 1;
     this.time = 0;
     this.rate = clip.seconds / Math.max(1e-3, seconds);
     this.leaving = false;
@@ -89,7 +95,10 @@ export class PoseLayer {
 
   /** The body crouched or stood up meanwhile: carry on, over the other starting pose. */
   over(start: CharacterAnimationId): void {
+    if (start === this.start) return;
+    this.oldStart = this.start;
     this.start = start;
+    this.startT = 0;
   }
 
   /** Give the body back, from wherever the clip is. */
@@ -109,6 +118,7 @@ export class PoseLayer {
     if (clip === null) return;
     const step = Math.max(0, dt);
     this.time += step * this.rate;
+    this.startT = Math.min(1, this.startT + step / RESTART_SECONDS);
     if (clip.loop) {
       this.time %= clip.seconds;
     } else if (this.time >= clip.seconds) {
@@ -123,7 +133,9 @@ export class PoseLayer {
 
   /** Write the pose over the mixer's. Called after `mixer.update`. */
   apply(): void {
-    if (this.clip !== null) this.pose(this.clip, this.time, this.weight, this.start);
+    if (this.clip === null) return;
+    if (this.startT < 1) this.pose(this.clip, this.time, this.weight, this.oldStart);
+    this.pose(this.clip, this.time, this.weight * this.startT, this.start);
   }
 
   /** Put the body in one moment of a clip. The page scrubs with this; `apply` is it, played. */

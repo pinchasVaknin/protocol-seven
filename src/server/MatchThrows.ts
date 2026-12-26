@@ -153,7 +153,7 @@ export class MatchThrows {
     this.throwIntent.targetZ = bb.lastKnownZ;
     this.throwIntent.sinceSeen = bb.sinceLos;
 
-    this.botThrower.consider(
+    const threw = this.botThrower.consider(
       bot,
       bot.tierName,
       this.deps.tiers[bot.tierName],
@@ -163,6 +163,7 @@ export class MatchThrows {
       // One evaluation per bot every `bots.length` ticks.
       DT * bots.length,
     );
+    if (threw) bot.noteThrow();
   }
 
   /** This player's inventory, for the crate that refills it. Created on first use. */

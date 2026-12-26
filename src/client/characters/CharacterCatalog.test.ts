@@ -129,9 +129,9 @@ describe('CharacterCatalog: the animation slots', () => {
     for (const definition of ALL) expect(definition.animations, definition.id).toBe(animations);
   });
 
-  it('has 28 slots behind 33 clips', () => {
-    expect(slots.length).toBe(28);
-    expect(Object.values(animations).flat().length).toBe(33);
+  it('has 27 slots behind 32 clips', () => {
+    expect(slots.length).toBe(27);
+    expect(Object.values(animations).flat().length).toBe(32);
   });
 
   it('never leaves a slot empty, which is what lets the selector’s answer be used directly', () => {
@@ -183,7 +183,7 @@ describe('CharacterCatalog: the animation slots', () => {
     expect(multi.length).toBe(4);
     // Four slots carrying five extra clips means one of them has three variants.
     const extra = multi.reduce((sum, slot) => sum + animations[slot].length - 1, 0);
-    expect(extra).toBe(33 - 28);
+    expect(extra).toBe(32 - 27);
     for (const slot of multi) {
       const urls = animations[slot].map((v) => v.url);
       expect(new Set(urls).size, slot).toBe(urls.length);

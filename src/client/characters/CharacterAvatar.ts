@@ -28,6 +28,9 @@ const UP = new THREE.Vector3(0, 1, 0);
  * under it — with room for a frame that arrives late. See `measurePlanarSpeed`.
  */
 const MAX_PLAUSIBLE_SPEED = 12;
+
+/** Metres from the left hand to the middle of the shield it carries: the plate is in front of the arm. */
+const SHIELD_FROM_HAND = new THREE.Vector3(0.02, 0.02, -0.1);
 //#endregion
 
 // =================================== CLASS CharacterAvatar ==================================== \\
@@ -59,6 +62,10 @@ export class CharacterAvatar implements ActorAvatar {
   private armed = false;
   /** Whether the body is holding a sidearm, which has locomotion clips of its own. */
   private pistol = false;
+  /** What the body was last told to hold, and what is drawn: a swap holds the second back. */
+  private wanted: HeldWeaponAsset | null = null;
+  private drawn: HeldWeaponAsset | null = null;
+  private shield: THREE.Object3D | null = null;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -77,10 +84,22 @@ export class CharacterAvatar implements ActorAvatar {
     return this.animator.isDying;
   }
 
-  setWeapon(weapon: HeldWeaponAsset | null): void {
-    this.skin.setWeapon(weapon);
-    this.armed = weapon !== null;
-    this.pistol = weapon?.weaponClass === 'PISTOL';
+  setWeapon(weapon: HeldWeaponAsset | null, swap = false): void {
+    const before = this.wanted;
+    if (weapon === before) return;
+    this.wanted = weapon;
+    // Not on the first frame of a life: a body that has just appeared was not holding the last one.
+    const another = weapon !== null && before !== null && weapon.weaponId !== before.weaponId;
+    if (swap && another && this.seeded && !this.isDying) this.animator.beginSwap();
+    if (weapon === null || !this.animator.lowering) this.drawWanted();
+  }
+
+  setKnife(template: THREE.Object3D | null): void {
+    this.skin.setKnife(template);
+  }
+
+  setWorking(on: boolean): void {
+    this.animator.setWorking(on);
   }
 
   setThrow(weaponAway: boolean, grenade: HeldEquipmentAsset | null): void {
@@ -155,6 +174,8 @@ export class CharacterAvatar implements ActorAvatar {
   ): void {
     const planarSpeed = this.measurePlanarSpeed(x, z, dt);
     this.animator.setLocomotion(animation, planarSpeed, this.armed, this.pistol, dt);
+    if (!this.animator.lowering) this.drawWanted();
+    this.skin.setHolding(this.animator.holding);
     this.animator.update(dt);
 
     this.group.position.set(x, y, z);
@@ -180,6 +201,7 @@ export class CharacterAvatar implements ActorAvatar {
       const distSq = camera !== undefined ? this.group.position.distanceToSquared(camera.position) : 0;
       this.skin.solveSupportHand(distSq);
     }
+    this.placeShield();
   }
 
   dispose(): void {
@@ -192,6 +214,28 @@ export class CharacterAvatar implements ActorAvatar {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  /** The weapon the body was told to hold, into its hands. */
+  private drawWanted(): void {
+    const weapon = this.wanted;
+    if (weapon === this.drawn) return;
+    this.drawn = weapon;
+    this.skin.setWeapon(weapon);
+    this.armed = weapon !== null;
+    this.pistol = weapon?.weaponClass === 'PISTOL';
+    this.shield?.removeFromParent();
+    this.shield = weapon?.shield?.clone(true) ?? null;
+    if (this.shield !== null) this.group.add(this.shield);
+    this.animator.setShielded(this.shield !== null);
+  }
+
+  /** The plate goes where the arm goes and stays upright, facing the way the body faces. */
+  private placeShield(): void {
+    if (this.shield === null) return;
+    this.group.updateWorldMatrix(true, true);
+    this.skin.getLeftHand(this.shield.position);
+    this.group.worldToLocal(this.shield.position).add(SHIELD_FROM_HAND);
+  }
+
   private measurePlanarSpeed(x: number, z: number, dt: number): number {
     if (!this.seeded) {
       this.lastX = x;

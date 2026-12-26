@@ -532,6 +532,24 @@ describe('what a renderer and the brain read off a bot', () => {
   });
 });
 
+describe('a bot whose grenade has just gone', () => {
+  it('is drawn throwing for a moment, and not once it is dead', () => {
+    const { bot } = spawned();
+    bot.noteThrow();
+    expect(bot.animation.throwing).toBe(true);
+    expect(bot.animation.throwPhase).toBe('THROWING');
+    for (let i = 0; i < 15; i++) bot.beginTick();
+    expect(bot.animation.throwing).toBe(true);
+    expect(bot.animation.throwPhase).toBe('IDLE');
+    for (let i = 0; i < 15; i++) bot.beginTick();
+    expect(bot.animation.throwing).toBe(false);
+
+    bot.noteThrow();
+    bot.onKilled(0, 1, 5);
+    expect(bot.animation.throwing).toBe(false);
+  });
+});
+
 describe('the path client role', () => {
   it('rewinds the cursor when a route arrives', () => {
     const { bot } = spawned();

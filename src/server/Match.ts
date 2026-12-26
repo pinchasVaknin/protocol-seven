@@ -1525,11 +1525,11 @@ export class ServerMatch extends Disposable {
   }
 
   /**
-   * One swing's tick, with the world put where the swinger saw it on the tick that strikes.
+   * One swing's tick, with the world put where the swinger saw it on the ticks that strike.
    *
    * The same lag compensation a round gets (S4.13), and for the same reason: a body two metres
-   * away at a sprint is a metre from where the client drew it. On that one tick and no other,
-   * because the rest of a swing touches nothing.
+   * away at a sprint is a metre from where the client drew it. On those ticks and no
+   * others, because the rest of a swing touches nothing.
    */
   private stepKnife(player: NetPlayer, pressed: boolean): void {
     const sim = player.controller.sim;

@@ -813,7 +813,7 @@ describe('ServerMatch', () => {
     it('lands after the wind-up and not on the press', () => {
       const d = duel();
       hold(d, Btn.Melee, 1.3);
-      for (let i = 0; i < STRIKE_TICKS - 2; i++) hold(d, 0, 1.3);
+      for (let i = 0; i < STRIKE_TICKS - 4; i++) hold(d, 0, 1.3);
       expect(d.dealt).toBe(0);
       for (let i = 0; i < 3; i++) hold(d, 0, 1.3);
       expect(d.dealt).toBeGreaterThan(0);
@@ -886,8 +886,8 @@ describe('ServerMatch', () => {
       hold(d, Btn.Melee, 6);
       const counts: number[] = [];
       for (let i = 0; i < STRIKE_TICKS + 4; i++) counts.push(perTick() - quiet);
-      // One extra bracket on one tick, beside the one every player's step already has.
-      expect(counts.filter((n) => n === 1)).toHaveLength(1);
+      // One extra bracket on each of the four ticks the blade is out, beside the one every player's step already has.
+      expect(counts.filter((n) => n === 1)).toHaveLength(4);
       expect(counts.filter((n) => n !== 0 && n !== 1)).toHaveLength(0);
       // Left open, a bracket leaves every rig in the past: `presentOf` answers only inside one.
       expect(d.m.rewind.presentOf(d.foe.entityId)).toBeUndefined();

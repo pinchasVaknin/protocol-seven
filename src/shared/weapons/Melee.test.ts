@@ -12,7 +12,7 @@ import { anyWeaponDef } from './AnyWeapon';
 import { Melee, MELEE_SWING_SECONDS, MELEE_WEAPON_ID, type MeleeDeps, type MeleePhase } from './Melee';
 
 /**
- * The knife: a timed animation with exactly one tick that touches anything.
+ * The knife: a timed animation with a few ticks in it that touch anything.
  *
  * The phase machine is the part worth pinning. `busy` gates the trigger in both runtimes —
  * `handsOffWeapon` reads it — and the swing has to resolve on the same tick on the client and
@@ -77,13 +77,11 @@ describe('the phase machine', () => {
     expect(h.melee.fraction).toBe(0);
   });
 
-  it('winds up, strikes on one tick, recovers, and comes back to idle', () => {
+  it('winds up, strikes, recovers, and comes back to idle', () => {
     const h = harness();
     const phases = h.swing();
-    // The phases the caller can observe. STRIKE is never one of them: it is set and left
-    // inside a single tick, which is the tick the swing resolves on.
     const distinct = phases.filter((p, i) => i === 0 || p !== phases[i - 1]);
-    expect(distinct).toEqual(['WINDUP', 'RECOVER', 'IDLE']);
+    expect(distinct).toEqual(['WINDUP', 'STRIKE', 'RECOVER', 'IDLE']);
     expect(h.melee.phase).toBe('IDLE');
     expect(h.melee.busy).toBe(false);
   });
@@ -115,7 +113,7 @@ describe('the phase machine', () => {
     expect(last).toBeGreaterThan(0.5);
   });
 
-  it('says which step is the strike, so a server can rewind for that one and no other', () => {
+  it('says which step is the strike, so a server can rewind for those and no others', () => {
     const h = harness();
     expect(h.melee.strikesNextStep).toBe(false);
     h.melee.step(true, h.sim, true);
@@ -124,10 +122,12 @@ describe('the phase machine', () => {
       const expected = h.melee.strikesNextStep;
       const swings = h.swings.length;
       h.melee.step(false, h.sim, true);
-      expect(h.swings.length - swings, `tick ${i}`).toBe(expected ? 1 : 0);
+      if (!expected) expect(h.swings.length - swings, `tick ${i}`).toBe(0);
       if (expected) strikes++;
     }
-    expect(strikes).toBe(1);
+    // Four ticks of blade, and one announcement at the end of them.
+    expect(strikes).toBe(4);
+    expect(h.swings).toEqual(['--']);
   });
 
   it('counts the swing down from its whole length to nothing', () => {
@@ -220,6 +220,57 @@ describe('resolving the swing', () => {
     expect(h.swings).toEqual(['--']);
   });
 
+  it('lands on a body the crosshair only just misses', () => {
+    // The report this answers: at arm's length the crosshair slides off a shoulder by a centimetre.
+    for (const yaw of [-0.4, -0.25, 0.25, 0.4]) {
+      const h = harness();
+      const victim = dummy(5, -1.2, 'B');
+      h.damage.register(victim);
+      h.sim.yaw = yaw;
+      h.swing();
+      expect(victim.health.alive, `yaw ${yaw}`).toBe(false);
+    }
+  });
+
+  it('lands on a body that strafes in front of the blade a moment after it is out', () => {
+    const h = harness();
+    const victim = dummy(5, -1.2, 'B');
+    victim.rig.setTransform(3, 0, -1.2, 0);
+    h.damage.register(victim);
+    h.melee.step(true, h.sim, true);
+    while (h.melee.phase !== 'STRIKE') h.melee.step(false, h.sim, true);
+    h.melee.step(false, h.sim, true);
+    expect(victim.health.alive).toBe(true);
+    victim.rig.setTransform(0, 0, -1.2, 0);
+    h.melee.step(false, h.sim, true);
+    expect(victim.health.alive).toBe(false);
+    for (let i = 0; i < 40; i++) h.melee.step(false, h.sim, true);
+    expect(h.swings).toEqual(['hl']);
+  });
+
+  it('never reaches a body beside or behind', () => {
+    for (const yaw of [Math.PI / 2, -Math.PI / 2, Math.PI]) {
+      const h = harness();
+      const victim = dummy(5, -1.2, 'B');
+      h.damage.register(victim);
+      h.sim.yaw = yaw;
+      h.swing();
+      expect(victim.health.current, `yaw ${yaw}`).toBe(DEFAULT_HEALTH_CONFIG.max);
+    }
+  });
+
+  it('passes over a team-mate to the enemy behind him', () => {
+    const h = harness();
+    const mate = dummy(9, -0.7, 'A');
+    const enemy = dummy(5, -1.5, 'B');
+    h.damage.register(dummy(1, 0, 'A'));
+    h.damage.register(mate);
+    h.damage.register(enemy);
+    h.swing();
+    expect(mate.health.current).toBe(DEFAULT_HEALTH_CONFIG.max);
+    expect(enemy.health.alive).toBe(false);
+  });
+
   it('cannot reach through a wall', () => {
     // A wall between the eye and the target means the arm never got there.
     const h = harness((set) => set.add({ x: 0, y: 1.5, z: -0.6 }, { x: 4, y: 3, z: 0.2 }, 0, 0, 0, 'concrete'));
@@ -270,7 +321,7 @@ describe('resolving the swing', () => {
 });
 
 describe('the swing duration', () => {
-  it('is the windup plus the recovery, which is what the viewmodel clip is fitted to', () => {
-    expect(MELEE_SWING_SECONDS).toBeCloseTo(0.12 + 0.42, 12);
+  it('is the whole of it, which is what the viewmodel clip is fitted to', () => {
+    expect(MELEE_SWING_SECONDS).toBeCloseTo(0.54, 12);
   });
 });

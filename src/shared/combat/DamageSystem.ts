@@ -339,7 +339,7 @@ export class DamageSystem {
       this.blockedByInvulnerable++;
       return 0;
     }
-    if (this.isRefusedByFriendlyGate(target, req)) return 0;
+    if (this.areFriendly(req.sourceId, req.targetId)) return 0;
     const shieldRetain = this.shieldRetainFor(target, req);
     if (shieldRetain <= 0) {
       this.blockedByShield++;
@@ -365,6 +365,19 @@ export class DamageSystem {
     return amount;
   }
 
+  /**
+   * Whether these two are team-mates, so that neither can hurt the other.
+   *
+   * The gate for every damage source. A source or target on no side at all — a range dummy — is
+   * never a teammate, and a body hurting itself is not one either.
+   */
+  areFriendly(sourceId: number, targetId: number): boolean {
+    if (sourceId === targetId) return false;
+    const source = this.entities.get(sourceId)?.team;
+    const target = this.entities.get(targetId)?.team;
+    return source !== undefined && target !== undefined && !isHostile(source, target, this.freeForAll);
+  }
+
   get count(): number {
     return this.list.length;
   }
@@ -372,24 +385,6 @@ export class DamageSystem {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
-  /**
-   * Whether this hit is one team-mate shooting another.
-   *
-   * The gate for every damage source, not just ballistics — which filters friendly rigs out of
-   * target selection, so this is the one that will still be here when grenades and killstreaks
-   * arrive with their own way of asking. A source or target on no side at all — a range dummy —
-   * is never a teammate, and a body hurting itself is never asked.
-   */
-  private isRefusedByFriendlyGate(target: Damageable, req: DamageRequest): boolean {
-    if (req.sourceId === req.targetId) return false;
-    const source = this.entities.get(req.sourceId);
-    return (
-      source?.team !== undefined &&
-      target.team !== undefined &&
-      !isHostile(source.team, target.team, this.freeForAll)
-    );
-  }
-
   /**
    * What fraction of this hit the target's riot shield lets through, and why it is here rather
    * than in the six places that shoot (2026-09-27).

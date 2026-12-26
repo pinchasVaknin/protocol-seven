@@ -23,16 +23,20 @@
  *
  * ## The swing has three parts and only one of them touches anything
  *
- * `WINDUP` is the arm coming back, `STRIKE` is the single tick the hitbox test runs, and
- * `RECOVER` is the rifle coming back up. The test is one tick rather than a window because a
- * swept hitbox over eight ticks lets a player knife somebody who walked *behind* them
- * mid-animation — which is the classic melee-lunge bug and is not worth the reach it buys.
+ * `WINDUP` is the arm coming back, `STRIKE` is the few ticks the blade is out in front and the
+ * hitbox test runs, and `RECOVER` is the rifle coming back up.
  *
- * The test itself is a ray from the eye against every registered rig, nearest first, with a
- * world segment check behind it so a knife cannot reach through a wall it is touching. That
- * is deliberately the same shape as `Ballistics` rather than a sphere overlap: a melee that
- * connects through geometry is the other classic bug, and the world already knows how to
- * answer "is there anything between these two points".
+ * ## A blade is not a bullet (2026-12-26)
+ *
+ * The test was one ray down the crosshair on one tick, a tenth of a second after the press. The
+ * human: five or six stabs at arm's length and not one lands, each missing by a centimetre. A
+ * body half a metre wide that is strafing, seen from a metre away, is off any single line most of
+ * the time. So the test is a fan of rays as wide as an arm swings (`FAN`), asked again on each
+ * tick of a short strike until one of them lands.
+ *
+ * Both stay narrow enough for what the single ray was protecting: the fan is 25 degrees either
+ * side, so nobody beside or behind the swinger is in it, and the strike is four ticks. Every ray
+ * still has a world segment check behind it, so a knife cannot reach through a wall.
  */
 
 // ========================================== IMPORTS =========================================== \\
@@ -68,10 +72,12 @@ export interface MeleeDeps {
 /** The knife's id in the killfeed and at the end of the wire's weapon table (v30). */
 export const MELEE_WEAPON_ID = 'melee_knife';
 
-/** Seconds the arm takes to come back before the strike lands. */
-const WINDUP_SECONDS = 0.12;
+/** Seconds the arm takes to come back before the strike can land. */
+const WINDUP_SECONDS = 0.09;
+/** Seconds the blade is out in front, looking for somebody. Four ticks. */
+const STRIKE_SECONDS = 3 * DT;
 /** Seconds after the strike before the weapon is usable again. */
-const RECOVER_SECONDS = 0.42;
+const RECOVER_SECONDS = 0.4;
 /** Seconds between the *start* of one swing and the earliest start of the next. */
 const COOLDOWN_SECONDS = 0.72;
 
@@ -83,7 +89,7 @@ const COOLDOWN_SECONDS = 0.72;
  * 1.583 s clip plays at ×2.93 against this, which is inside `fitToSeconds`'s ×3 guard — worth
  * knowing, because a longer swing here makes the clip slower and a shorter one hits the clamp.
  */
-export const MELEE_SWING_SECONDS = WINDUP_SECONDS + RECOVER_SECONDS;
+export const MELEE_SWING_SECONDS = WINDUP_SECONDS + STRIKE_SECONDS + RECOVER_SECONDS;
 
 /**
  * Reach, metres, from the eye.
@@ -93,6 +99,14 @@ export const MELEE_SWING_SECONDS = WINDUP_SECONDS + RECOVER_SECONDS;
  * should have won.
  */
 const MELEE_RANGE = 2.0;
+
+/**
+ * Where the blade is looked for, as turns off the crosshair in radians, nearest it first: the
+ * person being looked at is always the one stabbed, and somebody at the edge only when nobody is
+ * nearer the middle. Eight degrees apart is 28 cm at full reach, less than a body is wide.
+ */
+const FAN_YAW = [0, -0.14, 0.14, -0.28, 0.28, -0.42, 0.42];
+const FAN_PITCH = [0, -0.2, 0.2];
 
 /**
  * Damage. Lethal against a full-health operator with a wide margin, and it stays lethal
@@ -162,25 +176,25 @@ export class Melee {
   get fraction(): number {
     if (this.phase === 'IDLE') return 0;
     const total = MELEE_SWING_SECONDS;
-    const done = this.phase === 'WINDUP' ? WINDUP_SECONDS - this.timer : WINDUP_SECONDS + (RECOVER_SECONDS - this.timer);
-    return clamp01(done / Math.max(total, 1e-3));
+    return clamp01((total - this.remainingSeconds) / total);
   }
 
   /**
-   * Whether the next `step` is the one tick that touches anything.
+   * Whether the next `step` is one of the few ticks that touch anything.
    *
    * For the server, which resolves the strike against what the swinger was looking at and has
    * to put the world there first (S4.13). Asked before the step rather than answered by it,
    * because by then the search has run. The arithmetic is `step`'s own.
    */
   get strikesNextStep(): boolean {
-    return this.phase === 'WINDUP' && this.timer - DT <= 0;
+    return this.phase === 'STRIKE' || (this.phase === 'WINDUP' && this.timer - DT <= 0);
   }
 
   /** Seconds of the swing still to run, zero when the hands are free. The pose's clock. */
   get remainingSeconds(): number {
     if (this.phase === 'IDLE') return 0;
-    return this.phase === 'WINDUP' ? this.timer + RECOVER_SECONDS : this.timer;
+    if (this.phase === 'WINDUP') return this.timer + STRIKE_SECONDS + RECOVER_SECONDS;
+    return this.phase === 'STRIKE' ? this.timer + RECOVER_SECONDS : this.timer;
   }
 
   reset(): void {
@@ -215,16 +229,19 @@ export class Melee {
     }
 
     this.timer -= DT;
-    if (this.timer > 0) return;
-
-    if (this.phase === 'WINDUP') {
-      // The one tick that touches anything.
+    if (this.phase === 'WINDUP' && this.timer <= 0) {
       this.phase = 'STRIKE';
-      this.strike(sim);
+      this.timer = STRIKE_SECONDS;
+    }
+    if (this.phase === 'STRIKE') {
+      const last = this.timer <= DT / 2;
+      if (!this.strike(sim, last) && !last) return;
       this.phase = 'RECOVER';
-      this.timer = RECOVER_SECONDS;
+      // What the strike did not use goes to the recovery: a swing is one length, hit or miss.
+      this.timer += RECOVER_SECONDS;
       return;
     }
+    if (this.timer > 0) return;
     this.phase = 'IDLE';
     this.timer = 0;
   }
@@ -239,51 +256,71 @@ export class Melee {
   }
 
   /**
-   * Resolve the swing: nearest rig inside the reach, with nothing solid in between.
+   * One tick of the blade out in front. True when it reached somebody, which ends the strike.
    *
-   * The pitch term is kept, so knifing somebody below you on a ramp works and knifing the
-   * floor does not connect with the man standing on the walkway above it.
+   * A miss is only announced on the last tick, so a swing is heard once and not once a tick.
    */
-  private strike(sim: PlayerSim): void {
+  private strike(sim: PlayerSim, last: boolean): boolean {
+    for (const pitch of FAN_PITCH) {
+      for (const yaw of FAN_YAW) {
+        const targetId = this.search(sim, sim.yaw + yaw, sim.pitch + pitch);
+        if (targetId < 0) continue;
+        this.landSwing(sim, targetId, this.bestHit.t);
+        return true;
+      }
+    }
+    if (last) {
+      this.aimAlong(sim, sim.yaw, sim.pitch, MELEE_RANGE);
+      this.deps.bus.emit(EV.MeleeSwing, evSwing);
+    }
+    return false;
+  }
+
+  /**
+   * The nearest body on one line from the eye, or -1, with nothing solid in between.
+   *
+   * The pitch is kept, so knifing somebody below you on a ramp works and knifing the floor does
+   * not connect with the man standing on the walkway above it. A team-mate is passed over, as a
+   * round passes through one: he must not swallow the stab meant for the enemy beside him.
+   */
+  private search(sim: PlayerSim, yaw: number, pitch: number): number {
     const ox = sim.x;
     const oy = sim.y + sim.eyeHeight;
     const oz = sim.z;
-    const cp = simCos(sim.pitch);
-    const dx = -simSin(sim.yaw) * cp;
-    const dy = simSin(sim.pitch);
-    const dz = -simCos(sim.yaw) * cp;
+    const cp = simCos(pitch);
+    const dx = -simSin(yaw) * cp;
+    const dy = simSin(pitch);
+    const dz = -simCos(yaw) * cp;
 
     let bestT = MELEE_RANGE;
     let bestId = -1;
     for (const target of this.deps.damage.list) {
       if (target.entityId === this.deps.sourceId) continue;
       if (!target.health.alive || target.invulnerable === true) continue;
+      if (this.deps.damage.areFriendly(this.deps.sourceId, target.entityId)) continue;
       if (!target.rig.raycast(ox, oy, oz, dx, dy, dz, MELEE_RANGE, this.rigHit)) continue;
       if (this.rigHit.t >= bestT) continue;
       bestT = this.rigHit.t;
       bestId = target.entityId;
       copyRigHit(this.rigHit, this.bestHit);
     }
-
-    const px = ox + dx * bestT;
-    const py = oy + dy * bestT;
-    const pz = oz + dz * bestT;
-
-    evSwing.sourceId = this.deps.sourceId;
-    evSwing.x = px;
-    evSwing.y = py;
-    evSwing.z = pz;
-    evSwing.hit = false;
-    evSwing.lethal = false;
+    if (bestId < 0) return -1;
 
     // A wall between the eye and the target means the arm never got there. Checked after the
     // rig search rather than before, because the segment is only known once a target is.
-    if (bestId < 0 || !this.deps.world.segmentClear(ox, oy, oz, px, py, pz, this.ray)) {
-      this.deps.bus.emit(EV.MeleeSwing, evSwing);
-      return;
-    }
+    this.aimAlong(sim, yaw, pitch, bestT);
+    return this.deps.world.segmentClear(ox, oy, oz, evSwing.x, evSwing.y, evSwing.z, this.ray) ? bestId : -1;
+  }
 
-    this.landSwing(sim, bestId, bestT);
+  /** Point `evSwing` at a place `reach` metres from the eye, as a swing that touched nobody yet. */
+  private aimAlong(sim: PlayerSim, yaw: number, pitch: number, reach: number): void {
+    const cp = simCos(pitch);
+    evSwing.sourceId = this.deps.sourceId;
+    evSwing.x = sim.x - simSin(yaw) * cp * reach;
+    evSwing.y = sim.y + sim.eyeHeight + simSin(pitch) * reach;
+    evSwing.z = sim.z - simCos(yaw) * cp * reach;
+    evSwing.hit = false;
+    evSwing.lethal = false;
   }
 
   /**

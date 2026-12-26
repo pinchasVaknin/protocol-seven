@@ -36,6 +36,7 @@ import { HudBanner, makeBannerState, type BannerState } from './HudBanner';
 import { HudTactical, makeTacticalState, type TacticalState } from './HudTactical';
 import { KillfeedView } from './Killfeed';
 import { Minimap } from './Minimap';
+import { ObjectiveMarkers } from './ObjectiveMarkers';
 import { viewport } from './Viewport';
 //#endregion
 
@@ -207,6 +208,8 @@ export class Hud {
   readonly banner = new HudBanner();
   readonly feed = new KillfeedView();
   readonly minimap: Minimap;
+  /** The icons over the objectives. `MatchHud` updates it: it is the one with the camera. */
+  readonly markers = new ObjectiveMarkers();
   readonly tactical = new HudTactical();
 
   private readonly root: HTMLElement;
@@ -269,9 +272,6 @@ export class Hud {
   // ---- M5: pushed from the sim rather than pulled through `HudState` -------
   private flashIntensity = 0;
   private threatActive = false;
-  private objectiveActive = false;
-  private objectiveX = 0;
-  private objectiveZ = 0;
   private threatX = 0;
   private threatY = 0;
   private threatZ = 0;
@@ -373,6 +373,9 @@ export class Hud {
     // ---- M5. The scope tube goes in first so everything else draws over it, and the
     // flash white-out goes in last so it covers the lot — being flashed hides the HUD.
     this.root.append(...this.tactical.layers);
+
+    // Drawn under all of the above by its own z-index.
+    this.root.append(this.markers.element);
 
     deps.host.appendChild(this.root);
   }
@@ -613,25 +616,6 @@ export class Hud {
     out.z = this.threatZ;
   }
 
-  /**
-   * Where the loose bomb is, for the objective bearing arrow (round 4, F2).
-   *
-   * The same set/read pair the threat uses, and for the same reason: the fact is decided in the
-   * frame's earlier passes and consumed when `MatchHud` composes the tactical state, and one
-   * record per frame is what stops two halves of the HUD describing different ticks.
-   */
-  setObjectiveBearing(active: boolean, x: number, z: number): void {
-    this.objectiveActive = active;
-    this.objectiveX = x;
-    this.objectiveZ = z;
-  }
-
-  readObjectiveBearing(out: { active: boolean; x: number; z: number }): void {
-    out.active = this.objectiveActive;
-    out.x = this.objectiveX;
-    out.z = this.objectiveZ;
-  }
-
   /** Wipe every per-match trace. Called on teardown so a second match starts clean. */
   resetForMatch(): void {
     this.clearMarkers();
@@ -645,7 +629,7 @@ export class Hud {
     this.lastHitLatencyMs = -1;
     this.flashIntensity = 0;
     this.threatActive = false;
-    this.objectiveActive = false;
+    this.markers.reset();
   }
 
   dispose(): void {

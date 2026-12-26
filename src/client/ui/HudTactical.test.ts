@@ -61,7 +61,6 @@ interface Rig {
   readonly breathBar: FakeElement;
   readonly breathFill: FakeElement;
   readonly threatArrow: FakeElement;
-  readonly objectiveArrow: FakeElement;
   readonly flash: FakeElement;
   readonly scope: FakeElement;
 }
@@ -100,8 +99,7 @@ function rig(): Rig {
     breathBar,
     breathFill: at(breathBar, 0),
     threatArrow: layers[4] as FakeElement,
-    objectiveArrow: layers[5] as FakeElement,
-    flash: layers[6] as FakeElement,
+    flash: layers[5] as FakeElement,
     scope,
   };
 }
@@ -136,10 +134,6 @@ describe('makeTacticalState', () => {
       threatY: 0,
       threatZ: 0,
       threatBearingRad: 0,
-      objectiveActive: false,
-      objectiveX: 0,
-      objectiveZ: 0,
-      objectiveBearingRad: 0,
       scopeFraction: 0,
       breath: 1,
       breathHeld: false,
@@ -159,16 +153,15 @@ describe('makeTacticalState', () => {
 // ---------------------------------------------------------------------------- the layers
 
 describe('layers', () => {
-  it('is the seven elements in the order the HUD must stack them', () => {
+  it('is the six elements in the order the HUD must stack them', () => {
     const r = rig();
-    expect(r.layers).toHaveLength(7);
+    expect(r.layers).toHaveLength(6);
     expect(r.layers.map((el) => el.className)).toEqual([
       'hud-scope',
       'hud-tac',
       'hud-cook',
       'hud-breath',
       'hud-bearing hud-bearing--threat',
-      'hud-bearing hud-bearing--objective',
       'hud-flash',
     ]);
   });
@@ -178,7 +171,6 @@ describe('layers', () => {
     expect(r.scope.style.opacity).toBe('0');
     expect(r.flash.style.opacity).toBe('0');
     expect(r.threatArrow.style.opacity).toBe('0');
-    expect(r.objectiveArrow.style.opacity).toBe('0');
   });
 
   it('builds the weapon plate and the three gear slots', () => {
@@ -423,27 +415,14 @@ describe('update: the scope tube', () => {
   });
 });
 
-// ---------------------------------------------------------------------------- the two arrows
+// ---------------------------------------------------------------------------- the arrow
 
-describe('update: the bearing arrows', () => {
-  it('points the threat arrow at a whole degree and leaves the objective one down', () => {
+describe('update: the bearing arrow', () => {
+  it('points the threat arrow at a whole degree', () => {
     const r = rig();
     r.tac.update(state({ threatActive: true, threatBearingRad: Math.PI / 2 }));
     expect(r.threatArrow.style.opacity).toBe('1');
     expect(r.threatArrow.style.transform).toBe('rotate(90deg)');
-    expect(r.objectiveArrow.style.opacity).toBe('0');
-  });
-
-  it('drives both at once, because a grenade can land beside the bomb', () => {
-    const r = rig();
-    r.tac.update(state({
-      threatActive: true,
-      threatBearingRad: -Math.PI,
-      objectiveActive: true,
-      objectiveBearingRad: Math.PI / 4,
-    }));
-    expect(r.threatArrow.style.transform).toBe('rotate(-180deg)');
-    expect(r.objectiveArrow.style.transform).toBe('rotate(45deg)');
   });
 
   it('takes an arrow down when its target goes away', () => {
@@ -457,7 +436,7 @@ describe('update: the bearing arrows', () => {
 // ---------------------------------------------------------------------------- reset
 
 describe('reset', () => {
-  it('puts the overlays and both arrows away and forgets their guards', () => {
+  it('puts the overlays and the arrow away and forgets their guards', () => {
     const r = rig();
     r.tac.update(state({
       flash: 0.6,
@@ -467,8 +446,6 @@ describe('reset', () => {
       hasScope: true,
       threatActive: true,
       threatBearingRad: 1,
-      objectiveActive: true,
-      objectiveBearingRad: 1,
     }));
     r.tac.reset();
     expect(r.flash.style.opacity).toBe('0');
@@ -476,7 +453,6 @@ describe('reset', () => {
     expect(r.cookBar.style.opacity).toBe('0');
     expect(r.breathBar.style.opacity).toBe('0');
     expect(r.threatArrow.style.opacity).toBe('0');
-    expect(r.objectiveArrow.style.opacity).toBe('0');
 
     // And the guards are gone, so the same numbers write again next match.
     r.tac.update(state({ flash: 0.6, scopeFraction: 1, cookRemaining: 1, cookTotal: 2, hasScope: true }));

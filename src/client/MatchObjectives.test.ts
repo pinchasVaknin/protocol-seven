@@ -569,64 +569,79 @@ describe('the Search & Destroy bomb', () => {
     });
 });
 
-// ---------------------------------------------------------------------------- the arrow
+// ---------------------------------------------------------------------------- the icons
 
-describe('the loose-bomb arrow', () => {
-    /** Written in the same pass that decides where the mesh goes, so the two cannot disagree. */
-    it('is off for a mode with no bomb at all', () => {
-        const out = { active: true, x: 1, z: 1 };
-        const r = rig(dom());
-        r.objectives.update(1 / 60);
-        r.objectives.readBombBearing(out);
-        expect(out.active).toBe(false);
+describe('the icons over the objectives', () => {
+    const TICK = 1 / 60;
+    const bombMark = (r: Rig) => r.objectives.marks.find((k) => k.label === 'BOMB')!;
+
+    it('marks nothing in a mode with no places', () => {
+        expect(rig(tdm()).objectives.marks).toEqual([]);
     });
 
-    it('is off before anything has been updated', () => {
-        const out = { active: true, x: 1, z: 1 };
-        rig(snd()).objectives.readBombBearing(out);
-        expect(out.active).toBe(false);
+    it('marks every flag in its owner\u2019s colour, filling in the taker\u2019s', () => {
+        const mode = dom();
+        const r = rig(mode, 'A');
+        const zone = mode.zones[0]!;
+        zone.owner = 'B';
+        zone.capturingTeam = 'A';
+        zone.progress = 0.4;
+        r.objectives.update(TICK);
+        expect(r.objectives.marks).toHaveLength(mode.zones.length);
+        expect(r.objectives.marks[0]).toMatchObject({
+            shown: true, label: zone.label, tone: 'hostile', fillTone: 'friendly', progress: 0.4,
+        });
     });
 
-    it('points at a bomb nobody is carrying', () => {
+    it('marks a bomb on the floor, and never one somebody is carrying', () => {
         const mode = snd();
         const r = rig(mode);
         mode.bomb = 'CARRIED';
         mode.carrierId = -1;
         mode.bombX = 12;
         mode.bombZ = -3;
-        r.objectives.update(1 / 60);
-        const out = { active: false, x: 0, z: 0 };
-        r.objectives.readBombBearing(out);
-        expect(out).toEqual({ active: true, x: 12, z: -3 });
-    });
-
-    it('goes out the moment somebody picks it up', () => {
-        const mode = snd();
-        const r = rig(mode);
-        mode.bomb = 'CARRIED';
-        mode.carrierId = -1;
-        mode.bombX = 12;
-        r.objectives.update(1 / 60);
+        r.objectives.update(TICK);
+        expect(bombMark(r)).toMatchObject({ shown: true, x: 12, z: -3 });
         mode.carrierId = 5;
-        r.objectives.update(1 / 60);
-        const out = { active: true, x: 0, z: 0 };
-        r.objectives.readBombBearing(out);
-        expect(out.active).toBe(false);
-    });
-
-    /** Cleared every frame and re-asserted, so a plant takes the arrow down on the same frame. */
-    it('goes out the moment it is planted', () => {
-        const mode = snd();
-        const r = rig(mode);
-        mode.bomb = 'CARRIED';
+        mode.bombX = 40;
+        r.objectives.update(TICK);
+        expect(bombMark(r)).toMatchObject({ shown: false, x: 12 });
         mode.carrierId = -1;
-        r.objectives.update(1 / 60);
         mode.bomb = 'PLANTED';
         mode.plantedSite = mode.sites[0]!;
-        r.objectives.update(1 / 60);
-        const out = { active: true, x: 0, z: 0 };
-        r.objectives.readBombBearing(out);
-        expect(out.active).toBe(false);
+        r.objectives.update(TICK);
+        expect(bombMark(r).shown).toBe(false);
+    });
+
+    /** A stripe filling on the other side's screen would say where an enemy is standing. */
+    it('fills the site being planted at for the attackers only', () => {
+        const mode = snd();
+        const site = mode.sites[1]!;
+        mode.bomb = 'CARRIED';
+        mode.carrierId = 5;
+        mode.interactEntity = 5;
+        mode.interactFraction = 0.5;
+        mode.bombX = site.def.position.x;
+        mode.bombZ = site.def.position.z;
+        const defenders = mode.attackers === 'A' ? 'B' : 'A';
+        const [mine, theirs] = [rig(mode, mode.attackers), rig(mode, defenders)];
+        for (const r of [mine, theirs]) r.objectives.update(TICK);
+        expect(mine.objectives.marks.map((k) => k.progress)).toEqual([0, 0.5, 0]);
+        expect(theirs.objectives.marks.map((k) => k.progress)).toEqual([0, 0, 0]);
+    });
+
+    it('turns the planted site to the attackers\u2019 colour and fills it for the defuser\u2019s side', () => {
+        const mode = snd();
+        mode.bomb = 'PLANTED';
+        mode.plantedSite = mode.sites[0]!;
+        mode.interactEntity = 5;
+        mode.interactFraction = 0.25;
+        const defenders = mode.attackers === 'A' ? 'B' : 'A';
+        const [attack, defend] = [rig(mode, mode.attackers), rig(mode, defenders)];
+        for (const r of [attack, defend]) r.objectives.update(TICK);
+        expect(attack.objectives.marks[0]).toMatchObject({ tone: 'friendly', urgent: true, progress: 0 });
+        expect(defend.objectives.marks[0]).toMatchObject({ tone: 'hostile', urgent: true, progress: 0.25 });
+        expect(defend.objectives.marks[1]).toMatchObject({ tone: 'neutral', dim: true });
     });
 });
 

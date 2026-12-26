@@ -30,6 +30,7 @@ import type { MatchFlow } from '../../shared/modes/MatchFlow';
 import type { MapDef } from '../../shared/world/maps/types';
 import { briefVisible, captionHasCountdown, matchCaption } from '../../shared/ui/HudSurfaces';
 import { Hud, makeHudState, type HudState } from './Hud';
+import type { ObjectiveMark } from './ObjectiveMarkers';
 import { Scoreboard } from './Scoreboard';
 import { HudStreaks, makeStreakHudState, type StreakHudState } from './HudStreaks';
 import { Disposable } from '../../shared/core/Disposable';
@@ -98,9 +99,7 @@ export interface MatchHudDeps {
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
 const threatScratch = { active: false, x: 0, y: 0, z: 0 };
-/** Module-level and reused, like the threat's: the render pass allocates nothing (S4.7). */
-const objectiveScratch = { active: false, x: 0, z: 0 };
-/** Reused by both bearing projections. The render pass allocates nothing (S4.7). */
+/** Module-level and reused, like the threat's. The render pass allocates nothing (S4.7). */
 const screenScratch = makeScreenPoint();
 //#endregion
 
@@ -116,6 +115,8 @@ export class MatchHud extends Disposable {
   /** M7: filled by `Match` each frame, before `update`. */
   readonly streakState: StreakHudState = makeStreakHudState();
   readonly state: HudState = makeHudState();
+  /** What `MatchObjectives` wants marked this frame. Set by `Match` before `update`. */
+  objectiveMarks: readonly ObjectiveMark[] = [];
 
   private readonly deps: MatchHudDeps;
   private scoreboardOpen = false;
@@ -208,7 +209,7 @@ export class MatchHud extends Disposable {
 
     this.fillBanner(flow);
     this.fillPushedFacts();
-    this.fillBearings();
+    this.projectTargets(dt);
 
     this.fillFriendlies();
     this.streaks.update(this.streakState);
@@ -334,14 +335,10 @@ export class MatchHud extends Disposable {
     tac.threatX = threatScratch.x;
     tac.threatY = threatScratch.y;
     tac.threatZ = threatScratch.z;
-    this.hud.readObjectiveBearing(objectiveScratch);
-    tac.objectiveActive = objectiveScratch.active;
-    tac.objectiveX = objectiveScratch.x;
-    tac.objectiveZ = objectiveScratch.z;
   }
 
   /**
-   * The two arrows' angles, from the one projection (P9 follow-up).
+   * The grenade arrow and the objective icons, from the one projection (P9 follow-up).
    *
    * The camera's world matrix is refreshed first because the HUD runs *before* the renderer
    * draws: `matrixWorldInverse` is maintained by `WebGLRenderer.render`, so reading it here
@@ -349,7 +346,7 @@ export class MatchHud extends Disposable {
    * but the whole reason this code exists is that a bearing nobody could measure was wrong for
    * a milestone, and "close enough" is how that happened.
    */
-  private fillBearings(): void {
+  private projectTargets(dt: number): void {
     const tac = this.state.tactical;
     const camera = this.deps.cameraRig.camera;
     camera.updateMatrixWorld();
@@ -360,13 +357,7 @@ export class MatchHud extends Disposable {
       projectToScreen(view, proj, tac.threatX, tac.threatY, tac.threatZ, 1, 1, screenScratch);
       tac.threatBearingRad = screenScratch.bearingRad;
     }
-    if (tac.objectiveActive) {
-      // The bomb's own Y is not carried: an arrow around the crosshair is a compass, and a
-      // bomb three metres below you is still in the same direction. `projectToScreen` takes the
-      // player's own eye height so the view-space maths is the same one the renderer does.
-      projectToScreen(view, proj, tac.objectiveX, camera.position.y, tac.objectiveZ, 1, 1, screenScratch);
-      tac.objectiveBearingRad = screenScratch.bearingRad;
-    }
+    this.hud.markers.update(this.objectiveMarks, view, proj, camera.position, dt);
   }
 
   /**

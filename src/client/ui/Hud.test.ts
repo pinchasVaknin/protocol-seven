@@ -318,8 +318,8 @@ describe('the tree it builds', () => {
       'hud-cook',
       'hud-breath',
       'hud-bearing hud-bearing--threat',
-      'hud-bearing hud-bearing--objective',
       'hud-flash',
+      'hud-marks',
     ]);
   });
 
@@ -1106,13 +1106,6 @@ describe('the facts pushed from the sim rather than pulled through HudState', ()
     expect(out).toEqual({ active: false, x: 0, y: 0, z: 0 });
   });
 
-  it('reads the objective bearing back the same way, with no y', () => {
-    const r = rig();
-    const out = { active: false, x: 0, z: 0 };
-    r.hud.setObjectiveBearing(true, 5, 6);
-    r.hud.readObjectiveBearing(out);
-    expect(out).toEqual({ active: true, x: 5, z: 6 });
-  });
 });
 
 describe('pushKillfeed', () => {
@@ -1156,7 +1149,7 @@ describe('update', () => {
     expect(at(r.root, 13, 0, 1).textContent).toBe('7');
     expect(at(r.root, 13, 1, 0).textContent).toBe('1:01');
     expect(at(r.root, 18, 0, 0).textContent).toBe('MK18');
-    expect(at(r.root, 23).style.opacity).toBe('0.500');
+    expect(at(r.root, 22).style.opacity).toBe('0.500');
   });
 });
 
@@ -1173,7 +1166,6 @@ describe('resetForMatch', () => {
     r.hud.showHurt(35, 100);
     r.hud.setFlash(0.9);
     r.hud.setThreat(true, 1, 2, 3);
-    r.hud.setObjectiveBearing(true, 4, 5);
     r.hud.update(state({ health: 10, healthMax: 100 }), 0);
     expect(r.hud.lastHitLatencyMs).toBe(20);
     expect(r.hud.lowHealthIntensity).toBeGreaterThan(0);
@@ -1191,9 +1183,6 @@ describe('resetForMatch', () => {
     const threat = { active: true, x: 9, y: 9, z: 9 };
     r.hud.readThreat(threat);
     expect(threat.active).toBe(false);
-    const objective = { active: true, x: 9, z: 9 };
-    r.hud.readObjectiveBearing(objective);
-    expect(objective.active).toBe(false);
   });
 
   it('resets the pieces it composes, not only its own', () => {
@@ -1203,11 +1192,11 @@ describe('resetForMatch', () => {
     s.tactical.flash = 0.8;
     r.hud.update(s, 0);
     expect(at(r.root, 14).tokens.has('hud-phase--on')).toBe(true);
-    expect(at(r.root, 23).style.opacity).toBe('0.800');
+    expect(at(r.root, 22).style.opacity).toBe('0.800');
 
     r.hud.resetForMatch();
     expect(at(r.root, 14).tokens.has('hud-phase--on')).toBe(false);
-    expect(at(r.root, 23).style.opacity).toBe('0');
+    expect(at(r.root, 22).style.opacity).toBe('0');
   });
 
   it('clears the killfeed', () => {

@@ -39,6 +39,8 @@
 .hud {
   position: absolute;
   inset: 0;
+  /* Its own stack, so `.hud-marks` can sit under the rest of it and still over the game. */
+  isolation: isolate;
   pointer-events: none;
   user-select: none;
 }
@@ -59,6 +61,7 @@
 .hud--intro .hud-health,
 .hud--intro .hud-tac,
 .hud--intro .hud-map,
+.hud--intro .hud-marks,
 .hud--intro .hud-bearing {
   visibility: hidden;
 }
@@ -921,20 +924,6 @@
   animation: hud-threat-pulse 0.45s ease-in-out infinite alternate;
 }
 
-/*
- * The bomb on the floor. Deliberately calmer and further out than the grenade warning: one is
- * "you are about to die", the other is "the objective is that way", and a HUD that shouts both
- * at the same volume has told the player nothing. Neutral rather than friendly, because an
- * unclaimed objective is the palette's `neutral` everywhere else in this game.
- */
-.hud-bearing--objective > i {
-  transform: translateY(-128px);
-  border-left: 3px solid var(--c-neutral);
-  border-top: 3px solid var(--c-neutral);
-  opacity: 0.85;
-  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.6));
-}
-
 @keyframes hud-threat-pulse {
   from {
     opacity: 0.45;
@@ -990,6 +979,123 @@
   top: calc(50% + 14vh);
   font: 600 2.2vh var(--font-mono, monospace);
   color: rgba(232, 234, 238, 0.85);
+}
+
+/* ---- the objective icons, over the places themselves (ObjectiveMarkers.ts) ---- */
+
+/* Under everything else on the HUD: a letter never covers the crosshair, the ammo or the map. */
+.hud-marks {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hud-mark {
+  --tone: var(--c-neutral);
+  --fill: var(--c-neutral);
+  position: absolute;
+  left: -50px;
+  top: -50px;
+  width: 100px;
+  height: 100px;
+  display: none;
+  transition: opacity 140ms linear;
+  will-change: transform;
+}
+
+.hud-mark.is-shown {
+  display: block;
+}
+
+.hud-mark.is-friendly {
+  --tone: var(--c-friendly);
+}
+
+.hud-mark.is-hostile {
+  --tone: var(--c-hostile);
+}
+
+.hud-mark.fill-friendly {
+  --fill: var(--c-friendly);
+}
+
+.hud-mark.fill-hostile {
+  --fill: var(--c-hostile);
+}
+
+.hud-mark__icon {
+  position: absolute;
+  inset: -20px;
+  width: 140px;
+  height: 140px;
+  overflow: visible;
+}
+
+.hud-mark__body {
+  fill: color-mix(in srgb, var(--tone) 26%, rgba(5, 8, 13, 0.8));
+  stroke: var(--tone);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+
+.hud-mark__inner {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 1.2;
+  opacity: 0.55;
+}
+
+.hud-mark__track,
+.hud-mark__fill {
+  fill: none;
+  stroke-width: 7;
+}
+
+.hud-mark__track {
+  stroke: color-mix(in srgb, var(--tone) 30%, rgba(5, 8, 13, 0.62));
+}
+
+.hud-mark__fill {
+  stroke: var(--fill);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+
+.hud-mark__glyph {
+  fill: #f6f8fb;
+  font: 900 38px var(--font-ui);
+  text-anchor: middle;
+}
+
+.hud-mark__arrow {
+  fill: var(--tone);
+  stroke: rgba(5, 8, 13, 0.7);
+  stroke-width: 1.5;
+  opacity: 0;
+}
+
+.hud-mark__distance {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 92px;
+  text-align: center;
+  font: 700 17px var(--font-mono);
+  color: #f6f8fb;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.hud-mark.is-urgent .hud-mark__icon {
+  animation: hud-mark-pulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes hud-mark-pulse {
+  to {
+    opacity: 0.6;
+  }
 }
 
 /* ---- M7: killstreaks, the objective banner and the mortar overlay ------- */

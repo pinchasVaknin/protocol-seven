@@ -49,18 +49,6 @@ export interface TacticalState {
    */
   threatBearingRad: number;
 
-  /**
-   * Where the loose bomb is, when there is one to go and pick up (round 4, F2).
-   *
-   * Deliberately only the **loose** bomb. See `MatchObjectives.readBombBearing` for why a
-   * carried one must never appear here: it would track a living enemy through walls.
-   */
-  objectiveActive: boolean;
-  objectiveX: number;
-  objectiveZ: number;
-  /** Screen bearing to the loose bomb, radians. Same source as `threatBearingRad`. */
-  objectiveBearingRad: number;
-
   /** 0 = irons, 1 = fully scoped. Draws the scope overlay. */
   scopeFraction: number;
   /** 0..1 breath remaining, and whether it is being held. */
@@ -152,7 +140,6 @@ export class HudTactical {
    * they are two instances rather than one element with two writers.
    */
   private readonly threatArrow = new BearingIndicator('threat');
-  private readonly objectiveArrow = new BearingIndicator('objective');
 
   private readonly weaponPrimary: HTMLElement;
   private readonly weaponSecondary: HTMLElement;
@@ -233,7 +220,6 @@ export class HudTactical {
       this.cookBar,
       this.breathBar,
       this.threatArrow.element,
-      this.objectiveArrow.element,
       this.flashElement,
     ];
   }
@@ -279,7 +265,6 @@ export class HudTactical {
     this.updateCook(state);
     this.updateBreath(state);
     this.threatArrow.update(state.threatActive, state.threatBearingRad);
-    this.objectiveArrow.update(state.objectiveActive, state.objectiveBearingRad);
     this.updateFlash(state.flash);
     this.updateScope(state.scopeFraction);
     this.updateZoomLabel(state.scopeZoom);
@@ -292,7 +277,6 @@ export class HudTactical {
     this.flashElement.style.opacity = '0';
     this.scopeElement.style.opacity = '0';
     this.threatArrow.reset();
-    this.objectiveArrow.reset();
     this.cookBar.style.opacity = '0';
     this.breathBar.style.opacity = '0';
     this.cookShown = false;
@@ -429,10 +413,6 @@ export function makeTacticalState(): TacticalState {
     threatY: 0,
     threatZ: 0,
     threatBearingRad: 0,
-    objectiveActive: false,
-    objectiveX: 0,
-    objectiveZ: 0,
-    objectiveBearingRad: 0,
     scopeFraction: 0,
     breath: 1,
     breathHeld: false,

@@ -433,7 +433,6 @@ describe('update', () => {
     const r = rig();
     r.hud.hud.setFlash(0.7);
     r.hud.hud.setThreat(true, 1, 2, 3);
-    r.hud.hud.setObjectiveBearing(true, 4, 5);
     r.hud.update(flow(), 0, 0, 0, 0);
     const tac = r.hud.state.tactical;
     expect(tac.flash).toBe(0.7);
@@ -441,9 +440,6 @@ describe('update', () => {
     expect(tac.threatX).toBe(1);
     expect(tac.threatY).toBe(2);
     expect(tac.threatZ).toBe(3);
-    expect(tac.objectiveActive).toBe(true);
-    expect(tac.objectiveX).toBe(4);
-    expect(tac.objectiveZ).toBe(5);
   });
 
   it('projects a bearing for a live threat and leaves a dead one alone', () => {

@@ -7,34 +7,17 @@
  * number, and a capture ring drawn on the floor tells you **where to stand**. Domination is
  * decided by standing in the right circle, so the circle belongs on the ground.
  *
- * ## The one exception, and its exact boundary (playtest round 4, F2)
+ * ## The icons over them, and who may be told what
  *
- * *"A marker arrow pointing at the bomb to pick up."* An arrow on the HUD is a departure from
- * the rule above and it is worth being precise about why it is allowed here and nowhere else.
+ * Each flag and bomb site also has an icon on the HUD that is seen through walls (`marks`, drawn
+ * by `ui/ObjectiveMarkers`; the human, 2026-12-26). A flag, a site, a planted bomb and a bomb
+ * lying on the floor are places both sides know. Two things are not, and no code path here hands
+ * them over:
  *
- * The rule's argument is that a world marker answers *where do I stand* and a HUD marker only
- * answers *which way is it*. For a capture ring that is decisive. For a bomb lying somewhere in
- * a 60-metre map that the round cannot start without, *which way is it* is the entire question,
- * and the world object answering it is a 0.3 m box behind a container. The mode's own history
- * says the same thing from the other end: this file already carries the note that a carried
- * bomb was invisible and the mode was reported as having *"no bomb"*.
- *
- * So the exception is **the loose bomb only**, and that boundary is what keeps it honest rather
- * than being a wallhack with a justification:
- *
- *  - `bomb === 'CARRIED' && carrierId === -1` — on the floor, claimable, a fixed point in the
- *    world that both sides can already see blinking. The arrow adds a bearing to a fact that is
- *    public.
- *  - `carrierId >= 0` — **no arrow**. The bomb's position is a living player's position, and an
- *    indicator that tracks it through geometry is a legitimised wallhack on whoever picked it
- *    up. `followCarrier` makes `bombX/Y/Z` true every tick precisely so the mesh can ride its
- *    carrier, and that is exactly what makes the HUD version dangerous.
- *  - `PLANTED` — no arrow. The site is a world object with a ring and an accelerating light,
- *    and by then everybody knows where it is.
- *
- * That falls out of `readBombBearing` rather than out of a check somewhere else, so the intel
- * filter is satisfied by construction: there is no code path that can hand the HUD a carried
- * bomb's coordinates.
+ *  - **a carried bomb**. Its position is a living player's, and an icon that followed it through
+ *    walls would be a wallhack on whoever picked it up.
+ *  - **the other side's plant or defuse**. The stripes fill for the side doing it. Shown to the
+ *    other one they would say where an enemy is standing before anybody had seen him.
  *
  * ## Cost
  *
@@ -59,6 +42,7 @@ import type { BotTeam } from '../shared/core/Vocabulary';
 import * as THREE from 'three';
 import type { GameBus } from '../shared/core/Events';
 import type { GameMode } from '../shared/modes/GameMode';
+import { BOMB_GLYPH, makeObjectiveMark, type MarkTone, type ObjectiveMark } from './ui/ObjectiveMarkers';
 import { palette } from './ui/Palette';
 import { shadowStage } from './engine/ShadowStage';
 import { Domination } from '../shared/modes/Domination';
@@ -111,6 +95,7 @@ interface FlagVisual {
   readonly banner: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   readonly ring: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   readonly progressRing: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  readonly mark: ObjectiveMark;
 }
 
 interface TagVisual {
@@ -142,6 +127,10 @@ interface TagVisual {
  */
 /** Height of a flag pole, metres. Tall enough to see over a container. */
 const POLE_HEIGHT = 3.4;
+/** Height of the banner over a bomb site, which has no pole. */
+const SITE_BANNER_HEIGHT = 1.6;
+/** How far above the flag, the banner or the bomb its icon hangs, metres. */
+const MARK_CLEARANCE = 1.3;
 
 /**
  * The capture fill's opacity band, and its beat (playtest round 5, F7).
@@ -230,13 +219,12 @@ export class MatchObjectives extends Disposable {
   private readonly tags: TagVisual[] = [];
   private readonly sites: FlagVisual[] = [];
   /**
-   * Where the loose bomb is, for the HUD's bearing arrow. Never a carried one — see the header.
+   * What the HUD draws an icon over: one per flag or site, then one for a bomb on the floor.
    *
-   * A mutable record read into the caller's own scratch, the same shape `Hud.readThreat` uses,
-   * because this is read once per frame from inside the render pass and S4.7 allows no
-   * allocation there.
+   * Made once and rewritten each frame, because S4.7 allows no allocation in the render pass.
    */
-  private readonly bombBearing = { active: false, x: 0, z: 0 };
+  readonly marks: ObjectiveMark[] = [];
+  private readonly bombMark = makeObjectiveMark(BOMB_GLYPH);
 
   /** The planted bomb, shown only while one is down. */
   private readonly bomb: THREE.Group = new THREE.Group();
@@ -291,25 +279,9 @@ export class MatchObjectives extends Disposable {
    * `dt` is a real frame delta, which is legitimate because every use of it is a spin or a
    * pulse — no gameplay value is integrated here (S4.1).
    */
-  /**
-   * Read the loose bomb's bearing, or `active: false` when there is nothing to point at.
-   *
-   * A mode with no bomb never writes `bombBearing`, so the default of `false` is what every
-   * non-S&D match reports — which is why this is safe to call unconditionally.
-   */
-  readBombBearing(out: { active: boolean; x: number; z: number }): void {
-    out.active = this.bombBearing.active;
-    out.x = this.bombBearing.x;
-    out.z = this.bombBearing.z;
-  }
-
   update(dt: number): void {
     this.spin = (this.spin + dt * 0.9) % (Math.PI * 2);
     const mode = this.deps.mode;
-    // Cleared every frame and re-asserted by `updateBomb`, so a mode change, a plant or a
-    // pickup takes the arrow down on the same frame rather than leaving it latched.
-    this.bombBearing.active = false;
-
     for (const flag of this.flags) this.updateZone(flag, dt);
     for (const site of this.sites) this.updateZone(site, dt);
 
@@ -401,7 +373,7 @@ export class MatchObjectives extends Disposable {
     const bannerGeo = new THREE.PlaneGeometry(0.95, 0.62);
     this.disposables.push(bannerGeo);
     const banner = new THREE.Mesh(bannerGeo, bannerMat);
-    banner.position.set(0.5, (withPole ? POLE_HEIGHT - 0.55 : 1.6) + lift, 0);
+    banner.position.set(0.5, (withPole ? POLE_HEIGHT - 0.55 : SITE_BANNER_HEIGHT) + lift, 0);
     group.add(banner);
 
     // 1 cm off the floor, never coplanar with it — the same rule M1 used for lane markers.
@@ -421,7 +393,15 @@ export class MatchObjectives extends Disposable {
     group.add(progressRing);
 
     this.group.add(group);
-    return { zone, group, banner, ring, progressRing };
+
+    const mark = makeObjectiveMark(zone.label);
+    mark.shown = true;
+    mark.x = p.x;
+    mark.y = p.y + lift + (withPole ? POLE_HEIGHT : SITE_BANNER_HEIGHT) + MARK_CLEARANCE;
+    mark.z = p.z;
+    mark.radius = zone.def.radius;
+    this.marks.push(mark);
+    return { zone, group, banner, ring, progressRing, mark };
   }
 
   private updateZone(flag: FlagVisual, dt: number): void {
@@ -429,6 +409,8 @@ export class MatchObjectives extends Disposable {
     const colour = this.colourFor(zone.owner);
     flag.banner.material.color.setHex(colour);
     flag.ring.material.color.setHex(colour);
+
+    this.markZone(flag.mark, zone);
 
     // A contested zone pulses, which is the one state worth noticing from across the map.
     const pulse = zone.contested ? 0.5 + Math.sin(this.spin * 6) * 0.3 : 0.5;
@@ -464,6 +446,59 @@ export class MatchObjectives extends Disposable {
     // A held flag flies its banner; a neutral one droops. Cheap, and it reads at a glance.
     const target = zone.owner === 'NONE' ? -0.5 : 0;
     flag.banner.rotation.z += (target - flag.banner.rotation.z) * Math.min(1, dt * 6);
+  }
+
+  private markZone(mark: ObjectiveMark, zone: ObjectiveZone): void {
+    mark.tone = this.toneFor(zone.owner);
+    mark.fillTone = this.toneFor(zone.capturingTeam);
+    mark.progress = zone.capturingTeam === 'NONE' ? 0 : zone.progress;
+    mark.urgent = zone.contested;
+  }
+
+  /**
+   * Search & Destroy's icons: the two sites, and the bomb while it lies on the floor.
+   *
+   * The stripes fill only for the side doing the work, and a carried bomb has no icon at all.
+   * See this file's header for both.
+   */
+  private markBomb(mode: SearchAndDestroy): void {
+    const planted = mode.bomb === 'PLANTED' ? mode.plantedSite : null;
+    const attacking = mode.attackers === this.deps.localTeam;
+    const mine = planted === null ? attacking : !attacking;
+    const progress = mine && mode.interactingEntity >= 0 ? mode.interactFraction : 0;
+    const worked = planted ?? (progress > 0 ? this.siteAt(mode.bombX, mode.bombZ) : null);
+    for (const { zone, mark } of this.sites) {
+      mark.tone = zone === planted ? this.toneFor(mode.attackers) : 'neutral';
+      mark.fillTone = 'friendly';
+      mark.progress = zone === worked ? progress : 0;
+      mark.urgent = zone === planted;
+      mark.dim = planted !== null && zone !== planted;
+    }
+
+    const bomb = this.bombMark;
+    bomb.shown = mode.bomb === 'CARRIED' && mode.carrierId < 0;
+    if (!bomb.shown) return;
+    bomb.x = mode.bombX;
+    bomb.y = mode.bombY + MARK_CLEARANCE;
+    bomb.z = mode.bombZ;
+  }
+
+  private siteAt(x: number, z: number): ObjectiveZone | null {
+    let best: ObjectiveZone | null = null;
+    let nearest = Infinity;
+    for (const { zone } of this.sites) {
+      const p = zone.def.position;
+      const away = Math.hypot(p.x - x, p.z - z);
+      if (away >= nearest) continue;
+      nearest = away;
+      best = zone;
+    }
+    return best;
+  }
+
+  private toneFor(team: BotTeam | 'NONE'): MarkTone {
+    if (team === 'NONE') return 'neutral';
+    return team === this.deps.localTeam ? 'friendly' : 'hostile';
   }
 
   private colourFor(team: BotTeam | 'NONE'): number {
@@ -632,6 +667,7 @@ export class MatchObjectives extends Disposable {
     this.bomb.add(light);
     this.bomb.visible = false;
     this.group.add(this.bomb);
+    this.marks.push(this.bombMark);
 
     /**
      * The defuse ring (post-M8, S6.3's "visual indicator for the player defusing").
@@ -683,18 +719,7 @@ export class MatchObjectives extends Disposable {
     const planted = mode.bomb === 'PLANTED' && site !== null;
     this.updateInteractRing(mode);
 
-    /**
-     * The HUD arrow's one source (round 4, F2). See the exception in this file's header.
-     *
-     * Written here, in the same pass that decides where the mesh goes, so the arrow and the
-     * object it points at cannot describe different frames.
-     */
-    const loose = mode.bomb === 'CARRIED' && mode.carrierId < 0;
-    this.bombBearing.active = loose;
-    if (loose) {
-      this.bombBearing.x = mode.bombX;
-      this.bombBearing.z = mode.bombZ;
-    }
+    this.markBomb(mode);
 
     /**
      * Before the plant the same mesh is the bomb itself — on the floor **or on its carrier**

@@ -328,7 +328,6 @@ const BURN_FX_HEIGHT = 1.1;
 const PLAYER_TEAM: BotTeam = 'A';
 
 /** Reused every frame by the objective-bearing bridge below (S4.7: no render allocation). */
-const bombBearingScratch = { active: false, x: 0, z: 0 };
 /** The baked sun's direction, re-read each frame so a re-bake's new sun is picked up. */
 const sunScratch = { x: 0, y: -1, z: 0 };
 
@@ -1154,10 +1153,9 @@ export class Match {
         this.surfaces.fillStreakHud();
         this.surfaces.fillMinimapStreaks();
         this.objectives.update(dt);
-        // Straight from the pass that just decided where the bomb mesh goes, so the arrow and
-        // the object it points at are the same frame's answer (round 4, F2).
-        this.objectives.readBombBearing(bombBearingScratch);
-        this.ui.hud.setObjectiveBearing(bombBearingScratch.active, bombBearingScratch.x, bombBearingScratch.z);
+        // Straight from the pass that just placed the flags and the bomb, so an icon and the
+        // object under it are the same frame's answer (round 4, F2).
+        this.ui.objectiveMarks = this.objectives.marks;
         const sim = this.deps.player.sim;
         this.mortarOverlay.update(dt, MORTAR_MARK_RADIUS, {
             selfX: sim.x,

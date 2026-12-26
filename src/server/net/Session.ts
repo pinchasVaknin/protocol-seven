@@ -63,6 +63,7 @@ import {
 } from '../../shared/net/Skirmish';
 import type { BombInfo, TagInfo } from '../../shared/modes/GameMode';
 import {
+  BASELINE_HISTORY,
   BYE_IDLE,
   CLIENT_TIMEOUT_MS,
   HANDSHAKE_TIMEOUT_MS,
@@ -201,9 +202,6 @@ const log = logger('session');
 
 /** A view turned by less than this between commands, radians, is a held view. */
 const VIEW_STILL_RAD = 1e-3;
-
-/** Snapshot ids kept per client so a late ack can still be used as a delta baseline. */
-export const BASELINE_HISTORY = 32;
 
 let nextPlayerId: PlayerId = 1;
 //#endregion
@@ -1004,7 +1002,13 @@ export class Session {
 
     // A client acks the newest snapshot it has decoded. Monotonic in the id's wrapping
     // sense: an older ack arriving late must not walk the baseline backwards.
-    if (snapshotAck !== 0 && isNewerSnapshot(snapshotAck, this.ackedSnapshot)) {
+    //
+    // Nor one for a snapshot this stream has not sent yet (2026-12-26). The commands in flight across
+    // a migration still ack the old instance's ids, which are higher, and taking one meant every ack
+    // of the new stream read as older: the match was sent whole, with nobody ever named as gone, for
+    // as long as the player had spent in the warm-up.
+    const sent = !isNewerSnapshot(snapshotAck, this.lastSnapshotId);
+    if (snapshotAck !== 0 && sent && isNewerSnapshot(snapshotAck, this.ackedSnapshot)) {
       this.ackedSnapshot = snapshotAck;
       // Only on an ack that moved: a client repeating the same ack while its next snapshot is
       // in flight would otherwise inject a sample that grows by a frame each time.

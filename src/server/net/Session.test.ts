@@ -349,6 +349,20 @@ describe('the round trip, from the ack of a snapshot', () => {
     expect(session.rttMs).toBe(0);
   });
 
+  it('takes no baseline from an ack still in flight from the instance a player left', () => {
+    const { session, link } = seated();
+    session.noteSnapshotSent(400);
+    ack(session, link, 400);
+    session.restartSnapshotStream();
+    session.noteSnapshotSent(1);
+
+    // Sent before the player heard they had moved. Taken, it made every ack below look old.
+    ack(session, link, 400);
+    expect(session.ackedSnapshot).toBe(0);
+    ack(session, link, 1);
+    expect(session.ackedSnapshot).toBe(1);
+  });
+
   it('forgets the ids of the instance a player left, even without the reset', () => {
     const { session, link } = seated();
     session.noteSnapshotSent(400);

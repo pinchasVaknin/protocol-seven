@@ -8,7 +8,7 @@ import { DT } from '../core/Loop';
 import type { BombInfo, TagInfo } from '../modes/GameMode';
 import { NO_SKIN_INDEX } from '../meta/Skins';
 import { DEFAULT_INTERPOLATION_DELAY_MS } from './Interpolation';
-import { MAX_REWIND_MS } from './Protocol';
+import { BASELINE_HISTORY, MAX_REWIND_MS } from './Protocol';
 import { DEFAULT_MOVEMENT_CONFIG } from '../player/MovementConfig';
 import { PlayerController } from '../player/PlayerController';
 import { makePlayerSimState, savePlayerSim } from '../player/PlayerState';
@@ -990,5 +990,87 @@ describe('replay', () => {
     r.net.replay([welcome]);
     expect(r.net.state).toBe('joined');
     expect(r.net.entityId).toBe(4);
+  });
+});
+
+/**
+ * Ghost bodies (2026-12-26): a player was shown an enemy nobody could hit, because the server had no
+ * such body. Two ways to get one, and both need a snapshot written against another, so these write
+ * the deltas the way the server's encoder does rather than through `rig().snapshot`.
+ */
+describe('what a snapshot leaves behind', () => {
+  const AWAKE = EFlag.Alive | EFlag.TeamB;
+  const w = new ByteWriter(4096);
+
+  function deliver(
+    r: Rig,
+    id: number,
+    entities: readonly EntitySnapshot[],
+    baseline: { readonly id: number; readonly entities: readonly EntitySnapshot[] } | null,
+  ): void {
+    const header = { ...makeSnapshotHeader(), snapshotId: id, serverTick: 600 + id * 2 };
+    header.baselineId = baseline?.id ?? 0;
+    writeSnapshotHeader(w, header);
+    writeSnapshotOwner(w, null, 0);
+    const before = (at: number): EntitySnapshot | null =>
+      baseline?.entities.find((e) => e.entityId === at) ?? null;
+    writeSnapshotEntities(w, entities, entities.length, before, [], 0);
+    r.link.deliver(w.bytes());
+    r.net.update();
+  }
+
+  const at = (id: number, flags: number, x: number): EntitySnapshot =>
+    body(id, (e) => {
+      e.flags = flags;
+      e.x = x;
+    });
+
+  it('drops a body a whole snapshot does not name, which its removals list cannot say', () => {
+    const r = rig();
+    r.seat();
+    deliver(r, 1, [at(9, AWAKE, 5), at(11, AWAKE, 7)], null);
+    deliver(r, 2, [at(9, AWAKE, 5)], null);
+    expect([...r.net.remotes.keys()]).toEqual([9]);
+  });
+
+  it('hides a body that was seen for one snapshot and hidden again before the ack moved', () => {
+    const r = rig();
+    r.seat();
+    const hidden = AWAKE | EFlag.Dormant;
+    const first = { id: 1, entities: [at(9, hidden, 5)] };
+    deliver(r, 1, first.entities, null);
+    deliver(r, 2, [at(9, AWAKE, 5)], first);
+    expect((r.net.remotes.get(9)?.latest.flags ?? 0) & EFlag.Dormant).toBe(0);
+    // Unchanged from the snapshot it is written against, so the frame carries no flags at all.
+    deliver(r, 3, [at(9, hidden, 5)], first);
+    expect(r.net.remotes.get(9)?.latest.flags).toBe(hidden);
+  });
+
+  it('puts back a value that moved and moved back', () => {
+    const r = rig();
+    r.seat();
+    const first = { id: 1, entities: [at(9, AWAKE, 5)] };
+    deliver(r, 1, first.entities, null);
+    deliver(r, 2, [at(9, AWAKE, 8)], first);
+    deliver(r, 3, [at(9, AWAKE, 5)], first);
+    expect(r.net.remotes.get(9)?.latest.x).toBe(5);
+  });
+
+  it('reads the oldest baseline the server can still name', () => {
+    const r = rig();
+    r.seat();
+    const first = { id: 1, entities: [at(9, AWAKE, 5)] };
+    deliver(r, 1, first.entities, null);
+    for (let id = 2; id <= BASELINE_HISTORY; id++) deliver(r, id, [at(9, AWAKE, id)], first);
+    deliver(r, BASELINE_HISTORY + 1, [at(9, AWAKE, 5)], first);
+    expect(r.net.remotes.get(9)?.latest.x).toBe(5);
+  });
+
+  it('leaves the bodies alone when a snapshot is against one it does not hold', () => {
+    const r = rig();
+    r.seat();
+    deliver(r, 1, [at(9, AWAKE, 5)], null);
+    deliver(r, 60, [at(9, AWAKE, 5)], { id: 59, entities: [at(9, AWAKE, 5)] });
+    expect(r.net.remotes.get(9)?.latest.x).toBe(5);
   });
 });

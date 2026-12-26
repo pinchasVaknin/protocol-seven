@@ -559,6 +559,14 @@ export const MAX_TICK_SKEW = 120;
  */
 export const MAX_REWIND_MS = 200;
 
+/**
+ * Snapshots each side keeps per connection, so a late ack can still be a delta baseline.
+ *
+ * Shared because it is one ring held twice: the server's of what it sent, and the client's of what
+ * it decoded. A client keeping fewer would be sent deltas against a snapshot it had thrown away.
+ */
+export const BASELINE_HISTORY = 32;
+
 // -- quantisation (S4.12) ----------------------------------------------------
 
 /**

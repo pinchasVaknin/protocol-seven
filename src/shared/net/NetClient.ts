@@ -79,9 +79,10 @@ import type {
 import type { BombInfo, TagInfo } from '../modes/GameMode';
 import { MAX_REWIND_MS, rejectText } from './Protocol';
 import { CommandPipeline } from './CommandPipeline';
-import { copyEntitySnapshot, EFlag, makeEntitySnapshot, type EntitySnapshot } from './Snapshot';
+import { EFlag, makeEntitySnapshot, type EntitySnapshot } from './Snapshot';
 import { NO_SKIN_INDEX } from '../meta/Skins';
 import type { INetLink } from './Transport';
+import { SnapshotBaselines } from './SnapshotBaselines';
 import { ByteReader, ByteWriter } from './Wire';
 //#endregion
 
@@ -401,6 +402,9 @@ export class NetClient {
   private readonly owner: PlayerSimState = makePlayerSimState();
 
   private readonly entityScratch: EntitySnapshot = makeEntitySnapshot();
+
+  /** The snapshots already decoded, which the next delta is read against. */
+  private readonly baselines = new SnapshotBaselines();
 
   /**
    * The outgoing command stream: suppression, wire rounding and the redundant batch (A22).
@@ -977,6 +981,7 @@ export class NetClient {
      * snapshot, which names who is present and never who has gone.
      */
     this.remotes.clear();
+    this.baselines.reset();
     this.lastSnapshotId = 0;
     this.ackSnapshot = 0;
     this.localAlive = true;
@@ -1047,12 +1052,19 @@ export class NetClient {
     this.cheatMask = mask & CHEAT_SIMULATION;
 
     this.dropRemovedEntities();
+    if (!this.baselines.begin(this.header.snapshotId, this.header.baselineId)) {
+      log.warn(`snapshot ${this.header.snapshotId} is against ${this.header.baselineId}, which is not held.`);
+      return;
+    }
     if (!this.readEntityDeltas()) return;
+    // Acked only once it is whole and held, because an ack is a promise to read deltas against it.
+    this.ackSnapshot = this.header.snapshotId;
+    this.dropUnnamedEntities();
     if (hasOwner) this.applyOwnerState();
   }
 
   /**
-   * The header, the ack and the instrumentation. False when the frame was truncated.
+   * The header and the instrumentation. False when the frame was truncated.
    *
    * Snapshot ids are 16-bit and wrap. A gap means snapshots were lost in flight, which is the
    * client's only direct measure of downstream packet loss.
@@ -1069,7 +1081,6 @@ export class NetClient {
       if (gap > 1 && gap < 0x8000) this.stats.snapshotsLost += gap - 1;
     }
     this.lastSnapshotId = this.header.snapshotId;
-    this.ackSnapshot = this.header.snapshotId;
     this.stats.snapshotsReceived++;
     this.clock.noteStarvation(this.header.starvation, this.header.serverTick - previousTick);
     this.stats.lastSnapshotBytes = byteLength;
@@ -1092,11 +1103,23 @@ export class NetClient {
   }
 
   /**
+   * Forget every body the frame did not name (2026-12-26).
+   *
+   * The removals list is what the *baseline* had and this frame does not, so a whole snapshot, which
+   * has no baseline, lists nobody. Somebody who left while those were being sent stayed standing
+   * here for the rest of the match, drawn and impossible to hit. Every snapshot names every body
+   * there is, so who is missing is the answer that needs no list.
+   */
+  private dropUnnamedEntities(): void {
+    for (const id of this.remotes.keys()) if (!this.baselines.names(id)) this.remotes.delete(id);
+  }
+
+  /**
    * Every entity delta in the frame, into its own interpolation buffer. False when truncated.
    *
-   * The id is peeked so the delta is decoded *into this entity's own baseline*, which is the
-   * contract `readEntity` documents: an absent field means unchanged, so decoding into a
-   * blank record would put an unchanged entity at the origin.
+   * The id is peeked so the delta is decoded on top of *what the server wrote it against*, which is
+   * the contract `readEntity` documents: an absent field means unchanged since that snapshot, and
+   * not since the newest one here. See `SnapshotBaselines`.
    */
   private readEntityDeltas(): boolean {
     const count = this.reader.u8v();
@@ -1111,9 +1134,10 @@ export class NetClient {
         this.remotes.set(id, interp);
       }
       const wasDormant = interp.sampleCount > 0 && (interp.latest.flags & EFlag.Dormant) !== 0;
-      copyEntitySnapshot(interp.latest, this.entityScratch);
+      this.baselines.baselineInto(id, this.entityScratch);
       readEntity(this.reader, this.entityScratch);
       if (this.reader.overran) return false;
+      this.baselines.store(this.entityScratch);
 
       /**
        * A body this client could not see has just come into view (protocol 28): start its

@@ -25,7 +25,7 @@ import {
   type EntitySnapshot,
 } from '../../shared/net/Snapshot';
 import type { PlayerSimState } from '../../shared/player/PlayerState';
-import { MAX_SERVER_FRAME_BYTES } from '../../shared/net/Protocol';
+import { BASELINE_HISTORY, MAX_SERVER_FRAME_BYTES } from '../../shared/net/Protocol';
 import {
   writeSnapshotEntities,
   writeSnapshotHeader,
@@ -33,7 +33,6 @@ import {
   type SnapshotHeader,
 } from '../../shared/net/Messages';
 import { ByteWriter } from '../../shared/net/Wire';
-import { BASELINE_HISTORY } from './Session';
 //#endregion
 
 // =========================================== TYPES ============================================ \\

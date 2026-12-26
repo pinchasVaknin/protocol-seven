@@ -6,8 +6,8 @@ import {
   readSnapshotOwnerPresent,
 } from '../../shared/net/MessageSnapshot';
 import { makeEntitySnapshot, type EntitySnapshot } from '../../shared/net/Snapshot';
+import { BASELINE_HISTORY } from '../../shared/net/Protocol';
 import { ByteReader } from '../../shared/net/Wire';
-import { BASELINE_HISTORY } from './Session';
 import { SnapshotEncoder } from './SnapshotEncoder';
 
 /**

@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -70,8 +70,68 @@ export default defineConfig({
      */
     sourcemap: false,
   },
-  plugins: [dropDevOnlyPublicFiles()],
+  plugins: [dropDevOnlyPublicFiles(), poseFiles()],
 });
+
+/**
+ * Lets the body animator page (`/probes/body-animator.html`) read and save its files.
+ *
+ * `GET /__poses` is every clip in `src/client/characters/poses/`, and `PUT /__poses/<name>` writes
+ * one. The dev server only: `apply: 'serve'` keeps it out of every build. A name is letters and
+ * digits, so a request cannot reach another folder, and a page on another site is refused by its
+ * `Origin`.
+ */
+function poseFiles(): Plugin {
+  const dir = resolve(import.meta.dirname, 'src/client/characters/poses');
+  return {
+    name: 'protocol-seven:pose-files',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__poses', (req, res) => {
+        const reply = (status: number, body: unknown): void => {
+          res.statusCode = status;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify(body));
+        };
+        const origin = req.headers.origin;
+        if (origin !== undefined && new URL(origin).host !== req.headers.host) {
+          reply(403, { error: 'another site' });
+          return;
+        }
+        if (req.method === 'GET') {
+          const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')) : [];
+          reply(200, files.map((f) => JSON.parse(readFileSync(resolve(dir, f), 'utf8'))));
+          return;
+        }
+        const name = /^\/([A-Za-z][A-Za-z0-9]{0,39})$/.exec(req.url ?? '')?.[1];
+        if (req.method !== 'PUT' || name === undefined) {
+          reply(400, { error: 'PUT /__poses/<name>' });
+          return;
+        }
+        let body = '';
+        req.setEncoding('utf8');
+        req.on('data', (chunk: string) => {
+          body += chunk;
+          if (body.length > 1_000_000) req.destroy();
+        });
+        req.on('end', () => {
+          try {
+            JSON.parse(body);
+          } catch {
+            reply(400, { error: 'not JSON' });
+            return;
+          }
+          writeFileSync(resolve(dir, `${name}.json`), body);
+          reply(200, { saved: `src/client/characters/poses/${name}.json` });
+        });
+      });
+    },
+    // The page has what it just saved. Reloading it would throw away the undo list and the view.
+    hotUpdate({ file }) {
+      return resolve(file).startsWith(dir) ? [] : undefined;
+    },
+  };
+}
 
 /**
  * Folders of `public/` that the dev server serves and the build must not ship (S5).

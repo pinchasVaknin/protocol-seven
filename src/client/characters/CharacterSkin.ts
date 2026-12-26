@@ -9,6 +9,7 @@ import {
   type HeldWeaponAsset,
 } from './ActorAvatar';
 import type { CharacterIndicatorPadProfile, CharacterRigProfile } from './CharacterCatalog';
+import type { PoseClip } from './PoseClip';
 import { WeaponSupportHandConstraint } from './WeaponSupportHandConstraint';
 //#endregion
 
@@ -55,6 +56,10 @@ export class CharacterSkin {
   private weaponAway = false;
   private grenade: THREE.Object3D | null = null;
   private grenadeAsset: HeldEquipmentAsset | null = null;
+  /** What a pose clip has in the hand: the weapon it carries, the knife, or neither. */
+  private holding: PoseClip['hand'] = 'weapon';
+  private knife: THREE.Object3D | null = null;
+  private knifeTemplate: THREE.Object3D | null = null;
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -121,9 +126,35 @@ export class CharacterSkin {
     this.supportGripTarget.visible = true;
     this.hasSupportGrip = true;
     // A weapon that arrives mid-throw (its file landing, a respawn) arrives put away.
-    weapon.visible = !this.weaponAway;
     this.weaponSocket.add(weapon);
     this.weapon = weapon;
+    this.showHeld();
+  }
+
+  /** The knife this body draws when a pose clip asks for one. Null while its file is on its way. */
+  setKnife(template: THREE.Object3D | null): void {
+    if (template === this.knifeTemplate) return;
+    this.knifeTemplate = template;
+    this.knife?.removeFromParent();
+    this.knife = null;
+    if (template === null) return;
+    const knife = template.clone(true);
+    knife.name = 'held-knife';
+    knife.traverse((node) => {
+      node.castShadow = true;
+    });
+    // The palm's frame has +Y toward the index finger, and the file's blade runs down its -Z.
+    knife.rotation.x = Math.PI / 2;
+    this.grenadeSocket.add(knife);
+    this.knife = knife;
+    this.showHeld();
+  }
+
+  /** The weapon in the hand, or the knife, or nothing, for as long as a pose clip says. */
+  setHolding(holding: PoseClip['hand']): void {
+    if (holding === this.holding) return;
+    this.holding = holding;
+    this.showHeld();
   }
 
   /**
@@ -141,7 +172,7 @@ export class CharacterSkin {
   setThrow(weaponAway: boolean, asset: HeldEquipmentAsset | null): void {
     if (weaponAway !== this.weaponAway) {
       this.weaponAway = weaponAway;
-      if (this.weapon !== null) this.weapon.visible = !weaponAway;
+      this.showHeld();
     }
     if (asset === this.grenadeAsset) return;
     this.grenadeAsset = asset;
@@ -165,13 +196,13 @@ export class CharacterSkin {
    * not while a throw has put it away, when the palm would be pulled to a rifle nobody can see.
    */
   solveSupportHand(_distSq: number): void {
-    if (!this.hasSupportGrip || this.weaponAway) return;
-      this.supportHandConstraint.solve(_distSq);
+    if (!this.hasSupportGrip || this.weaponAway || this.holding !== 'weapon') return;
+    this.supportHandConstraint.solve(_distSq);
   }
 
   /** The muzzle of the weapon in the hand, in the world, as the last frame posed it. */
   getMuzzle(position: THREE.Vector3): boolean {
-    if (this.weapon === null || this.heldAsset === null || this.weaponAway) return false;
+    if (this.weapon === null || this.heldAsset === null || !this.weapon.visible) return false;
     this.weapon.updateWorldMatrix(true, false);
     this.weapon.localToWorld(position.copy(this.heldAsset.muzzleAnchor));
     return true;
@@ -209,6 +240,9 @@ export class CharacterSkin {
     if (this.grenade !== null) this.grenade.removeFromParent();
     this.grenade = null;
     this.grenadeAsset = null;
+    this.knife?.removeFromParent();
+    this.knife = null;
+    this.knifeTemplate = null;
     this.hasSupportGrip = false;
     /**
      * The skeletons are this clone's, and each holds a bone texture on the GPU (M15, B1 —
@@ -230,6 +264,11 @@ export class CharacterSkin {
 
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
+  private showHeld(): void {
+    if (this.weapon !== null) this.weapon.visible = !this.weaponAway && this.holding === 'weapon';
+    if (this.knife !== null) this.knife.visible = !this.weaponAway && this.holding === 'knife';
+  }
+
   private prepareMeshes(instance: THREE.Object3D): void {
     instance.traverse((node) => {
       if ((node as THREE.Object3D & { isMesh?: boolean }).isMesh !== true) return;

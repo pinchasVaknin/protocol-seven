@@ -1,0 +1,71 @@
+{
+  "name": "workOnBomb",
+  "note": "Planting or defusing: bent over it, both hands busy.",
+  "start": "idleWeaponReady",
+  "covers": "upper",
+  "hand": "empty",
+  "loop": true,
+  "seconds": 1.2,
+  "frames": [
+    {
+      "at": 0,
+      "ease": "smooth",
+      "turns": {
+        "Spine": [22, 0, 0],
+        "Spine1": [14, 0, 0],
+        "Head": [14, 0, 0],
+        "LeftHand": [17.7, 3.1, -62.6],
+        "LeftForeArm": [-39.2, -12.5, 39],
+        "LeftArm": [1.7, -0.3, -5.7],
+        "RightHand": [22.9, 0, -38.8],
+        "RightForeArm": [-21.5, -45.6, 114.4],
+        "RightArm": [-0.4, -3.2, -84.9]
+      }
+    },
+    {
+      "at": 0.3,
+      "ease": "smooth",
+      "turns": {
+        "Spine": [22, 0, 0],
+        "Spine1": [14, 0, 0],
+        "Head": [14, 0, 0],
+        "LeftHand": [25.5, -2.9, -72],
+        "LeftForeArm": [-65.5, -30.4, 39.5],
+        "LeftArm": [-3.2, 0.1, 12.2],
+        "RightHand": [18.9, 3.5, -39.5],
+        "RightForeArm": [-14.2, -42.3, 118.5],
+        "RightArm": [3.4, -7.1, -86]
+      }
+    },
+    {
+      "at": 0.6,
+      "ease": "smooth",
+      "turns": {
+        "Spine": [22, 0, 0],
+        "Spine1": [14, 0, 0],
+        "Head": [14, 0, 0],
+        "LeftHand": [21.7, -3.5, -51.9],
+        "LeftForeArm": [-42.6, -10, 26.4],
+        "LeftArm": [0.3, -0.2, -4.1],
+        "RightHand": [25.2, -2.1, -37.6],
+        "RightForeArm": [-26.7, -47.4, 110.9],
+        "RightArm": [-2.8, -0.7, -84.1]
+      }
+    },
+    {
+      "at": 0.9,
+      "ease": "smooth",
+      "turns": {
+        "Spine": [22, 0, 0],
+        "Spine1": [14, 0, 0],
+        "Head": [14, 0, 0],
+        "LeftHand": [23.5, -0.9, -73.7],
+        "LeftForeArm": [-55.9, -25.1, 43.1],
+        "LeftArm": [-1.1, 0.1, 3.2],
+        "RightHand": [21.5, 0.8, -38.1],
+        "RightForeArm": [-20.1, -45.4, 115.7],
+        "RightArm": [0.2, -3.9, -86.8]
+      }
+    }
+  ]
+}

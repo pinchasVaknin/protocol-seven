@@ -1,0 +1,60 @@
+{
+  "name": "knifeSwing",
+  "note": "A stab with the right hand. Fitted to the swing the simulation has.",
+  "start": "idleWeaponReady",
+  "covers": "upper",
+  "hand": "knife",
+  "loop": false,
+  "seconds": 0.54,
+  "frames": [
+    {
+      "at": 0,
+      "ease": "speedUp",
+      "turns": {}
+    },
+    {
+      "at": 0.09,
+      "ease": "slowDown",
+      "turns": {
+        "Spine1": [0, -22, 0],
+        "LeftHand": [-106.4, -10.1, 46.5],
+        "LeftForeArm": [102.2, 22.5, 14.4],
+        "LeftArm": [8.6, 1, 8.5],
+        "RightHand": [13.9, -12.6, 41.5],
+        "RightForeArm": [-54.9, 0.2, 17],
+        "RightArm": [-28.8, 10.5, -38.2]
+      }
+    },
+    {
+      "at": 0.16,
+      "ease": "smooth",
+      "turns": {
+        "Spine1": [10, 30, 0],
+        "LeftHand": [76.4, -6.4, 120.3],
+        "LeftForeArm": [20.7, -23.5, -84.4],
+        "LeftArm": [-39, -9, 28.2],
+        "RightHand": [-0.3, 18.5, 43.4],
+        "RightForeArm": [-74.9, -49.1, 74.1],
+        "RightArm": [-24.8, 20.6, -82.1]
+      }
+    },
+    {
+      "at": 0.27,
+      "ease": "smooth",
+      "turns": {
+        "Spine1": [12, 38, 0],
+        "LeftHand": [90.2, -10.7, 68.5],
+        "LeftForeArm": [-13.6, -7.6, -82.2],
+        "LeftArm": [-40.1, -2.7, 8.1],
+        "RightHand": [-1.5, 36.9, 33.7],
+        "RightForeArm": [-50.8, -50.9, 92.7],
+        "RightArm": [-13.4, 9.4, -81.6]
+      }
+    },
+    {
+      "at": 0.54,
+      "ease": "smooth",
+      "turns": {}
+    }
+  ]
+}

@@ -602,6 +602,7 @@ describe('BotRenderer GLB avatars', () => {
       },
       getIndicatorAnchor: (): boolean => false,
       getIndicatorFrame: (): boolean => false,
+      getMuzzle: (): boolean => false,
       beginDeath: (): undefined => {
         dying = true;
         return undefined;

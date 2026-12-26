@@ -87,6 +87,8 @@ export interface WeaponLodTemplate {
   readonly scene: THREE.Object3D;
   readonly gripAnchor: THREE.Vector3;
   readonly supportAnchor: THREE.Vector3;
+  /** Null for the shield, which has no barrel. */
+  readonly muzzleAnchor: THREE.Vector3 | null;
 }
 
 export type WeaponAssetStatus = 'idle' | 'loading' | 'ready' | 'error' | 'none';
@@ -391,7 +393,13 @@ export class WeaponAssetService {
       disposeTemplate(scene);
       throw new Error(`LOD file "${weaponId}" has no root with socket_grip and socket_support.`);
     }
-    this.lods.set(weaponId, { weaponId, scene: root, gripAnchor: grip.position.clone(), supportAnchor: support.position.clone() });
+    this.lods.set(weaponId, {
+      weaponId,
+      scene: root,
+      gripAnchor: grip.position.clone(),
+      supportAnchor: support.position.clone(),
+      muzzleAnchor: root.getObjectByName('socket_muzzle')?.position.clone() ?? null,
+    });
     // Drawn in the bodies' hands in the world; compiled for its lights before the first one is.
     void gpuWarmup.adopt(root);
   }

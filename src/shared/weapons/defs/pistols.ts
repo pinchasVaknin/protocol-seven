@@ -94,7 +94,7 @@ export const PISTOL_TALON: WeaponDef = {
 
   adsFovScale: 0.9,
   adsViewmodelFovScale: 0.94,
-  tracerFraction: 0.25,
+  tracerFraction: 1,
   shakePerShot: 0.05,
   muzzleFlashScale: 0.8,
 

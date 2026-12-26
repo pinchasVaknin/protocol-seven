@@ -1555,6 +1555,7 @@ export class Match {
             latency: this.latency,
             identity: this.identity,
             bodyAt: (entityId) => this.bodyAt(entityId),
+            muzzleOf: (entityId, out) => this.botRenderer.muzzleOf(entityId, out),
             onPlayerKilled: () => this.life.onPlayerKilled(),
             listener: () => this.listenerAt,
         });
@@ -2386,7 +2387,8 @@ export class Match {
         // The body a dead player is watching through is not drawn (M17, C2) — see `BotRenderer.eyesOf`.
         this.botRenderer.setEyesOf(this.spectatorTargetId);
         this.botRenderer.update(alpha, dt, camera, contact);
-        this.fx.update(dt);
+        this.fx.aim = this.visual.adsFraction;
+        this.fx.update(dt, camera.position);
         this.flame.update(dt, camera);
         this.renderBurns(dt);
         this.equipment.render(alpha, dt, camera);

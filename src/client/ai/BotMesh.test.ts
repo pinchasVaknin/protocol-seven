@@ -35,6 +35,7 @@ function weaponAsset(id: string, template: THREE.Object3D | null): HeldWeaponAss
     template,
     gripAnchor: new THREE.Vector3(0, 0, 0.1),
     supportAnchor: new THREE.Vector3(0, 0, -0.2),
+    muzzleAnchor: new THREE.Vector3(0, 0, -0.5),
   };
 }
 

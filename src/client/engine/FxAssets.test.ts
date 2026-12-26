@@ -65,6 +65,14 @@ class RecordingContext {
     this.push('arc', x, y, r, a0, a1);
   }
 
+  moveTo(x: number, y: number): void {
+    this.push('moveTo', x, y);
+  }
+
+  lineTo(x: number, y: number): void {
+    this.push('lineTo', x, y);
+  }
+
   fill(): void {
     this.push('fill');
   }
@@ -169,7 +177,7 @@ describe('buildFlashGeometry', () => {
 });
 
 describe('buildFlashTexture', () => {
-  it('is a 64px sRGB canvas texture', () => {
+  it('is an sRGB canvas texture, ready to upload', () => {
     const texture = buildFlashTexture();
     expect(texture).toBeInstanceOf(THREE.CanvasTexture);
     expect(texture.colorSpace).toBe(THREE.SRGBColorSpace);
@@ -177,27 +185,23 @@ describe('buildFlashTexture', () => {
     expect(texture.version).toBeGreaterThan(0);
   });
 
-  it('paints a radial core and then four lighter spokes', () => {
+  it('keeps the star in the left half of the sheet and the tongue in the right', () => {
     buildFlashTexture();
-    const ctx = only();
-    expect(countOf(ctx, 'createRadialGradient')).toBe(1);
-    expect(countOf(ctx, 'addColorStop')).toBe(4);
-    // The spokes: composite to lighter, then four save/rotate/fillRect/restore.
-    expect(ctx.ops.some((o) => o.op === 'composite=' && o.args[0] === 'lighter')).toBe(true);
-    expect(countOf(ctx, 'save')).toBe(4);
-    expect(countOf(ctx, 'rotate')).toBe(4);
-    expect(countOf(ctx, 'restore')).toBe(4);
-  });
-
-  it('turns each spoke an eighth of a turn from the last', () => {
-    buildFlashTexture();
-    const angles = only().ops.filter((o) => o.op === 'rotate').map((o) => o.args[0] as number);
-    expect(angles).toEqual([0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4]);
+    const rects = only().ops.filter((o) => o.op === 'fillRect').map((o) => o.args as number[]);
+    const [star, ...tongue] = rects;
+    expect((star?.[0] ?? 0) + (star?.[2] ?? 0)).toBeLessThanOrEqual(128);
+    for (const [x = 0, , w = 0] of tongue) {
+      expect(x).toBeGreaterThanOrEqual(128);
+      expect(x + w).toBeLessThanOrEqual(256);
+    }
   });
 
   it('issues the same command sequence every build', () => {
     buildFlashTexture();
-    expect(checksum(only().ops)).toBe(424153190);
+    const first = checksum(only().ops);
+    recorded = [];
+    buildFlashTexture();
+    expect(checksum(only().ops)).toBe(first);
   });
 });
 

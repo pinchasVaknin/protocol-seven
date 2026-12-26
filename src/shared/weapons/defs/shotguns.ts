@@ -103,7 +103,7 @@ export const SHOTGUN_BREACHER: WeaponDef = {
 
   adsFovScale: 0.88,
   adsViewmodelFovScale: 0.92,
-  tracerFraction: 0,
+  tracerFraction: 1,
   shakePerShot: 0.16,
   muzzleFlashScale: 1.8,
 

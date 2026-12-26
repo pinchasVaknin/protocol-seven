@@ -49,6 +49,10 @@ vi.mock('../ai/BotRenderer', () => ({
       rendererCalls.push(`update alpha=${alpha} dt=${dt} fov=${camera.fov}`);
     }
 
+    muzzleOf(): boolean {
+      return false;
+    }
+
     dispose(): void {
       rendererCalls.push('dispose');
     }
@@ -66,6 +70,10 @@ vi.mock('../engine/Fx', () => ({
 
     fireMuzzleFlash(x: number, y: number, z: number, scale: number, viewmodel: boolean): void {
       fxCalls.push(`muzzle ${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)} scale=${scale} viewmodel=${String(viewmodel)}`);
+    }
+
+    spawnWorldFlash(): void {
+      fxCalls.push('flash');
     }
 
     spawnTracer(): void {
@@ -338,13 +346,14 @@ describe('MenuSkirmish.render', () => {
 });
 
 describe('MenuSkirmish effects', () => {
-  it('fires the world light for a shot, and never the viewmodel\'s flash mesh', () => {
+  it('fires the light and a flash in the world for a shot, and never the viewmodel\'s', () => {
     const { skirmish } = makeSkirmish();
     fxCalls.length = 0;
     skirmish.bus.emit(EV.WeaponFired, {
       sourceId: 2, weaponId: 'ar_carbine', x: 1, y: 2, z: 3, endX: 1, endY: 2, endZ: 9, tracer: false,
     } as never);
-    expect(fxCalls.length).toBe(1);
+    expect(fxCalls.length).toBe(2);
+    expect(fxCalls[1]).toBe('flash');
     expect(fxCalls[0]).toContain('muzzle 1.00,2.00,3.00');
     expect(fxCalls[0]).toContain('viewmodel=false');
   });

@@ -20,6 +20,7 @@ import {
   chargingBoxes,
   magazineBoxes,
   magazineTubes,
+  muzzleZ,
   supportHandAnchor,
   triggerHandAnchor,
 } from './WeaponMeshParts';
@@ -38,6 +39,8 @@ export interface HeldWeaponGeometry {
   readonly gripAnchor: THREE.Vector3;
   /** The support palm, same space. The target for the animated left-arm constraint. */
   readonly supportAnchor: THREE.Vector3;
+  /** The end of the barrel, same space: where a shot's flash and streak begin. */
+  readonly muzzleAnchor: THREE.Vector3;
 }
 //#endregion
 
@@ -72,6 +75,7 @@ export function buildHeldWeapon(weaponId: string): HeldWeaponGeometry {
       // a shield is carried with one arm and the other one is holding a pistol.
       gripAnchor: new THREE.Vector3(0, -0.05, SHIELD_T * 0.5 + 0.05),
       supportAnchor: new THREE.Vector3(0, -0.05, SHIELD_T * 0.5 + 0.05),
+      muzzleAnchor: new THREE.Vector3(0, 0, -SHIELD_T),
     };
   }
   const spec = modelSpecFor(weaponId);
@@ -81,6 +85,7 @@ export function buildHeldWeapon(weaponId: string): HeldWeaponGeometry {
     geometry: buildHeldWeaponGeometry(weaponId),
     gripAnchor: new THREE.Vector3(grip.x, grip.y, grip.z).multiplyScalar(spec.scale),
     supportAnchor: new THREE.Vector3(support.x, support.y, support.z).multiplyScalar(spec.scale),
+    muzzleAnchor: new THREE.Vector3(0, 0, muzzleZ(spec) - spec.muzzleLength * 0.5).multiplyScalar(spec.scale),
   };
 }
 

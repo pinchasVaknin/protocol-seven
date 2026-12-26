@@ -21,6 +21,15 @@ interface Tracer {
   travelled: number;
 }
 
+/** Somebody else's muzzle flash, standing in the world where their barrel was. */
+interface WorldFlash {
+  active: boolean;
+  life: number;
+  readonly position: THREE.Vector3;
+  readonly rotation: THREE.Quaternion;
+  scale: number;
+}
+
 interface Particle {
   active: boolean;
   x: number;
@@ -37,18 +46,35 @@ interface Particle {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
-const TRACER_CAP = 24;
+const TRACER_CAP = 64;
+const WORLD_FLASH_CAP = 16;
 const SPARK_CAP = 220;
 const DUST_CAP = 220;
 
-/** Visual travel speed, m/s. The round was hitscan; the streak is theatre. */
-const TRACER_SPEED = 620;
-const TRACER_LENGTH = 3.2;
-const TRACER_WIDTH = 0.022;
+/**
+ * Visual travel speed, m/s. The round was hitscan; the streak is theatre, and at 620 it crossed
+ * most fights inside two frames (the human, 2026-12-26: the rounds are barely noticeable).
+ */
+const TRACER_SPEED = 340;
+const TRACER_LENGTH = 5;
+/**
+ * The streak's width per metre from the eye, so it is about two pixels wide at any range, and
+ * its limits: a thread beside your own barrel, and never a plank at the far end of the map.
+ */
+const TRACER_WIDTH_PER_METRE = 0.0024;
+const TRACER_WIDTH_MIN = 0.008;
+const TRACER_WIDTH_MAX = 0.12;
 
-const FLASH_SECONDS = 0.05;
+const FLASH_SECONDS = 0.06;
+/** Metres at which a flash in the world is drawn twice its size, so a far one still shows. */
+const WORLD_FLASH_GROWTH_METRES = 35;
 const FLASH_FRAMES = 3;
 const MUZZLE_LIGHT_DISTANCE = 12;
+
+/** A gun's own forward, which the flash geometry is laid along. */
+const BARREL_AXIS = new THREE.Vector3(0, 0, -1);
+/** A flash in the world over the viewmodel's: that one is a hand's breadth from the eye. */
+const WORLD_FLASH_SIZE = 2;
 
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 //#endregion
@@ -63,8 +89,8 @@ const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
  * within about ten seconds of holding the trigger, which is exactly what acceptance
  * criterion 6 is looking for.
  *
- * Draw-call budget: one instanced mesh per effect class (tracers, sparks, dust, decals),
- * one mesh for the muzzle flash and one reused point light — six draws for all of it,
+ * Draw-call budget: one instanced mesh per effect class (tracers, flashes, sparks, dust, decals),
+ * one mesh for the muzzle flash and one reused point light — seven draws for all of it,
  * regardless of how much is on screen.
  *
  * This runs at render rate. None of it is gameplay; the round already landed.
@@ -97,13 +123,21 @@ export class Fx {
    */
   decalVeto: ((x: number, y: number, z: number) => boolean) | null = null;
 
+  /**
+   * How far the local player's weapon is up to the eye, 0..1. Their own flash is halved there:
+   * aimed, it burns exactly where the target is.
+   */
+  aim = 0;
+
   private readonly rng = new Rng(0x7f4a_11c3);
 
   private readonly tracers: Tracer[] = [];
+  private readonly worldFlashes: WorldFlash[] = [];
   private readonly sparks: Particle[] = [];
   private readonly dust: Particle[] = [];
 
   private readonly tracerMesh: THREE.InstancedMesh;
+  private readonly worldFlashMesh: THREE.InstancedMesh;
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly dustMesh: THREE.InstancedMesh;
   private readonly decalField: DecalField;
@@ -125,6 +159,9 @@ export class Fx {
   private readonly scratchDir = new THREE.Vector3();
   private readonly scratchColor = new THREE.Color();
   private readonly forwardAxis = new THREE.Vector3(0, 0, 1);
+  /** Where the frame is seen from, for the two effects drawn wider with distance. */
+  private readonly eye = new THREE.Vector3();
+  private readonly flashMaterial = buildFlashMaterial();
   //#endregion
 
   // ======================================= CONSTRUCTOR ======================================== \\
@@ -141,7 +178,7 @@ export class Fx {
     this.tracerMesh = this.makeInstanced(
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshBasicMaterial({
-        color: 0xffd9a0,
+        color: 0xffb65a,
         transparent: true,
         opacity: 0.85,
         blending: THREE.AdditiveBlending,
@@ -151,6 +188,13 @@ export class Fx {
       TRACER_CAP,
       'fx:tracers',
     );
+
+    for (let i = 0; i < WORLD_FLASH_CAP; i++) {
+      this.worldFlashes.push({ active: false, life: 0, position: new THREE.Vector3(), rotation: new THREE.Quaternion(), scale: 1 });
+    }
+    this.worldFlashMesh = this.makeInstanced(buildFlashGeometry(), this.flashMaterial, WORLD_FLASH_CAP, 'fx:flashes');
+    const sheet = this.flashMaterial.map;
+    if (sheet !== null) this.disposables.push(sheet);
 
     this.sparkMesh = this.makeInstanced(
       new THREE.BoxGeometry(1, 1, 1),
@@ -208,20 +252,7 @@ export class Fx {
       if (this.flashMesh.parent !== parent) parent.add(this.flashMesh);
       return;
     }
-    const geometry = buildFlashGeometry();
-    const material = new THREE.MeshBasicMaterial({
-      map: buildFlashTexture(),
-      color: 0xffd08a,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    const map = material.map;
-    if (map !== null) this.disposables.push(map);
-    this.disposables.push(geometry, material);
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(this.worldFlashMesh.geometry, this.flashMaterial);
     mesh.name = 'fx:muzzleFlash';
     mesh.visible = false;
     parent.add(mesh);
@@ -246,6 +277,25 @@ export class Fx {
     if (!local) return;
     this.flashTimer = FLASH_SECONDS;
     this.flashScale = scale;
+  }
+
+  /**
+   * The flash everybody else's gun makes, at its own barrel and pointing the way it fired.
+   *
+   * Separate from `fireMuzzleFlash`'s mesh, which hangs off the local viewmodel. Until 2026-12-26
+   * a shot by anybody else was only a light on the walls near it.
+   */
+  spawnWorldFlash(x: number, y: number, z: number, dx: number, dy: number, dz: number, scale: number): void {
+    const flash = this.worldFlashes.find((f) => !f.active);
+    if (flash === undefined) return;
+    flash.active = true;
+    flash.life = FLASH_SECONDS;
+    flash.position.set(x, y, z);
+    flash.rotation.setFromUnitVectors(BARREL_AXIS, this.scratchDir.set(dx, dy, dz));
+    // A turn about the barrel, so two shots in a row are not the same picture.
+    this.scratchQuat.setFromAxisAngle(BARREL_AXIS, this.rng.range(0, Math.PI * 2));
+    flash.rotation.multiply(this.scratchQuat);
+    flash.scale = scale;
   }
 
   spawnTracer(
@@ -332,9 +382,12 @@ export class Fx {
 
   // -- per-frame ------------------------------------------------------------
 
-  update(dt: number): void {
+  /** `eye` is the camera's place: what is drawn wider with distance is measured from it. */
+  update(dt: number, eye?: THREE.Vector3): void {
+    if (eye !== undefined) this.eye.copy(eye);
     const step = Math.min(Math.max(dt, 0), 1 / 20);
     this.updateTracers(step);
+    this.updateWorldFlashes(step);
     this.updateParticles(this.sparks, this.sparkMesh, step, 9.5);
     this.updateParticles(this.dust, this.dustMesh, step, 3.2);
     this.updateFlash(step);
@@ -443,11 +496,37 @@ export class Fx {
       this.scratchPos.set(t.x + t.dx * mid, t.y + t.dy * mid, t.z + t.dz * mid);
       this.scratchDir.set(t.dx, t.dy, t.dz);
       this.scratchQuat.setFromUnitVectors(this.forwardAxis, this.scratchDir);
-      this.scratchScale.set(TRACER_WIDTH, TRACER_WIDTH, length);
+      const width = THREE.MathUtils.clamp(
+        this.eye.distanceTo(this.scratchPos) * TRACER_WIDTH_PER_METRE,
+        TRACER_WIDTH_MIN,
+        TRACER_WIDTH_MAX,
+      );
+      this.scratchScale.set(width, width, length);
       this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
       this.tracerMesh.setMatrixAt(i, this.scratchMatrix);
     }
     if (dirty) this.tracerMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private updateWorldFlashes(dt: number): void {
+    let dirty = false;
+    for (let i = 0; i < this.worldFlashes.length; i++) {
+      const flash = this.worldFlashes[i];
+      if (flash === undefined || !flash.active) continue;
+      dirty = true;
+      if (flash.life <= 0) {
+        flash.active = false;
+        this.worldFlashMesh.setMatrixAt(i, HIDDEN);
+        continue;
+      }
+      // Drawn before it is aged, so a long frame cannot swallow a flash whole.
+      const far = 1 + this.eye.distanceTo(flash.position) / WORLD_FLASH_GROWTH_METRES;
+      const shape = 0.55 + 0.45 * (flash.life / FLASH_SECONDS);
+      this.scratchScale.setScalar(WORLD_FLASH_SIZE * flash.scale * far * shape);
+      this.worldFlashMesh.setMatrixAt(i, this.scratchMatrix.compose(flash.position, flash.rotation, this.scratchScale));
+      flash.life -= dt;
+    }
+    if (dirty) this.worldFlashMesh.instanceMatrix.needsUpdate = true;
   }
 
   private updateParticles(
@@ -513,7 +592,7 @@ export class Fx {
     if (mesh !== null) {
       mesh.visible = this.flashTimer > 0;
       const shape = [1.0, 0.62, 0.34][frame] ?? 0.3;
-      const s = this.flashScale * shape;
+      const s = this.flashScale * shape * (1 - this.aim * 0.5);
       mesh.scale.set(s, s, s * (frame === 0 ? 1.25 : 0.8));
       mesh.rotation.z = frame * 1.9 + this.flashScale;
     }
@@ -524,6 +603,18 @@ export class Fx {
 
 // ====================================== INTERNAL HELPERS ====================================== \\
 //#region Internal Helpers
+function buildFlashMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    map: buildFlashTexture(),
+    color: 0xffd08a,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
 function makeParticle(): Particle {
   return { active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, size: 0.02 };
 }

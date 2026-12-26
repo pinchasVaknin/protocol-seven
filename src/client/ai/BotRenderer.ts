@@ -260,6 +260,11 @@ export class BotRenderer {
         if (this.avatars.size !== this.present.size) this.retireAbsent();
     }
 
+    /** The end of the barrel in this body's hands, in the world. False when it is not drawn holding one. */
+    muzzleOf(entityId: number, out: THREE.Vector3): boolean {
+        return this.avatars.get(entityId)?.getMuzzle(out) ?? false;
+    }
+
     dispose(): void {
         for (const mesh of this.avatars.values()) {
             mesh.group.removeFromParent();
@@ -541,6 +546,7 @@ export class BotRenderer {
             template: lod?.scene ?? null,
             gripAnchor: lod?.gripAnchor ?? built.gripAnchor,
             supportAnchor: lod?.supportAnchor ?? built.supportAnchor,
+            muzzleAnchor: lod?.muzzleAnchor ?? built.muzzleAnchor,
         };
         this.weapons.set(weaponId, asset);
         return asset;

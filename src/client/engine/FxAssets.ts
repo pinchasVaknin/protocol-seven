@@ -9,6 +9,7 @@
 // ========================================== IMPORTS =========================================== \\
 //#region Imports
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../../shared/core/Rng';
 import { DECAL_HOLE_FRACTION, DECAL_RIM_FRACTION } from '../../shared/world/maps/materials';
 //#endregion
@@ -16,71 +17,85 @@ import { DECAL_HOLE_FRACTION, DECAL_RIM_FRACTION } from '../../shared/world/maps
 // ===================================== EXPORTED FUNCTIONS ===================================== \\
 //#region Exported Functions
 /** Two crossed quads plus a forward-facing star: cheap, and reads from every angle. */
+/**
+ * The flash: a star facing down the barrel and two crossed tongues of fire running out of it.
+ *
+ * Local -Z is the way the round went, and the muzzle is the origin, so the same geometry hangs
+ * off the viewmodel and stands in the world for everybody else's shots. The star reads from in
+ * front and behind, the tongues from the side; the texture holds one in each half.
+ */
 export function buildFlashGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const a = new THREE.PlaneGeometry(0.16, 0.16);
-  a.rotateY(Math.PI / 2);
-  parts.push(a);
-  const b = new THREE.PlaneGeometry(0.16, 0.16);
-  parts.push(b);
-  const c = new THREE.PlaneGeometry(0.13, 0.13);
-  c.rotateX(Math.PI / 2);
-  parts.push(c);
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  let vertexBase = 0;
-  for (const part of parts) {
-    const pos = part.getAttribute('position');
-    const uv = part.getAttribute('uv');
-    const idx = part.getIndex();
-    for (let i = 0; i < pos.count; i++) {
-      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-      uvs.push(uv.getX(i), uv.getY(i));
-    }
-    if (idx !== null) {
-      for (let i = 0; i < idx.count; i++) indices.push(vertexBase + idx.getX(i));
-    }
-    vertexBase += pos.count;
-    part.dispose();
+  const star = new THREE.PlaneGeometry(0.26, 0.26);
+  const parts = [halfOf(star, 0)];
+  for (const roll of [0, Math.PI / 2]) {
+    const tongue = new THREE.PlaneGeometry(0.42, 0.2);
+    // The plane's left edge is the muzzle: slide it there, then lay it along -Z.
+    tongue.translate(0.19, 0, 0);
+    tongue.rotateY(Math.PI / 2);
+    tongue.rotateZ(roll);
+    parts.push(halfOf(tongue, 0.5));
   }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  return geometry;
+  const merged = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return merged;
 }
 
+/** Point a plane's texture at one half of the flash sheet. */
+function halfOf(plane: THREE.PlaneGeometry, from: number): THREE.PlaneGeometry {
+  const uv = plane.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setX(i, from + uv.getX(i) * 0.5);
+  return plane;
+}
+
+/** The sheet `buildFlashGeometry` is mapped on: the star in the left half, the tongue in the right. */
 export function buildFlashTexture(): THREE.Texture {
-  const size = 64;
+  const size = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
+  canvas.width = size * 2;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx === null) throw new Error('2D canvas context unavailable; cannot build the muzzle flash.');
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.25, 'rgba(255,224,160,0.85)');
-  g.addColorStop(0.6, 'rgba(255,150,50,0.25)');
-  g.addColorStop(1, 'rgba(255,120,20,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
-  // Four spokes so it is a flash rather than a blob.
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = 'rgba(255,236,200,0.5)';
-  for (let i = 0; i < 4; i++) {
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-    ctx.rotate((i * Math.PI) / 4);
-    ctx.fillRect(-size / 2, -1.5, size, 3);
-    ctx.restore();
+  const mid = size / 2;
+  const rng = new Rng(0x51a7_0c3d);
+
+  glow(ctx, mid, mid, mid * 0.96);
+  // Uneven spikes: an even star reads as a sparkle, not as burning gas.
+  ctx.fillStyle = 'rgba(255,238,196,0.85)';
+  const spikes = 9;
+  for (let i = 0; i < spikes; i++) {
+    const angle = ((i + rng.range(-0.3, 0.3)) / spikes) * Math.PI * 2;
+    spike(ctx, mid, mid, angle, mid * rng.range(0.55, 0.97), rng.range(3, 6));
+  }
+
+  // The tongue: white at the muzzle, orange down its length, gone before the edge of the sheet.
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    glow(ctx, size + size * (0.25 + t * 0.6), mid, mid * (0.36 * (1 - t) + 0.12));
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
+}
+
+function glow(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.3, 'rgba(255,226,160,0.85)');
+  g.addColorStop(0.65, 'rgba(255,146,46,0.32)');
+  g.addColorStop(1, 'rgba(255,110,16,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function spike(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, length: number, width: number): void {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  ctx.beginPath();
+  ctx.moveTo(x - s * width, y + c * width);
+  ctx.lineTo(x + c * length, y + s * length);
+  ctx.lineTo(x + s * width, y - c * width);
+  ctx.fill();
 }
 
 export function buildDecalTexture(anisotropy: number): THREE.Texture {

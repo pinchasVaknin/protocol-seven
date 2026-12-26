@@ -337,17 +337,16 @@ describe('firing', () => {
     expect(r.system.spreadDeg).toBe(1.9);
   });
 
-  it('walks the recoil pattern and draws a tracer about every third round', () => {
+  it('walks the recoil pattern and draws a tracer on every one', () => {
     const r = rig(AR_DEFAULT, null, backstop);
     r.raise();
     r.hold(30, Btn.Fire);
     expect(r.fired.slice(0, 3)).toEqual([
-      'ar_carbine/0/1.9000/-/-/1/0',
-      'ar_carbine/1/1.9000/-/-/1/0',
+      'ar_carbine/0/1.9000/t/-/1/0',
+      'ar_carbine/1/1.9000/t/-/1/0',
       'ar_carbine/2/1.9000/t/-/1/0',
     ]);
-    // Counted rather than diced, so the spacing is even instead of clumping.
-    expect(r.fired.filter((f) => f.includes('/t/')).length).toBe(2);
+    expect(r.fired.every((f) => f.includes('/t/'))).toBe(true);
   });
 
   it('hands the unrecovered kick to the caller exactly once', () => {
@@ -379,7 +378,7 @@ describe('firing', () => {
     sg.raise();
     sg.step(Btn.Fire);
     // Eight pellets out of one round, four of which found the body six metres away.
-    expect(sg.fired).toEqual(['shotgun_breacher/0/0.9000/-/h/8/4']);
+    expect(sg.fired).toEqual(['shotgun_breacher/0/0.9000/t/h/8/4']);
     expect(sg.system.lastPellets.count).toBe(8);
     expect(sg.system.lastPellets.hits).toBe(4);
   });

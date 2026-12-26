@@ -557,6 +557,7 @@ export class CharacterStage {
       template,
       gripAnchor,
       supportAnchor,
+      muzzleAnchor: built.muzzleAnchor,
     };
     this.weapons.set(key, asset);
     return asset;

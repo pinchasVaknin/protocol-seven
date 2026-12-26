@@ -237,7 +237,7 @@ export interface WeaponDef {
   adsFovScale: number;
   /** Viewmodel FOV multiplier at full ADS. */
   adsViewmodelFovScale: number;
-  /** Fraction of shots that draw a tracer (S6.5 asks for roughly 1 in 3). */
+  /** Fraction of shots that draw a tracer. All of them since 2026-12-26: at 1 in 3 a fight had no rounds in it. */
   tracerFraction: number;
   /** Camera shake trauma added per shot, 0..1. */
   shakePerShot: number;

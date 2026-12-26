@@ -52,6 +52,8 @@ export interface HeldWeaponAsset {
   readonly gripAnchor: THREE.Vector3;
   /** The support palm. This is where the other hand is pulled to. */
   readonly supportAnchor: THREE.Vector3;
+  /** Where a round leaves it. */
+  readonly muzzleAnchor: THREE.Vector3;
 }
 
 /**
@@ -110,6 +112,8 @@ export interface ActorAvatar {
    * `BotMesh` from the outer face of its arm box. The renderer still learns no bone names.
    */
   getIndicatorFrame(anchor: ActorIndicatorFrameAnchor, position: THREE.Vector3, quaternion: THREE.Quaternion): boolean;
+  /** Write where the drawn weapon's muzzle is in the world. False while no weapon is in the hand. */
+  getMuzzle(position: THREE.Vector3): boolean;
   /**
    * Throw this body's animation state away and stand it up (#87).
    *

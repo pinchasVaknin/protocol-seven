@@ -125,7 +125,7 @@ export const LMG_BASTION: WeaponDef = {
 
   adsFovScale: 0.72,
   adsViewmodelFovScale: 0.8,
-  tracerFraction: 0.25,
+  tracerFraction: 1,
   shakePerShot: 0.07,
   muzzleFlashScale: 1.35,
 
@@ -252,7 +252,7 @@ export const LMG_MONOLITH: WeaponDef = {
 
   adsFovScale: 0.74,
   adsViewmodelFovScale: 0.82,
-  tracerFraction: 0.34,
+  tracerFraction: 1,
   shakePerShot: 0.05,
   muzzleFlashScale: 1.15,
 

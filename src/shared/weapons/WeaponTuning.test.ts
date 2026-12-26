@@ -213,7 +213,7 @@ describe('serialising a tuned weapon back to source', () => {
         '  // -- optics --',
         "  'adsFovScale': 0.76,",
         "  'adsViewmodelFovScale': 0.82,",
-        "  'tracerFraction': 0.34,",
+        "  'tracerFraction': 1,",
         "  'shakePerShot': 0.055,",
         "  'muzzleFlashScale': 1,",
         "  'unlockLevel': 1,",

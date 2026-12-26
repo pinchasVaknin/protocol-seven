@@ -371,6 +371,11 @@ export class BotMesh implements ActorAvatar {
     return true;
   }
 
+  /** The stand-in body has no weapon file to ask: the shot's own origin serves. */
+  getMuzzle(_position: THREE.Vector3): boolean {
+    return false;
+  }
+
   /** `ActorAvatar` bridge: preserve the existing procedural gait/death implementation. */
   update(
     _animation: ActorAnimationInput,

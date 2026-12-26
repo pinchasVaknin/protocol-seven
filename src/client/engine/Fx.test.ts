@@ -28,6 +28,8 @@ function fakeCanvas(): Record<string, unknown> {
       arc: (): void => {},
       fill: (): void => {},
       fillRect: (): void => {},
+      moveTo: (): void => {},
+      lineTo: (): void => {},
       save: (): void => {},
       restore: (): void => {},
       translate: (): void => {},
@@ -58,7 +60,7 @@ describe('Fx: what it builds', () => {
     expect(fx.group.name).toBe('fx');
     const instanced = fx.group.children.filter((c) => c instanceof THREE.InstancedMesh);
     const lights = fx.group.children.filter((c) => c instanceof THREE.PointLight);
-    expect(instanced.length).toBe(4);
+    expect(instanced.length).toBe(5);
     expect(lights.length).toBe(1);
     for (const mesh of instanced) expect(mesh.frustumCulled).toBe(false);
   });
@@ -90,10 +92,10 @@ describe('Fx: tracers', () => {
 
   it('fills its pool and then quietly drops the rest', () => {
     const fx = new Fx(4);
-    for (let i = 0; i < 24; i++) fx.spawnTracer(0, 2, 0, 0, 2, -40);
-    expect(fx.activeTracers).toBe(24);
+    for (let i = 0; i < 64; i++) fx.spawnTracer(0, 2, 0, 0, 2, -40);
+    expect(fx.activeTracers).toBe(64);
     fx.spawnTracer(0, 2, 0, 0, 2, -40);
-    expect(fx.activeTracers).toBe(24);
+    expect(fx.activeTracers).toBe(64);
   });
 
   it('retires a tracer once it has run past its target', () => {
@@ -251,6 +253,54 @@ describe('Fx: the muzzle flash, which is two things on two timers', () => {
     settle(fx, 0.5);
     expect(light(fx).intensity).toBe(0);
     expect((parent.children[0] as THREE.Mesh).visible).toBe(false);
+  });
+});
+
+describe('Fx: a flash in the world', () => {
+  const at = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  const size = new THREE.Vector3();
+  function drawn(fx: Fx): THREE.InstancedMesh {
+    const mesh = fx.group.getObjectByName('fx:flashes') as THREE.InstancedMesh;
+    const m = new THREE.Matrix4();
+    mesh.getMatrixAt(0, m);
+    m.decompose(at, turn, size);
+    // `decompose` calls a collapsed matrix size 1; the matrix itself says zero.
+    if (m.determinant() === 0) size.set(0, 0, 0);
+    return mesh;
+  }
+
+  it('stands at the barrel and points the way the round went', () => {
+    const fx = new Fx(4);
+    fx.spawnWorldFlash(3, 1, -2, 1, 0, 0, 1);
+    fx.update(0.001);
+    drawn(fx);
+    expect(at.toArray()).toEqual([3, 1, -2]);
+    expect(size.x).toBeGreaterThan(1);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(turn);
+    expect(forward.x).toBeCloseTo(1, 5);
+  });
+
+  it('is drawn at least once however long the frame was, and then goes', () => {
+    const fx = new Fx(4);
+    fx.spawnWorldFlash(0, 1, 0, 0, 0, -1, 1);
+    fx.update(1);
+    drawn(fx);
+    expect(size.x).toBeGreaterThan(0);
+    settle(fx, 0.3);
+    drawn(fx);
+    expect(size.x).toBe(0);
+  });
+
+  it('grows with distance, so a far one still shows', () => {
+    const sizeFrom = (metres: number): number => {
+      const fx = new Fx(4);
+      fx.spawnWorldFlash(0, 0, 0, 0, 0, -1, 1);
+      fx.update(0.001, new THREE.Vector3(0, 0, metres));
+      drawn(fx);
+      return size.x;
+    };
+    expect(sizeFrom(60)).toBeGreaterThan(sizeFrom(5) * 1.5);
   });
 });
 

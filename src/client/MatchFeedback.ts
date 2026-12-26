@@ -90,6 +90,9 @@ export interface FeedbackDeps {
    */
   readonly bodyAt: (entityId: number) => Readonly<BodyPose> | null;
 
+  /** The end of the barrel a body is drawn holding, or false when it is not drawn with one. */
+  readonly muzzleOf: (entityId: number, out: THREE.Vector3) => boolean;
+
   /** Called when the local player dies, so `Match` can start its respawn timer. */
   readonly onPlayerKilled: () => void;
   /** Where the audio listener is this frame, for sounds with no located source. */
@@ -118,6 +121,8 @@ type SoundAt = Readonly<{ x: number; y: number; z: number }>;
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/** Reused by every shot: where its flash and streak begin. */
+const muzzleScratch = new THREE.Vector3();
 /** Reused; a damage event must not allocate in the middle of a firefight. */
 const hitScreenScratch = makeScreenPoint();
 
@@ -394,14 +399,35 @@ export class MatchFeedback extends Disposable {
 
   // -- what a shot looks like --------------------------------------------------
 
-  /** An ordinary round: the flash, and a tracer where the round carries one. */
+  /**
+   * An ordinary round: the flash, and a tracer where the round carries one.
+   *
+   * Somebody else's leaves the barrel they are *drawn* holding. The simulation's own muzzle is an
+   * offset from the eye, which is right for a viewmodel and beside the gun for a body.
+   */
   private fireShot(
-    p: { x: number; y: number; z: number; endX: number; endY: number; endZ: number; tracer: boolean },
+    p: {
+      sourceId: number;
+      x: number;
+      y: number;
+      z: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      endX: number;
+      endY: number;
+      endZ: number;
+      tracer: boolean;
+    },
     scale: number,
     local: boolean,
   ): void {
-    this.deps.fx.fireMuzzleFlash(p.x, p.y, p.z, scale, local);
-    if (p.tracer) this.deps.fx.spawnTracer(p.x, p.y, p.z, p.endX, p.endY, p.endZ);
+    const { fx } = this.deps;
+    const from = muzzleScratch;
+    if (local || !this.deps.muzzleOf(p.sourceId, from)) from.set(p.x, p.y, p.z);
+    fx.fireMuzzleFlash(from.x, from.y, from.z, scale, local);
+    if (!local) fx.spawnWorldFlash(from.x, from.y, from.z, p.dx, p.dy, p.dz, scale);
+    if (p.tracer) fx.spawnTracer(from.x, from.y, from.z, p.endX, p.endY, p.endZ);
   }
 
   /**

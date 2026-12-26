@@ -32,6 +32,7 @@ import { viewport } from './ui/Viewport';
 type Calls = string[];
 
 interface Rig {
+    readonly muzzles: Map<number, [number, number, number]>;
     readonly feedback: MatchFeedback;
     readonly bus: GameBus;
     readonly camera: THREE.PerspectiveCamera;
@@ -86,6 +87,7 @@ function rig(): Rig {
     viewport.set(1920, 1080);
     const calls: Calls = [];
     const bodies = new Map<number, BodyPose>([[OTHER, { x: 10, y: 0, z: 10, eyeHeight: 1.6 }]]);
+    const muzzles = new Map<number, [number, number, number]>();
     const killed: number[] = [];
     const bus = createGameBus();
     const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 500);
@@ -137,10 +139,17 @@ function rig(): Rig {
         onPlayerKilled: (): void => {
             killed.push(1);
         },
+        muzzleOf: (entityId, out) => {
+            const at = muzzles.get(entityId);
+            if (at === undefined) return false;
+            out.fromArray(at);
+            return true;
+        },
         listener: () => ({ x: 100, y: 200, z: 300 }),
     });
 
     return {
+        muzzles,
         feedback,
         bus,
         camera,
@@ -232,6 +241,19 @@ describe('a shot being fired', () => {
         expect(only(r, 'fx.fireMuzzleFlash')).toHaveLength(1);
         expect(only(r, 'fx.spawnTracer')).toEqual(['fx.spawnTracer(0, 1, 0, 0, 1, 10)']);
         expect(only(r, 'weaponAudio.playGunshot')).toHaveLength(1);
+    });
+
+    /** The simulation's muzzle is an offset from the eye; what is drawn is a gun in somebody's hands. */
+    it('draws somebody else\u2019s flash and streak from the barrel they are drawn holding', () => {
+        const r = rig();
+        r.muzzles.set(OTHER, [3, 1.2, 4]);
+        r.muzzles.set(LOCAL, [9, 9, 9]);
+        r.bus.emit(EV.WeaponFired, fired({ sourceId: OTHER }));
+        expect(only(r, 'fx.spawnWorldFlash')[0]).toContain('(3, 1.2, 4');
+        expect(only(r, 'fx.spawnTracer')).toEqual(['fx.spawnTracer(3, 1.2, 4, 0, 1, 10)']);
+        const own = rig();
+        own.bus.emit(EV.WeaponFired, fired({ sourceId: LOCAL }));
+        expect(only(own, 'fx.spawnWorldFlash')).toEqual([]);
     });
 
     /** The flash *mesh* hangs off the local player's own viewmodel; the light belongs to anyone. */

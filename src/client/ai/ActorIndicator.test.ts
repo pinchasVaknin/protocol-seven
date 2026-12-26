@@ -104,6 +104,7 @@ function stubAvatar(options: StubOptions = {}): ActorAvatar {
       target.set(x, 1.72, z);
       return true;
     },
+    getMuzzle: () => false,
     getIndicatorFrame(anchor: ActorIndicatorFrameAnchor, position: THREE.Vector3, quaternion: THREE.Quaternion): boolean {
       if (options.noFrames === true) return false;
       const side = anchor === 'leftShoulder' ? -1 : 1;

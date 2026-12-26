@@ -50,6 +50,8 @@ export interface MenuSkirmishDeps {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/** Reused by every shot: where its flash and streak begin. */
+const muzzleScratch = new THREE.Vector3();
 const log = logger('skirmish');
 
 /** Sim steps per loop step while the round-one freeze runs. See the header. */
@@ -229,7 +231,7 @@ export class MenuSkirmish extends Disposable {
   /** One render frame: the bodies between their sim poses, and the effects at render rate. */
   render(alpha: number, dt: number, camera: THREE.PerspectiveCamera): void {
     this.renderer.update(alpha, dt, camera);
-    this.fx.update(dt);
+    this.fx.update(dt, camera.position);
   }
 
   override dispose(): void {
@@ -336,9 +338,11 @@ export class MenuSkirmish extends Disposable {
       this.bus.on(EV.WeaponFired, (p) => {
         const def = WEAPON_DEFS[p.weaponId];
         if (def === undefined) return;
-        // The world light only: the flash mesh belongs to a viewmodel, and there is none.
-        this.fx.fireMuzzleFlash(p.x, p.y, p.z, def.muzzleFlashScale, false);
-        if (p.tracer) this.fx.spawnTracer(p.x, p.y, p.z, p.endX, p.endY, p.endZ);
+        const from = muzzleScratch;
+        if (!this.renderer.muzzleOf(p.sourceId, from)) from.set(p.x, p.y, p.z);
+        this.fx.fireMuzzleFlash(from.x, from.y, from.z, def.muzzleFlashScale, false);
+        this.fx.spawnWorldFlash(from.x, from.y, from.z, p.dx, p.dy, p.dz, def.muzzleFlashScale);
+        if (p.tracer) this.fx.spawnTracer(from.x, from.y, from.z, p.endX, p.endY, p.endZ);
       }),
     );
     this.own(

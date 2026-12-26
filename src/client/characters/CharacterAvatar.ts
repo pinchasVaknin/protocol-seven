@@ -107,6 +107,10 @@ export class CharacterAvatar implements ActorAvatar {
     return this.skin.getIndicatorFrame(anchor, position, quaternion);
   }
 
+  getMuzzle(position: THREE.Vector3): boolean {
+    return this.group.visible && this.skin.getMuzzle(position);
+  }
+
   beginDeath(dx: number, dz: number, variant: number, animation: ActorAnimationInput): void {
     // The posture picks the slot and the replicated `variant` picks the clip within it (M13
     // Phase D), so the fall a body takes is the same on every client. The direction only the

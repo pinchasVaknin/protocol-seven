@@ -133,7 +133,7 @@ export const SMG_WASP: WeaponDef = {
 
   adsFovScale: 0.86,
   adsViewmodelFovScale: 0.9,
-  tracerFraction: 0.25,
+  tracerFraction: 1,
   shakePerShot: 0.032,
   muzzleFlashScale: 0.75,
 
@@ -272,7 +272,7 @@ export const SMG_MERIDIAN: WeaponDef = {
 
   adsFovScale: 0.84,
   adsViewmodelFovScale: 0.88,
-  tracerFraction: 0.25,
+  tracerFraction: 1,
   shakePerShot: 0.038,
   muzzleFlashScale: 0.85,
 

@@ -120,7 +120,7 @@ export const AR_CARBINE: WeaponDef = {
 
   adsFovScale: 0.76,
   adsViewmodelFovScale: 0.82,
-  tracerFraction: 0.34,
+  tracerFraction: 1,
   shakePerShot: 0.055,
   muzzleFlashScale: 1.0,
 
@@ -237,7 +237,7 @@ export const AR_VULCAN: WeaponDef = {
 
   adsFovScale: 0.76,
   adsViewmodelFovScale: 0.82,
-  tracerFraction: 0.34,
+  tracerFraction: 1,
   shakePerShot: 0.075,
   muzzleFlashScale: 1.25,
 
@@ -353,7 +353,7 @@ export const AR_HALCYON: WeaponDef = {
 
   adsFovScale: 0.78,
   adsViewmodelFovScale: 0.84,
-  tracerFraction: 0.34,
+  tracerFraction: 1,
   shakePerShot: 0.042,
   muzzleFlashScale: 0.85,
 
@@ -467,7 +467,7 @@ export const AR_LONGBOW: WeaponDef = {
 
   adsFovScale: 0.68,
   adsViewmodelFovScale: 0.78,
-  tracerFraction: 0.5,
+  tracerFraction: 1,
   shakePerShot: 0.095,
   muzzleFlashScale: 1.4,
 

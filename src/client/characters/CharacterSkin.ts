@@ -169,6 +169,14 @@ export class CharacterSkin {
       this.supportHandConstraint.solve(_distSq);
   }
 
+  /** The muzzle of the weapon in the hand, in the world, as the last frame posed it. */
+  getMuzzle(position: THREE.Vector3): boolean {
+    if (this.weapon === null || this.heldAsset === null || this.weaponAway) return false;
+    this.weapon.updateWorldMatrix(true, false);
+    this.weapon.localToWorld(position.copy(this.heldAsset.muzzleAnchor));
+    return true;
+  }
+
   /** Resolve an animated semantic landmark for the renderer's separate IFF layer. */
   getIndicatorAnchor(anchor: ActorIndicatorAnchor, target: THREE.Vector3): boolean {
     switch (anchor) {

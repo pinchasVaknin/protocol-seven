@@ -62,7 +62,18 @@ interface MaterialRecipe {
 
 // ========================================= CONSTANTS ========================================== \\
 //#region Constants
+/** The square the painters draw in. Every length in a painter is in these units. */
 const TEX_SIZE = 256;
+
+/**
+ * Pixels per painter unit (2026-12-26, "sharper textures").
+ *
+ * At one, a wall's tile held 128 pixels a metre and anything within arm's reach was a smear. The
+ * canvas is scaled instead of the painters, so a brick is still the size it was and its edges are
+ * twice as fine. An image-backed material keeps one: its canvas is a flat colour until the
+ * author's picture replaces it.
+ */
+const DETAIL = 2;
 
 const log = logger('ProceduralTextures');
 
@@ -194,7 +205,9 @@ export class ProceduralTextures {
   // ===================================== PRIVATE METHODS ====================================== \\
   //#region Private Methods
   private build(key: MaterialKey): MaterialProfile {
-    const ctx = paintedTile(TEX_SIZE, 'textures');
+    const detail = isImageBacked(key) ? 1 : DETAIL;
+    const ctx = paintedTile(TEX_SIZE * detail, 'textures');
+    if (detail !== 1) ctx.scale(detail, detail);
 
     // A distinct but fixed seed per material.
     const rng = new Rng(0x0be7a704 ^ hashString(key));
@@ -235,11 +248,12 @@ export class ProceduralTextures {
    * while changing nothing about what the surface looks like.
    */
   private makeNormal(colour: HTMLCanvasElement, bump: number): THREE.Texture {
-    const ctx = paintedTile(TEX_SIZE, 'normal maps');
+    const size = colour.width;
+    const ctx = paintedTile(size, 'normal maps');
     ctx.drawImage(colour, 0, 0);
-    const img = ctx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    const img = ctx.getImageData(0, 0, size, size);
     const relief = new Uint8ClampedArray(img.data.length);
-    heightToNormal(img.data, relief, TEX_SIZE, bump);
+    heightToNormal(img.data, relief, size, bump);
     img.data.set(relief);
     ctx.putImageData(img, 0, 0);
 
@@ -792,43 +806,54 @@ function disc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): v
 /**
  * Per-pixel value noise. Drawn wrapped so the tile is seamless: the lattice indexes
  * modulo the tile size, so opposite edges sample the same corners.
+ *
+ * Three scales: a broad tone, a mottle a quarter of its size, and a per-pixel grain. The broad one
+ * was two thirds of the whole until 2026-12-26, and that was the smear on every wall: soft
+ * quarter-metre blobs, repeated with the tile, over nothing sharp enough to read as a surface.
  */
 function grainNoise(ctx: CanvasRenderingContext2D, rng: Rng, amount: number): void {
-  const img = ctx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+  const size = TEX_SIZE * DETAIL;
+  const img = ctx.getImageData(0, 0, size, size);
   const data = img.data;
-  const lattice = 32;
-  const cells = TEX_SIZE / lattice;
-  const grid = new Float32Array((cells + 1) * (cells + 1));
-  for (let i = 0; i < grid.length; i++) grid[i] = rng.float();
-  // Wrap the far edge onto the near edge.
-  for (let i = 0; i <= cells; i++) {
-    grid[i * (cells + 1) + cells] = grid[i * (cells + 1)] ?? 0;
-    grid[cells * (cells + 1) + i] = grid[i] ?? 0;
-  }
-
-  for (let y = 0; y < TEX_SIZE; y++) {
-    const gy = y / lattice;
-    const y0 = Math.floor(gy);
-    const fy = smooth(gy - y0);
-    for (let x = 0; x < TEX_SIZE; x++) {
-      const gx = x / lattice;
-      const x0 = Math.floor(gx);
-      const fx = smooth(gx - x0);
-      const a = grid[y0 * (cells + 1) + x0] ?? 0;
-      const b = grid[y0 * (cells + 1) + x0 + 1] ?? 0;
-      const c = grid[(y0 + 1) * (cells + 1) + x0] ?? 0;
-      const d = grid[(y0 + 1) * (cells + 1) + x0 + 1] ?? 0;
-      const n = a + (b - a) * fx + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
-      // High-frequency dither on top of the smooth field.
-      const fine = rng.float() * 0.35;
-      const delta = ((n * 0.65 + fine) - 0.5) * 2 * amount * 255;
-      const p = (y * TEX_SIZE + x) * 4;
-      data[p] = clamp255((data[p] ?? 0) + delta);
-      data[p + 1] = clamp255((data[p + 1] ?? 0) + delta);
-      data[p + 2] = clamp255((data[p + 2] ?? 0) + delta);
-    }
+  const tone = noiseField(rng, size, 32 * DETAIL);
+  const mottle = noiseField(rng, size, 8 * DETAIL);
+  const scale = 2 * amount * 255;
+  for (let i = 0; i < tone.length; i++) {
+    const n = (tone[i] ?? 0) * 0.22 + (mottle[i] ?? 0) * 0.33 + rng.float() * 0.45;
+    const delta = (n - 0.5) * scale;
+    const p = i * 4;
+    data[p] = clamp255((data[p] ?? 0) + delta);
+    data[p + 1] = clamp255((data[p + 1] ?? 0) + delta);
+    data[p + 2] = clamp255((data[p + 2] ?? 0) + delta);
   }
   ctx.putImageData(img, 0, 0);
+}
+
+/** One wrapped octave of smooth value noise, 0 to 1, with a corner every `lattice` pixels. */
+function noiseField(rng: Rng, size: number, lattice: number): Float32Array {
+  const cells = size / lattice;
+  const grid = new Float32Array(cells * cells);
+  for (let i = 0; i < grid.length; i++) grid[i] = rng.float();
+  const out = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.floor(y / lattice);
+    const fy = smooth(y / lattice - y0);
+    const row = y0 * cells;
+    const next = ((y0 + 1) % cells) * cells;
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.floor(x / lattice);
+      const x1 = (x0 + 1) % cells;
+      const fx = smooth(x / lattice - x0);
+      const top = lerp(grid[row + x0] ?? 0, grid[row + x1] ?? 0, fx);
+      const bottom = lerp(grid[next + x0] ?? 0, grid[next + x1] ?? 0, fx);
+      out[y * size + x] = lerp(top, bottom, fy);
+    }
+  }
+  return out;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function blotches(

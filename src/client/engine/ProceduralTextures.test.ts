@@ -15,7 +15,8 @@ import { heightToNormal, ProceduralTextures } from './ProceduralTextures';
  *
  * `build` is the function being replaced by a lookup table, and every one of its sixteen cases
  * is a painter plus a `worldScale`. The checksums below are what make that a provable no-op:
- * sixteen numbers, one per material, taken off the unmodified code.
+ * sixteen numbers, one per material. Retaken 2026-12-26, when the tiles doubled in detail and the
+ * grain lost most of its broad tone.
  */
 
 // ===================================== the recording canvas ===================================
@@ -35,9 +36,22 @@ class RecordingContext {
   readonly ops: Op[] = [];
   /** The canvas this context belongs to, as the real one has. `makeNormal` reads it. */
   canvas: unknown;
-  /** A real buffer, so `grainNoise` reads and writes real numbers. */
-  readonly pixels = new Uint8ClampedArray(TEX_SIZE * TEX_SIZE * 4);
+  private buffer: Uint8ClampedArray | null = null;
+  /** Pixels per painter unit. Kept beside the log rather than in it: it is the canvas's, not the painter's. */
+  detail = 1;
   private gradients = 0;
+
+  /** A real buffer the size of the canvas, so `grainNoise` reads and writes real numbers. */
+  get pixels(): Uint8ClampedArray {
+    const size = (this.canvas as { width: number }).width;
+    this.buffer ??= new Uint8ClampedArray(size * size * 4);
+    return this.buffer;
+  }
+
+  scale(x: number, y: number): void {
+    expect(x).toBe(y);
+    this.detail = x;
+  }
 
   private push(op: string, ...args: unknown[]): void {
     this.ops.push({ op, args });
@@ -291,22 +305,22 @@ describe('ProceduralTextures: what each painter draws', () => {
     const sums: Record<string, number> = {};
     for (const [key, ctx] of byKey()) if (isPainted(key)) sums[key] = commandSum(ctx);
     expect(sums).toEqual({
-      concrete: 1557248668,
-      concreteDark: 1688359592,
-      floor: 4104755875,
-      metal: 3397570400,
-      hazard: 3579436697,
-      accent: 1199338458,
-      rubber: 1271748124,
-      brick: 1137773278,
-      rust: 3271828956,
-      grate: 1945826965,
-      sand: 953552459,
-      plaster: 3360838453,
-      clayTile: 1688206053,
-      wood: 3176718840,
-      asphalt: 490041749,
-      paintedSteel: 1329265531,
+      concrete: 2427820934,
+      concreteDark: 3153087053,
+      floor: 256745041,
+      metal: 2951485656,
+      hazard: 1554797396,
+      accent: 4176813794,
+      rubber: 2715564228,
+      brick: 461984876,
+      rust: 3468034993,
+      grate: 3439553968,
+      sand: 2947539479,
+      plaster: 2227153677,
+      clayTile: 954378639,
+      wood: 4268088816,
+      asphalt: 4189236605,
+      paintedSteel: 174023066,
     });
   });
 
@@ -315,22 +329,22 @@ describe('ProceduralTextures: what each painter draws', () => {
     const sums: Record<string, number> = {};
     for (const [key, ctx] of byKey()) if (isPainted(key)) sums[key] = pixelSum(ctx);
     expect(sums).toEqual({
-      concrete: 3332657458,
-      concreteDark: 4145139013,
-      floor: 1108646926,
-      metal: 285005182,
-      hazard: 1376440263,
-      accent: 972994290,
-      rubber: 2607278796,
-      brick: 2360653371,
-      rust: 1288652687,
-      grate: 1988803577,
-      sand: 2491434047,
-      plaster: 3677316316,
-      clayTile: 370292653,
-      wood: 1223090424,
-      asphalt: 1118481660,
-      paintedSteel: 2123164107,
+      concrete: 3693367146,
+      concreteDark: 2726410330,
+      floor: 1652337360,
+      metal: 599136223,
+      hazard: 3447891385,
+      accent: 4112149018,
+      rubber: 2064697376,
+      brick: 2223751019,
+      rust: 432010048,
+      grate: 3006352448,
+      sand: 2102127545,
+      plaster: 2984989683,
+      clayTile: 1030361031,
+      wood: 3929072953,
+      asphalt: 3364974371,
+      paintedSteel: 168418483,
     });
   });
 
@@ -374,6 +388,34 @@ describe('ProceduralTextures: what each painter draws', () => {
     const radial = concrete.ops.filter((o) => o.op === 'radialGradient');
     // 26 blotches, each drawn once in place and four times offset.
     expect(radial.length).toBe(26 * 5);
+  });
+
+  it('paints at two pixels a unit, and leaves an image-backed tile at one', () => {
+    build();
+    for (const [key, ctx] of byKey()) {
+      const detail = isPainted(key) ? 2 : 1;
+      expect(ctx.detail, key).toBe(detail);
+      expect((ctx.canvas as { width: number }).width, key).toBe(TEX_SIZE * detail);
+    }
+  });
+
+  it('keeps the grain seamless: no step across the tile edge that is not inside it too', () => {
+    build();
+    const ctx = byKey().get('concrete') as RecordingContext;
+    const size = TEX_SIZE * 2;
+    // Eight-pixel means, so what is compared is the mottle and not the per-pixel grain.
+    const mean = (x: number, y: number): number => {
+      let sum = 0;
+      for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) sum += ctx.pixels[((y + j) * size + x + i) * 4] as number;
+      return sum / 64;
+    };
+    let inside = 0;
+    let across = 0;
+    for (let y = 0; y < size; y += 8) {
+      across = Math.max(across, Math.abs(mean(size - 8, y) - mean(0, y)));
+      for (let x = 0; x < size - 8; x += 8) inside = Math.max(inside, Math.abs(mean(x + 8, y) - mean(x, y)));
+    }
+    expect(across).toBeLessThanOrEqual(inside);
   });
 
   it('runs the value noise exactly once per material', () => {
